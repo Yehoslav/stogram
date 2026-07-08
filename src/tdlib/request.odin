@@ -1,0 +1,177 @@
+package tdlib
+
+import "core:fmt"
+
+// ---------------------------------------------------------------------------
+// TDLib request structs
+// ---------------------------------------------------------------------------
+
+SetTdlibParameters :: struct {
+	type_:                  string `json:"@type"`,
+	use_test_dc:            bool `json:"use_test_dc"`,
+	api_id:                 i32 `json:"api_id"`,
+	api_hash:               string `json:"api_hash"`,
+	database_directory:     string `json:"database_directory"`,
+	files_directory:        string `json:"files_directory"`,
+	use_file_database:      bool `json:"use_file_database"`,
+	use_message_database:   bool `json:"use_message_database"`,
+	use_chat_info_database: bool `json:"use_chat_info_database"`,
+	system_language_code:   string `json:"system_language_code"`,
+	device_model:           string `json:"device_model"`,
+	system_version:         string `json:"system_version"`,
+	application_version:    string `json:"application_version"`,
+}
+
+SetAuthenticationPhoneNumber :: struct {
+	type_:        string `json:"@type"`,
+	phone_number: string `json:"phone_number"`,
+}
+
+CheckAuthenticationCode :: struct {
+	type_: string `json:"@type"`,
+	code:  string `json:"code"`,
+}
+
+CheckAuthenticationPassword :: struct {
+	type_:    string `json:"@type"`,
+	password: string `json:"password"`,
+}
+
+RequestQrCodeAuthentication :: struct {
+	type_: string `json:"@type"`,
+}
+
+ChatListMain :: struct {
+	type_: string `json:"@type"`,
+}
+
+GetChats :: struct {
+	type_:     string `json:"@type"`,
+	chat_list: ChatListMain `json:"chat_list"`,
+	limit:     i32 `json:"limit"`,
+}
+
+GetChat :: struct {
+	type_:   string `json:"@type"`,
+	chat_id: i64 `json:"chat_id"`,
+}
+
+OpenChat :: struct {
+	type_:   string `json:"@type"`,
+	chat_id: i64 `json:"chat_id"`,
+}
+
+CloseChat :: struct {
+	type_:   string `json:"@type"`,
+	chat_id: i64 `json:"chat_id"`,
+}
+
+FormattedText :: struct {
+	type_: string `json:"@type"`,
+	text:  string `json:"text"`,
+}
+
+InputMessageText :: struct {
+	type_: string `json:"@type"`,
+	text:  FormattedText `json:"text"`,
+}
+
+SendMessage :: struct {
+	type_:                 string `json:"@type"`,
+	chat_id:               i64 `json:"chat_id"`,
+	input_message_content: InputMessageText `json:"input_message_content"`,
+}
+
+LogOut :: struct {
+	type_: string `json:"@type"`,
+}
+
+Close :: struct {
+	type_: string `json:"@type"`,
+}
+
+// ---------------------------------------------------------------------------
+// Request builders
+// ---------------------------------------------------------------------------
+
+set_tdlib_parameters :: proc(
+	api_id: i32,
+	api_hash: string,
+	db_dir: string,
+	test_dc: bool,
+) -> SetTdlibParameters {
+	files_dir := fmt.tprintf("%s/files", db_dir)
+	return SetTdlibParameters {
+		type_ = "setTdlibParameters",
+		use_test_dc = test_dc,
+		api_id = api_id,
+		api_hash = api_hash,
+		database_directory = db_dir,
+		files_directory = files_dir,
+		use_file_database = true,
+		use_message_database = true,
+		use_chat_info_database = true,
+		system_language_code = "en",
+		device_model = "Desktop",
+		system_version = "Linux",
+		application_version = "0.1.0",
+	}
+}
+
+set_authentication_phone_number :: proc(phone_number: string) -> SetAuthenticationPhoneNumber {
+	return SetAuthenticationPhoneNumber {
+		type_ = "setAuthenticationPhoneNumber",
+		phone_number = phone_number,
+	}
+}
+
+check_authentication_code :: proc(code: string) -> CheckAuthenticationCode {
+	return CheckAuthenticationCode{type_ = "checkAuthenticationCode", code = code}
+}
+
+check_authentication_password :: proc(password: string) -> CheckAuthenticationPassword {
+	return CheckAuthenticationPassword{type_ = "checkAuthenticationPassword", password = password}
+}
+
+request_qr_code_authentication :: proc() -> RequestQrCodeAuthentication {
+	return RequestQrCodeAuthentication{type_ = "requestQrCodeAuthentication"}
+}
+
+get_chats :: proc(limit: i32 = 100) -> GetChats {
+	return GetChats {
+		type_ = "getChats",
+		chat_list = ChatListMain{type_ = "chatListMain"},
+		limit = limit,
+	}
+}
+
+get_chat :: proc(chat_id: i64) -> GetChat {
+	return GetChat{type_ = "getChat", chat_id = chat_id}
+}
+
+open_chat :: proc(chat_id: i64) -> OpenChat {
+	return OpenChat{type_ = "openChat", chat_id = chat_id}
+}
+
+close_chat :: proc(chat_id: i64) -> CloseChat {
+	return CloseChat{type_ = "closeChat", chat_id = chat_id}
+}
+
+send_message :: proc(chat_id: i64, text: string) -> SendMessage {
+	return SendMessage {
+		type_ = "sendMessage",
+		chat_id = chat_id,
+		input_message_content = InputMessageText {
+			type_ = "inputMessageText",
+			text = FormattedText{type_ = "formattedText", text = text},
+		},
+	}
+}
+
+log_out :: proc() -> LogOut {
+	return LogOut{type_ = "logOut"}
+}
+
+close :: proc() -> Close {
+	return Close{type_ = "close"}
+}

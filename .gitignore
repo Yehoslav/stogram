@@ -1,0 +1,7 @@
+*.log
+*.log.old
+stogram
+result
+tdlib_data
+*.bin
+.direnv/

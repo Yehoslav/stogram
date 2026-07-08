@@ -15,6 +15,14 @@ ChatInfo :: struct {
 	order: i64,
 }
 
+MessageInfo :: struct {
+	id:       i64,
+	chat_id:  i64,
+	content:  string,
+	date:     i64,
+	outgoing: bool,
+}
+
 AuthStep :: enum {
 	Init,
 	WaitTdlibParams,
@@ -27,21 +35,30 @@ AuthStep :: enum {
 	Closing,
 }
 
+FocusPane :: enum {
+	Chats,
+	Messages,
+}
+
 App :: struct {
-	ncs:        ^nc.Notcurses,
-	pl:         ^nc.Plane,
-	td:         tdlib.Client,
-	auth_step:  AuthStep,
-	input:      [256]u8,
-	input_len:  int,
-	cursor_pos: int,
-	prompt:     string,
-	info:       string,
-	status:     string,
-	phone:      string,
-	chats:      ^[dynamic]ChatInfo,
-	chat_sel:   int,
+	ncs:         ^nc.Notcurses,
+	pl:          ^nc.Plane,
+	td:          tdlib.Client,
+	auth_step:   AuthStep,
+	focus:       FocusPane,
+	input:       [256]u8,
+	input_len:   int,
+	cursor_pos:  int,
+	prompt:      string,
+	info:        string,
+	status:      string,
+	phone:       string,
+	chats:       ^[dynamic]ChatInfo,
+	chat_sel:    int,
 	chat_scroll: int,
+	active_chat: i64,
+	messages:    ^[dynamic]MessageInfo,
+	msg_cursor:  int,
 }
 
 main :: proc() {
@@ -73,7 +90,9 @@ main :: proc() {
 		pl        = plane,
 		td        = td,
 		auth_step = .Init,
+		focus     = .Chats,
 		chats     = new([dynamic]ChatInfo),
+		messages  = new([dynamic]MessageInfo),
 	}
 
 	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
@@ -140,10 +159,15 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		}
 
 	case .NewMessage:
-		app.status = "New message received (handling not yet implemented)"
+		msg_obj, ok := tdlib.get_object(obj, "message")
+		if ok { add_message_from_json(app, msg_obj) }
 
 	case .File:
 	// TODO: file download progress
+	}
+
+	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "messages" {
+		load_messages(app, obj)
 	}
 }
 
@@ -194,6 +218,54 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 			chats[i], chats[max_idx] = chats[max_idx], chats[i]
 		}
 	}
+}
+
+add_message_from_json :: proc(app: ^App, msg: json.Object) {
+	chat_id, _ := tdlib.get_int(msg, "chat_id")
+	if chat_id != app.active_chat { return }
+
+	id, id_ok := tdlib.get_int(msg, "id")
+	if !id_ok { return }
+	date, _ := tdlib.get_int(msg, "date")
+	outgoing, _ := tdlib.get_bool(msg, "is_outgoing")
+
+	content_str := "[non-text message]"
+	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
+		if ct, _ := tdlib.get_type(content_obj); ct == "messageText" {
+			if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
+				if text, ok := tdlib.get_string(text_obj, "text"); ok {
+					content_str = text
+				}
+			}
+		}
+	}
+
+	info := MessageInfo {
+		id       = id,
+		chat_id  = chat_id,
+		content  = content_str,
+		date     = date,
+		outgoing = outgoing,
+	}
+	append(app.messages, info)
+}
+
+load_messages :: proc(app: ^App, obj: json.Object) {
+	msg_type, _ := tdlib.get_type(obj)
+	if msg_type != "messages" { return }
+
+	if app.active_chat == 0 { return }
+
+	msgs_arr, arr_ok := tdlib.get_array(obj, "messages")
+	if !arr_ok { return }
+
+	clear(app.messages)
+	for msg_val in msgs_arr {
+		msg_obj, obj_ok := msg_val.(json.Object)
+		if !obj_ok { continue }
+		add_message_from_json(app, msg_obj)
+	}
+	app.msg_cursor = 0
 }
 
 handle_auth_state :: proc(app: ^App, state: json.Object) {
@@ -292,21 +364,49 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.auth_step = .Closing
 			return
 		}
-		if key == 'j' || key == NCKEY_DOWN {
-			count := len(app.chats)
-			if count > 0 && app.chat_sel < count - 1 {
-				app.chat_sel += 1
+		if key == '\t' || key == 9 {
+			if app.focus == .Chats {
+				if app.active_chat != 0 {
+					app.focus = .Messages
+				}
+			} else {
+				app.focus = .Chats
 			}
+			return
 		}
-		if key == 'k' || key == NCKEY_UP {
-			if app.chat_sel > 0 {
-				app.chat_sel -= 1
+		if app.focus == .Chats {
+			if key == 'j' || key == NCKEY_DOWN {
+				count := len(app.chats)
+				if count > 0 && app.chat_sel < count - 1 {
+					app.chat_sel += 1
+				}
 			}
-		}
-		if key == 10 || key == 13 || key == NCKEY_ENTER {
-			if len(app.chats) > 0 {
-				sel := app.chats[app.chat_sel]
-				app.status = fmt.tprintf("Selected: %s", sel.title)
+			if key == 'k' || key == NCKEY_UP {
+				if app.chat_sel > 0 {
+					app.chat_sel -= 1
+				}
+			}
+			if key == 10 || key == 13 || key == NCKEY_ENTER {
+				if len(app.chats) > 0 {
+					sel := app.chats[app.chat_sel]
+					app.active_chat = sel.id
+					clear(app.messages)
+	app.msg_cursor = 0
+					app.status = fmt.tprintf("Chat: %s", sel.title)
+					tdlib.send(&app.td, tdlib.open_chat(sel.id))
+					tdlib.send(&app.td, tdlib.get_chat_history(sel.id))
+				}
+			}
+		} else {
+			if key == 'j' || key == NCKEY_DOWN {
+				if app.msg_cursor > 0 {
+					app.msg_cursor -= 1
+				}
+			}
+			if key == 'k' || key == NCKEY_UP {
+				if app.msg_cursor < len(app.messages) - 1 {
+					app.msg_cursor += 1
+				}
 			}
 		}
 	}
@@ -381,7 +481,11 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	count := len(chats)
 
 	// separator
-	nc.set_fg_rgb(app.pl, 80, 80, 80)
+	if app.focus == .Messages {
+		nc.set_fg_rgb(app.pl, 0, 180, 220)
+	} else {
+		nc.set_fg_rgb(app.pl, 80, 80, 80)
+	}
 	for y in 1 ..< rows {
 		nc.putstr_yx(app.pl, y, PANEL_W, "│")
 	}
@@ -438,10 +542,94 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 		}
 	}
 
-	// right pane hint
-	nc.set_fg_rgb(app.pl, 100, 100, 100)
-	nc.putstr_yx(app.pl, rows / 2, PANEL_W + 4, "Select a chat")
+	// right pane: messages or hint
+	if app.active_chat == 0 {
+		nc.set_fg_rgb(app.pl, 100, 100, 100)
+		nc.putstr_yx(app.pl, rows / 2, PANEL_W + 4, "Select a chat")
+		nc.set_fg_default(app.pl)
+	} else {
+		draw_messages(app, rows, cols, PANEL_W)
+	}
+}
+
+draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
+	msg_x := panel_w + 2
+	avail_w := cols - msg_x
+	if avail_w < 5 { return }
+	msg_rows := rows - 1
+
+	// header line
+	nc.set_fg_rgb(app.pl, 120, 120, 120)
+	if app.focus == .Messages {
+		nc.putstr_yx(app.pl, 0, msg_x, fmt.tprintf("Messages ◀"))
+		nc.set_fg_rgb(app.pl, 0, 180, 220)
+	} else {
+		nc.putstr_yx(app.pl, 0, msg_x, "Messages")
+	}
+	for x in msg_x + 20 ..< cols {
+		nc.putstr_yx(app.pl, 0, x, "─")
+	}
 	nc.set_fg_default(app.pl)
+
+	msgs := app.messages
+	count := len(msgs)
+	if count == 0 {
+		nc.set_fg_rgb(app.pl, 100, 100, 100)
+		nc.putstr_yx(app.pl, rows / 2, msg_x, "No messages")
+		nc.set_fg_default(app.pl)
+		return
+	}
+
+	cursor_idx := app.msg_cursor
+	view_bottom := max(cursor_idx - 3, 0)
+
+	for i := 0; i < msg_rows; i += 1 {
+		idx := view_bottom + i
+		if idx >= count { break }
+		y := (rows - 1) - i
+
+		msg := msgs[idx]
+		ts := format_time(msg.date)
+		line := fmt.tprintf("[%s] %s", ts, msg.content)
+
+		// clip to available width (rune-aware)
+		rune_count := 0
+		for _ in line {
+			rune_count += 1
+		}
+		if rune_count > avail_w {
+			n := 0
+			for _, offset in line {
+				if n >= avail_w - 1 {
+					line = fmt.tprintf("%s…", line[:offset])
+					break
+				}
+				n += 1
+			}
+		}
+
+		if msg.outgoing {
+			nc.set_fg_rgb(app.pl, 150, 200, 255)
+		} else {
+			nc.set_fg_default(app.pl)
+		}
+
+		if app.focus == .Messages && idx == cursor_idx {
+			nc.set_bg_rgb(app.pl, 50, 50, 80)
+			nc.putstr_yx(app.pl, y, msg_x, fmt.tprintf("%*s", avail_w, " "))
+			nc.putstr_yx(app.pl, y, msg_x, line)
+			nc.set_bg_default(app.pl)
+		} else {
+			nc.putstr_yx(app.pl, y, msg_x, line)
+		}
+	}
+	nc.set_fg_default(app.pl)
+}
+
+format_time :: proc(unix_ts: i64) -> string {
+	h := (unix_ts / 3600) % 24
+	m := (unix_ts / 60) % 60
+	return fmt.tprintf("%02d:%02d", h, m)
 }
 
 @(private)

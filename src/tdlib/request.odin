@@ -66,6 +66,15 @@ CloseChat :: struct {
 	chat_id: i64 `json:"chat_id"`,
 }
 
+GetChatHistory :: struct {
+	type_:           string `json:"@type"`,
+	chat_id:         i64 `json:"chat_id"`,
+	from_message_id: i64 `json:"from_message_id"`,
+	offset:          i32 `json:"offset"`,
+	limit:           i32 `json:"limit"`,
+	only_local:      bool `json:"only_local"`,
+}
+
 FormattedText :: struct {
 	type_: string `json:"@type"`,
 	text:  string `json:"text"`,
@@ -151,6 +160,17 @@ get_chat :: proc(chat_id: i64) -> GetChat {
 
 open_chat :: proc(chat_id: i64) -> OpenChat {
 	return OpenChat{type_ = "openChat", chat_id = chat_id}
+}
+
+get_chat_history :: proc(chat_id: i64, limit: i32 = 50) -> GetChatHistory {
+	return GetChatHistory {
+		type_ = "getChatHistory",
+		chat_id = chat_id,
+		from_message_id = 0,
+		offset = 0,
+		limit = limit,
+		only_local = false,
+	}
 }
 
 close_chat :: proc(chat_id: i64) -> CloseChat {

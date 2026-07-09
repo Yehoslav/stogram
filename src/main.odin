@@ -59,6 +59,7 @@ AuthStep :: enum {
 }
 
 FocusPane :: enum {
+	Auth,
 	Chats,
 	Messages,
 }
@@ -119,7 +120,7 @@ main :: proc() {
 		pl             = plane,
 		td             = td,
 		auth_step      = .Init,
-		focus          = .Chats,
+		focus          = .Auth,
 		chats          = new([dynamic]ChatInfo),
 		active_idx     = -1,
 		users          = make(map[i64]UserInfo),
@@ -138,7 +139,6 @@ app_loop :: proc(app: ^App) {
 		if val, ok := tdlib.receive(&app.td, 0.02); ok {
 			obj, obj_ok := val.(json.Object)
 			if obj_ok {
-				t, t_ok := tdlib.get_string(obj, "@type")
 				handle_update(app, obj)
 			}
 		}
@@ -473,6 +473,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 
 	case .Ready:
 		app.auth_step = .Ready
+		app.focus = .Chats
 		app.prompt = ""
 		app.status = "Connected! Fetching chats..."
 		app.info = "Ready"
@@ -531,136 +532,142 @@ launch_editor :: proc(app: ^App) {
 	app.status = fmt.tprintf("Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
 }
 
-handle_key :: proc(app: ^App, ni: nc.NcInput) {
-	if ni.evtype == nc.EventType.Release {
-		return
-	}
-	key := ni.id
-	ch := rune(ni.eff_text[0])
-	if ch == 0 {ch = key}
+update_auth :: proc(app: ^App, key: rune, ch: rune) -> bool {
+	if app.focus != .Auth {return false}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
 		if process_input(app, key, ch) == .Submitted {
 			submit_input(app)
 		}
-
-	case .Ready:
-		if key == 'q' || key == 'Q' {
-			if app.editor_waiting {
-				_ = os.process_kill(app.editor_proc)
-				_ = os.remove(app.editor_path)
-				app.editor_waiting = false
-				app.editor_path = ""
-				app.editor_chat_id = 0
-			}
-			tdlib.send(&app.td, tdlib.close())
-			app.auth_step = .Closing
-			return
-		}
-		if key == '\t' || key == 9 {
-			if app.focus == .Chats {
-				if app.active_idx >= 0 {
-					app.focus = .Messages
-				}
-			} else {
-				app.focus = .Chats
-			}
-			return
-		}
-		if app.focus == .Chats {
-			if key == 'j' || key == NCKEY_DOWN {
-				count := len(app.chats)
-				if count > 0 && app.chat_sel < count - 1 {
-					app.chat_sel += 1
-					preview_chat(app, app.chat_sel)
-				}
-			}
-			if key == 'k' || key == NCKEY_UP {
-				if app.chat_sel > 0 {
-					app.chat_sel -= 1
-					preview_chat(app, app.chat_sel)
-				}
-			}
-			if key == 'l' || key == NCKEY_RIGHT || key == 10 || key == 13 || key == NCKEY_ENTER {
-				if len(app.chats) > 0 {
-					sel := &app.chats[app.chat_sel]
-					if app.active_idx != app.chat_sel {
-						preview_chat(app, app.chat_sel)
-					}
-					tdlib.send(&app.td, tdlib.open_chat(sel.id))
-					app.status = fmt.tprintf("Chat: %s", sel.title)
-					app.focus = .Messages
-				}
-			}
-		} else {
-			if app.active_idx < 0 do return
-			ci := &app.chats[app.active_idx]
-
-			if app.typing {
-				#partial switch process_input(app, key, ch) {
-				case .Submitted:
-					text := input_text(app)
-					if len(text) > 0 {
-						if app.reply_target.msg_id != 0 {
-							tdlib.send(&app.td, tdlib.send_message_with_reply(app.active_chat, text, app.reply_target.msg_id))
-						} else {
-							tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
-						}
-					}
-					input_clear(app)
-					app.typing = false
-					app.reply_target.msg_id = 0
-				case .Cancelled:
-					app.typing = false
-					app.reply_target.msg_id = 0
-				}
-				return
-			}
-
-			if key == 'h' || key == NCKEY_LEFT {
-				app.focus = .Chats
-				return
-			}
-			if key == 'r' {
-				if app.editor_waiting {return}
-				cursor_idx := get_cursor_idx(ci)
-				if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-					msg := &ci.messages[cursor_idx]
-					app.reply_target.msg_id = msg.id
-					app.reply_target.sender = get_sender_name(app, msg)
-					app.reply_target.snippet = msg.content
-					if nl := strings.index_byte(app.reply_target.snippet, '\n'); nl >= 0 {
-						app.reply_target.snippet = app.reply_target.snippet[:nl]
-					}
-				}
-				app.typing = true
-				input_clear(app)
-				return
-			}
-			if key == 'i' {
-				if app.editor_waiting {return}
-				app.typing = true
-				input_clear(app)
-				return
-			}
-			if key == 'E' {
-				launch_editor(app)
-				return
-			}
-			if key == 'j' || key == NCKEY_DOWN {
-				cursor_idx := get_cursor_idx(ci)
-				if cursor_idx > 0 {
-					ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
-				}
-			}
-			if key == 'k' || key == NCKEY_UP {
-				cursor_idx := get_cursor_idx(ci)
-				if cursor_idx < len(ci.messages) - 1 {
-					ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
-				}
-			}
-		}
+		return true
 	}
+	return false
+}
+
+update_chat_list :: proc(app: ^App, key: rune) -> bool {
+	if app.focus != .Chats {return false}
+	switch key {
+	case 'j', NCKEY_DOWN:
+		count := len(app.chats)
+		if count > 0 && app.chat_sel < count - 1 {
+			app.chat_sel += 1
+			preview_chat(app, app.chat_sel)
+		}
+		return true
+	case 'k', NCKEY_UP:
+		if app.chat_sel > 0 {
+			app.chat_sel -= 1
+			preview_chat(app, app.chat_sel)
+		}
+		return true
+	case 'l', NCKEY_RIGHT, 10, 13, NCKEY_ENTER:
+		if len(app.chats) > 0 {
+			sel := &app.chats[app.chat_sel]
+			if app.active_idx != app.chat_sel {
+				preview_chat(app, app.chat_sel)
+			}
+			tdlib.send(&app.td, tdlib.open_chat(sel.id))
+			app.status = fmt.tprintf("Chat: %s", sel.title)
+			app.focus = .Messages
+		}
+		return true
+	}
+	return false
+}
+
+update_messages :: proc(app: ^App, key: rune) -> bool {
+	if app.focus != .Messages || app.active_idx < 0 {return false}
+	ci := &app.chats[app.active_idx]
+	switch key {
+	case 'h', NCKEY_LEFT:
+		app.focus = .Chats
+		return true
+	case 'r':
+		if app.editor_waiting {return true}
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			msg := &ci.messages[cursor_idx]
+			app.reply_target.msg_id = msg.id
+			app.reply_target.sender = get_sender_name(app, msg)
+			app.reply_target.snippet = msg.content
+			if nl := strings.index_byte(app.reply_target.snippet, '\n'); nl >= 0 {
+				app.reply_target.snippet = app.reply_target.snippet[:nl]
+			}
+		}
+		app.typing = true
+		input_clear(app)
+		return true
+	case 'i':
+		if app.editor_waiting {return true}
+		app.typing = true
+		input_clear(app)
+		return true
+	case 'E':
+		launch_editor(app)
+		return true
+	case 'j', NCKEY_DOWN:
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx > 0 {
+			ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
+		}
+		return true
+	case 'k', NCKEY_UP:
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < len(ci.messages) - 1 {
+			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
+		}
+		return true
+	}
+	return false
+}
+
+handle_key :: proc(app: ^App, ni: nc.NcInput) {
+	if ni.evtype == nc.EventType.Release {return}
+	key := ni.id
+	ch := rune(ni.eff_text[0])
+	if ch == 0 {ch = key}
+
+	if key == 'q' || key == 'Q' {
+		if app.editor_waiting {
+			_ = os.process_kill(app.editor_proc)
+			_ = os.remove(app.editor_path)
+			app.editor_waiting = false
+			app.editor_path = ""
+			app.editor_chat_id = 0
+		}
+		tdlib.send(&app.td, tdlib.close())
+		app.auth_step = .Closing
+		return
+	}
+	if key == '\t' || key == 9 {
+		if app.focus == .Chats && app.active_idx >= 0 {app.focus = .Messages; return}
+		if app.focus == .Messages {app.focus = .Chats; return}
+		return
+	}
+
+	if update_auth(app, key, ch)     {return}
+	if app.focus == .Messages && app.active_idx >= 0 && app.typing {
+		#partial switch process_input(app, key, ch) {
+		case .Submitted:
+			text := input_text(app)
+			if len(text) > 0 {
+				if app.reply_target.msg_id != 0 {
+					tdlib.send(&app.td, tdlib.send_message_with_reply(app.active_chat, text, app.reply_target.msg_id))
+				} else {
+					tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
+				}
+			}
+			input_clear(app)
+			app.typing = false
+			app.reply_target.msg_id = 0
+		case .Cancelled:
+			app.typing = false
+			app.reply_target.msg_id = 0
+		}
+		return
+	}
+	if update_chat_list(app, key)     {return}
+	if update_messages(app, key)      {return}
 }
 
 submit_input :: proc(app: ^App) {
@@ -706,6 +713,20 @@ preview_chat :: proc(app: ^App, idx: int) {
 	tdlib.send(&app.td, tdlib.get_chat_history(ci.id))
 }
 
+draw_auth :: proc(app: ^App, rows: int, cols: int) {
+	if app.auth_step == .Ready {return}
+	if app.info != "" {
+		nc.set_fg_rgb(app.pl, 180, 180, 180)
+		nc.putstr_yx(app.pl, rows - 2, 0, app.info)
+		nc.set_fg_default(app.pl)
+	}
+	if app.prompt != "" {
+		nc.putstr_yx(app.pl, rows / 2 - 1, 2, app.prompt)
+		input_line := fmt.tprintf("> %s", input_text(app))
+		nc.putstr_yx(app.pl, rows / 2, 2, input_line)
+	}
+}
+
 draw :: proc(app: ^App) {
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
@@ -720,20 +741,10 @@ draw :: proc(app: ^App) {
 	nc.putstr_yx(app.pl, 0, cols - 20, app.status)
 	nc.set_fg_default(app.pl)
 
-	if app.auth_step == .Ready {
-		draw_chat_list(app, rows, cols)
+	if app.focus == .Auth {
+		draw_auth(app, rows, cols)
 	} else {
-		if app.info != "" {
-			nc.set_fg_rgb(app.pl, 180, 180, 180)
-			nc.putstr_yx(app.pl, rows - 2, 0, app.info)
-			nc.set_fg_default(app.pl)
-		}
-
-		if app.prompt != "" {
-			nc.putstr_yx(app.pl, rows / 2 - 1, 2, app.prompt)
-			input_line := fmt.tprintf("> %s", input_text(app))
-			nc.putstr_yx(app.pl, rows / 2, 2, input_line)
-		}
+		draw_chat_list(app, rows, cols)
 	}
 }
 

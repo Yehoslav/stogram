@@ -12,13 +12,13 @@ import nc "notcurses"
 import "tdlib"
 
 ChatInfo :: struct {
-	id:         i64,
-	title:      string,
-	order:      i64,
-	messages:   ^[dynamic]MessageInfo,
-	msg_cursor: int,
-	msg_scroll: int,     // index into DispRows (display row at viewport bottom, -1 = unset)
-	loaded:     bool,
+	id:           i64,
+	title:        string,
+	order:        i64,
+	messages:     ^[dynamic]MessageInfo,
+	msg_cursor_id: i64,  // message ID the cursor is on (0 = unset/newest)
+	msg_scroll:   int,     // index into DispRows (display row at viewport bottom, -1 = unset)
+	loaded:       bool,
 }
 
 MessageInfo :: struct {
@@ -328,7 +328,11 @@ load_messages :: proc(app: ^App, obj: json.Object) {
 		if !obj_ok do continue
 		add_message_from_json(app, msg_obj)
 	}
-	ci.msg_cursor = 0
+	if len(ci.messages) > 0 {
+		ci.msg_cursor_id = ci.messages[0].id
+	} else {
+		ci.msg_cursor_id = 0
+	}
 	ci.msg_scroll = -1
 	ci.loaded = true
 
@@ -522,13 +526,15 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				return
 			}
 			if key == 'j' || key == NCKEY_DOWN {
-				if ci.msg_cursor > 0 {
-					ci.msg_cursor -= 1
+				cursor_idx := get_cursor_idx(ci)
+				if cursor_idx > 0 {
+					ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
 				}
 			}
 			if key == 'k' || key == NCKEY_UP {
-				if ci.msg_cursor < len(ci.messages) - 1 {
-					ci.msg_cursor += 1
+				cursor_idx := get_cursor_idx(ci)
+				if cursor_idx < len(ci.messages) - 1 {
+					ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
 				}
 			}
 		}
@@ -696,9 +702,11 @@ adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
 	if ci.msg_scroll < 0 do return
 	MARGIN := 3
 
+	cursor_idx := get_cursor_idx(ci)
+
 	cursor_row := -1
 	for i := 0; i < len(DispMsgIdx); i += 1 {
-		if DispMsgIdx[i] == ci.msg_cursor {
+		if DispMsgIdx[i] == cursor_idx {
 			cursor_row = i
 			break
 		}
@@ -800,6 +808,14 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 	return fmt.tprintf("Chat%d", msg.sender_id)
 }
 
+get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
+	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {return 0}
+	for i in 0..<len(ci.messages) {
+		if ci.messages[i].id == ci.msg_cursor_id {return i}
+	}
+	return 0
+}
+
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	msg_x := panel_w + 2
 	avail_w := cols - msg_x
@@ -841,11 +857,12 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
 	}
 
-	// Build display rows for a window around msg_cursor
+	// Build display rows for a window around the cursor message
+	cursor_idx := get_cursor_idx(ci)
 	MAX_WIN_MSGS :: 300
 	half := MAX_WIN_MSGS / 2
-	from := min(ci.msg_cursor + half, count - 1)
-	to := max(ci.msg_cursor - half, 0)
+	from := min(cursor_idx + half, count - 1)
+	to := max(cursor_idx - half, 0)
 
 	DispRows: [dynamic]string
 	DispCurs: [dynamic]bool
@@ -882,7 +899,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 				if is_last {prefix = "   "} else {prefix = "│  "}
 			}
 			append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
-			append(&DispCurs, midx == ci.msg_cursor)
+			append(&DispCurs, midx == cursor_idx)
 			append(&DispHead, false)
 			append(&DispMine, msg.outgoing)
 			append(&DispMsgIdx, midx)

@@ -86,6 +86,10 @@ App :: struct {
 	users:        map[i64]UserInfo,
 	reply_target: ReplyTarget,
 	sticker_planes: ^[dynamic]rawptr,
+	editor_waiting: bool,
+	editor_proc:    os.Process,
+	editor_path:    string,
+	editor_chat_id: i64,
 }
 
 main :: proc() {
@@ -143,6 +147,41 @@ app_loop :: proc(app: ^App) {
 
 		if _, ni, ok := nc.get_nblock(app.ncs); ok {
 			handle_key(app, ni)
+		}
+
+		if app.editor_waiting {
+			state, w_err := os.process_wait(app.editor_proc, 0)
+			if w_err == nil && state.exited {
+				app.editor_waiting = false
+				data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
+				chat_name := "Unknown"
+				for c in app.chats {
+					if c.id == app.editor_chat_id {chat_name = c.title; break}
+				}
+				same_chat := app.active_chat == app.editor_chat_id
+				if r_err == nil && len(data) > 0 {
+					content := strings.trim_space(string(data))
+					if len(content) > 0 {
+						input_clear(app)
+						for r in content {
+							input_add_rune(app, r)
+						}
+						app.typing = true
+						if same_chat {
+							app.status = fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name)
+						} else {
+							app.status = fmt.tprintf("Edit done for %s (now viewing %s) — navigate back to send", chat_name, app.chats[app.active_idx].title)
+						}
+					} else {
+						app.status = fmt.tprintf("Editor returned empty message for %s, cancelled", chat_name)
+					}
+				} else {
+					app.status = fmt.tprintf("Failed to read editor output for %s", chat_name)
+				}
+				_ = os.remove(app.editor_path)
+				app.editor_path = ""
+				app.editor_chat_id = 0
+			}
 		}
 
 		draw(app)
@@ -492,6 +531,43 @@ input_text :: proc(app: ^App) -> string {
 	return utf8.runes_to_string(app.input[:])
 }
 
+launch_editor :: proc(app: ^App) {
+	if app.editor_waiting {return}
+	pid := os.get_pid()
+	app.editor_path = fmt.tprintf("/tmp/stogram_edit_%d.txt", pid)
+	text := input_text(app)
+	if len(text) > 0 {
+		f, err := os.open(app.editor_path, {.Write, .Create}, os.Permissions_Default_File)
+		if err == nil {
+			_, _ = os.write(f, transmute([]byte)text)
+			_ = os.close(f)
+		}
+	}
+	term := os.get_env("TERM", context.temp_allocator)
+	if term == "" {term = "xterm"}
+	editor_cmd := os.get_env("EDITOR", context.temp_allocator)
+	if editor_cmd == "" {editor_cmd = "vi"}
+	p, err := os.process_start(os.Process_Desc{
+		command = {term, "-e", editor_cmd, app.editor_path},
+	})
+	if err != nil {
+		app.status = fmt.tprintf("Failed to launch editor: %s", os.error_string(err))
+		_ = os.remove(app.editor_path)
+		app.editor_path = ""
+		return
+	}
+	app.editor_chat_id = app.active_chat
+	chat_name := "Unknown"
+	for c in app.chats {
+		if c.id == app.active_chat {chat_name = c.title; break}
+	}
+	app.editor_proc = p
+	app.editor_waiting = true
+	input_clear(app)
+	app.typing = false
+	app.status = fmt.tprintf("Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
+}
+
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ni.evtype == nc.EventType.Release {
 		return
@@ -515,6 +591,13 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	case .Ready:
 		if key == 'q' || key == 'Q' {
+			if app.editor_waiting {
+				_ = os.process_kill(app.editor_proc)
+				_ = os.remove(app.editor_path)
+				app.editor_waiting = false
+				app.editor_path = ""
+				app.editor_chat_id = 0
+			}
 			tdlib.send(&app.td, tdlib.close())
 			app.auth_step = .Closing
 			return
@@ -600,6 +683,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				return
 			}
 			if key == 'r' {
+				if app.editor_waiting {return}
 				cursor_idx := get_cursor_idx(ci)
 				if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 					msg := &ci.messages[cursor_idx]
@@ -615,8 +699,13 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				return
 			}
 			if key == 'i' {
+				if app.editor_waiting {return}
 				app.typing = true
 				input_clear(app)
+				return
+			}
+			if key == 'E' {
+				launch_editor(app)
 				return
 			}
 			if key == 'j' || key == NCKEY_DOWN {
@@ -929,6 +1018,10 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	if avail_w < 10 {return}
 	msg_rows := rows - 1
 	bot := rows - 1
+	if app.editor_waiting {
+		msg_rows -= 1
+		bot -= 1
+	}
 	if app.typing {
 		msg_rows -= 1
 		bot -= 1
@@ -981,7 +1074,18 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	}
 
 	// draw input line at bottom
-	if app.typing {
+	if app.editor_waiting {
+		nc.set_bg_rgb(app.pl, 40, 30, 55)
+		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.set_bg_default(app.pl)
+		nc.set_fg_rgb(app.pl, 180, 160, 220)
+		chat_name := "Unknown"
+		for c in app.chats {
+			if c.id == app.editor_chat_id {chat_name = c.title; break}
+		}
+		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("Editing message for %s...", chat_name))
+		nc.set_fg_default(app.pl)
+	} else if app.typing {
 		nc.set_bg_rgb(app.pl, 20, 20, 40)
 		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
 		nc.set_bg_default(app.pl)
@@ -1149,6 +1253,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	has_pixel := nc.can_pixel(app.ncs)
 
 	for job in StickerJobs {
+		if job.y + 1 + NCSTICKER_ROWS > rows {continue}
 		msg := &msgs[job.midx]
 		if msg.file_local_path == "" {continue}
 		if !os.exists(msg.file_local_path) {continue}

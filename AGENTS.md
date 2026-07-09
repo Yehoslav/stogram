@@ -142,6 +142,12 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `context.logger` assignment inside `if` blocks does **not persist** — must be at top procedure scope (Odin dev-2026-06).
 - Empty Odin string `""` → `raw_data("")` returns nil → `cstring(nil)` segfaults in C. Guard with `len(s) == 0` before passing to C.
 - `json.marshal` includes all struct fields in output, even empty strings. An empty `string` serializes as `""`, which can override TDLib's internal default.
+- `transmute([]byte)string` converts string to []byte for `os.write` (same memory layout).
+- `os.process_start` and `os.process_kill` return `Error` (union with `#shared_nil`, comparable to nil). Annotated with `@(require_results)` — must handle return values (`_ =` or `or_return`).
+- `os.write` returns `(int, Error)` — use `_, _ = os.write(f, data)` to discard both.
+- `os.process_wait(proc, 0)` polls non-blocking — `Process_State.exited` is true when done.
+- `os.Error` is `union #shared_nil { General_Error, io.Error, runtime.Allocator_Error, Platform_Error }`. Compare with `nil` for no error.
+- `os.open` returns `(^File, Error)` — File is a struct, not an fd.
 
 ### Notcurses Key Events
 - Notcurses separates key events into: `Press`, `Release`, `Repeat`, `Unknown`.
@@ -158,10 +164,32 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `/src/tdlib/request.odin` — Typed struct request builders
 - `/AGENTS.md` — This file
 
-## Future Work
+## Progress
 
-- Chat list pane (left panel, keyboard navigation)
-- Message view pane (right panel)
-- Vim-like key modes (normal, insert, visual, command)
-- External tool integration (spawn $TERMINAL for editors)
-- Lua/Umka configuration (post-prototype)
+### Done
+- Chat list pane: left 25-col panel, sorted by `order` descending, navigation with `j`/`k`/`↑`/`↓`, selection highlight
+- Messages rendered in right pane (newest at bottom, drawn upward), 100ch max-width
+- Chat opening: `l`/`→`/Enter opens highlighted chat and focuses Messages pane, `h`/`←`/Tab switches panes
+- Auth flow (phone → code → 2FA) tested to completion with production credentials
+- Per-chat state: `ChatInfo` owns `messages[]`, `msg_cursor_id`, `msg_scroll`, `loaded` flag
+- Message wrapping with grouping: `wrap_text` word-wraps, `same_group` groups same-sender within 300s, box-drawing (`├─`/`╰─`/`│`)
+- Input as `[dynamic]rune` with cursor editing, `unicode.is_graphic` for message input
+- Display-row-based viewport: `msg_scroll` is `DispRows` index, windowed row building
+- Reply support: `SendMessageWithReply`, reply preview line, reply bar above input
+- Sticker rendering via ncvisual + ffmpeg (WebP), with pixel-aware fallback (`NCBLIT_PIXEL` or `NCBLIT_DEFAULT`)
+- External editor: press `E` in Messages pane → spawns `$TERMINAL -e $EDITOR` with temp file, shows "Waiting for editor...", polls with `os.process_wait(proc, 0)`, reads back content into input buffer on completion
+- Build flag: `-ignore-unknown-attributes` for odin dev-2026-06 compatibility
+
+### In Progress
+- (none)
+
+### Blocked
+- (none)
+
+## Next Steps
+1. More content types (photo, voice captions)
+2. Vim-like key mode system (normal/insert/visual/command)
+3. Left/right arrow cursor movement in typing mode
+4. Load more on scroll – paginate older messages when `k` reaches oldest loaded
+5. Animated sticker formats (TGS Lottie, WebM)
+6. Lua/Umka configuration (post-prototype)

@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strings"
+import "core:unicode"
+import "core:unicode/utf8"
 
 import nc "notcurses"
 import "tdlib"
@@ -51,8 +53,7 @@ App :: struct {
 	td:          tdlib.Client,
 	auth_step:   AuthStep,
 	focus:       FocusPane,
-	input:       [256]u8,
-	input_len:   int,
+	input:       [dynamic]rune,
 	cursor_pos:  int,
 	prompt:      string,
 	info:        string,
@@ -317,14 +318,12 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	case .WaitPhoneNumber:
 		app.auth_step = .EnterPhone
 		app.prompt = "Enter phone number (with country code, e.g. +1234567890):"
-		app.input_len = 0
-		app.cursor_pos = 0
+		input_clear(app)
 
 	case .WaitCode:
 		app.auth_step = .EnterCode
 		app.prompt = "Enter authentication code:"
-		app.input_len = 0
-		app.cursor_pos = 0
+		input_clear(app)
 
 		if code_info, ok := tdlib.get_object(state, "code_info"); ok {
 			if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
@@ -341,8 +340,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		} else {
 			app.prompt = "Enter 2FA password:"
 		}
-		app.input_len = 0
-		app.cursor_pos = 0
+		input_clear(app)
 
 	case .Ready:
 		app.auth_step = .Ready
@@ -367,6 +365,26 @@ NCKEY_UP :: 1115091
 NCKEY_DOWN :: 1115092
 NCKEY_RIGHT :: 1115093
 
+input_add_rune :: proc(app: ^App, ch: rune) {
+	inject_at(&app.input, app.cursor_pos, ch)
+	app.cursor_pos += 1
+}
+
+input_backspace :: proc(app: ^App) {
+	if app.cursor_pos == 0 {return}
+	app.cursor_pos -= 1
+	ordered_remove(&app.input, app.cursor_pos)
+}
+
+input_clear :: proc(app: ^App) {
+	clear(&app.input)
+	app.cursor_pos = 0
+}
+
+input_text :: proc(app: ^App) -> string {
+	return utf8.runes_to_string(app.input[:])
+}
+
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ni.evtype == nc.EventType.Release {
 		return
@@ -381,16 +399,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			return
 		}
 		if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
-			if app.input_len > 0 {
-				app.input_len -= 1
-				app.cursor_pos -= 1
-			}
+			input_backspace(app)
 			return
 		}
-		if ch >= 32 && ch < 127 && app.input_len < len(app.input) - 1 {
-			app.input[app.input_len] = u8(ch)
-			app.input_len += 1
-			app.cursor_pos += 1
+		if unicode.is_graphic(ch) {
+			input_add_rune(app, ch)
 		}
 
 	case .Ready:
@@ -444,38 +457,31 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 					return
 				}
 				if key == 10 || key == 13 || key == NCKEY_ENTER {
-					text := string(app.input[:app.input_len])
+					text := input_text(app)
 					if len(text) > 0 {
 						tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
 					}
-					app.input_len = 0
-					app.cursor_pos = 0
+					input_clear(app)
 					app.typing = false
 					return
 				}
 				if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
-					if app.input_len > 0 {
-						app.input_len -= 1
-						app.cursor_pos -= 1
-					}
+					input_backspace(app)
 					return
 				}
-				if ch >= 32 && ch < 127 && app.input_len < len(app.input) - 1 {
-					app.input[app.input_len] = u8(ch)
-					app.input_len += 1
-					app.cursor_pos += 1
+				if unicode.is_graphic(ch) {
+					input_add_rune(app, ch)
 				}
 				return
 			}
 
-		if key == 'h' || key == NCKEY_LEFT {
+			if key == 'h' || key == NCKEY_LEFT {
 				app.focus = .Chats
 				return
 			}
 			if key == 'i' {
 				app.typing = true
-				app.input_len = 0
-				app.cursor_pos = 0
+				input_clear(app)
 				return
 			}
 			if key == 'j' || key == NCKEY_DOWN {
@@ -495,34 +501,33 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 }
 
 submit_input :: proc(app: ^App) {
-	input := string(app.input[:app.input_len])
+	text := input_text(app)
 
 	#partial switch app.auth_step {
 	case .EnterPhone:
-		app.phone = input
+		app.phone = text
 		app.auth_step = .WaitCode
 		app.prompt = ""
-		app.info = fmt.tprintf("Phone: %s", input)
+		app.info = fmt.tprintf("Phone: %s", text)
 		app.status = "Requesting code..."
-		req := tdlib.set_authentication_phone_number(input)
+		req := tdlib.set_authentication_phone_number(text)
 		tdlib.send(&app.td, req)
 
 	case .EnterCode:
 		app.auth_step = .WaitPassword
 		app.prompt = ""
 		app.status = "Checking code..."
-		req := tdlib.check_authentication_code(input)
+		req := tdlib.check_authentication_code(text)
 		tdlib.send(&app.td, req)
 
 	case .EnterPassword:
 		app.prompt = ""
 		app.status = "Checking password..."
-		req := tdlib.check_authentication_password(input)
+		req := tdlib.check_authentication_password(text)
 		tdlib.send(&app.td, req)
 	}
 
-	app.input_len = 0
-	app.cursor_pos = 0
+	input_clear(app)
 }
 
 preview_chat :: proc(app: ^App, idx: int) {
@@ -563,7 +568,7 @@ draw :: proc(app: ^App) {
 
 		if app.prompt != "" {
 			nc.putstr_yx(app.pl, rows / 2 - 1, 2, app.prompt)
-			input_line := fmt.tprintf("> %s", string(app.input[:app.input_len]))
+			input_line := fmt.tprintf("> %s", input_text(app))
 			nc.putstr_yx(app.pl, rows / 2, 2, input_line)
 		}
 	}
@@ -779,13 +784,12 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 
 	view_bottom := max(min(ci.msg_scroll, count - 1), 0)
 
-	// draw input line at bottom row
+	// draw input line at bottom
 	if app.typing {
 		nc.set_bg_rgb(app.pl, 20, 20, 40)
 		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
 		nc.set_bg_default(app.pl)
-		input_line := fmt.tprintf("> %s", string(app.input[:app.input_len]))
-		nc.putstr_yx(app.pl, rows - 1, msg_x, input_line)
+		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
 	}
 
 	// Collect display rows, oldest → newest (= top → bottom on screen)

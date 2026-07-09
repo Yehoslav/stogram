@@ -53,6 +53,16 @@ ReplyTarget :: struct {
 	snippet: string,
 }
 
+DisplayRow :: struct {
+	text:    string,
+	curs:    bool,
+	head:    bool,
+	mine:    bool,
+	reply:   bool,
+	sticker: int,
+	msg_idx: int,
+}
+
 AuthStep :: enum {
 	Init,
 	WaitTdlibParams,
@@ -535,6 +545,8 @@ NCKEY_UP :: 1115091
 NCKEY_DOWN :: 1115092
 NCKEY_RIGHT :: 1115093
 
+NCSTICKER_ROWS :: 5
+
 launch_editor :: proc(app: ^App) {
 	if app.editor_waiting {return}
 	pid := os.get_pid()
@@ -869,7 +881,7 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	}
 }
 
-adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
+adjust_msg_scroll :: proc(app: ^App, rows: ^#soa[dynamic]DisplayRow, msg_rows: int) {
 	if app.active_idx < 0 do return
 	ci := &app.chats[app.active_idx]
 	if ci.msg_scroll < 0 do return
@@ -878,15 +890,15 @@ adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
 	cursor_idx := get_cursor_idx(ci)
 
 	cursor_row := -1
-	for i := 0; i < len(DispMsgIdx); i += 1 {
-		if DispMsgIdx[i] == cursor_idx {
+	for i := 0; i < len(rows); i += 1 {
+		if rows[i].msg_idx == cursor_idx {
 			cursor_row = i
 			break
 		}
 	}
 	if cursor_row < 0 do return
 
-	max_row := len(DispMsgIdx) - 1
+	max_row := len(rows) - 1
 	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
 
 	if cursor_row < scroll_start + MARGIN {
@@ -898,6 +910,90 @@ adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
 }
 
 
+build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: int, content_w: int) -> (disp_rows: #soa[dynamic]DisplayRow) {
+	count := len(msgs)
+	if count == 0 {return}
+	MAX_WIN_MSGS :: 300
+	half := MAX_WIN_MSGS / 2
+	from := min(cursor_idx + half, count - 1)
+	to := max(cursor_idx - half, 0)
+	for midx := from; midx >= to; midx -= 1 {
+		msg := &msgs[midx]
+		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
+		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
+
+		if is_first {
+			who := get_sender_name(app, msg)
+			append(&disp_rows, DisplayRow{
+				text    = fmt.tprintf("○  %s %s ", format_time(msg.date), who),
+				curs    = false,
+				head    = true,
+				mine    = msg.outgoing,
+				msg_idx = int(midx),
+			})
+		}
+
+		if msg.reply_to_msg_id != 0 {
+			reply_who := "Unknown"
+			reply_snippet := ""
+			if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
+				reply_who = get_sender_name(app, rmsg)
+				reply_snippet = rmsg.content
+				if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
+					reply_snippet = reply_snippet[:nl]
+				}
+			}
+			if reply_snippet == "" {reply_snippet = "Unknown message"}
+			append(&disp_rows, DisplayRow{
+				text    = fmt.tprintf("│ ↰ %s: %s", reply_who, reply_snippet),
+				curs    = false,
+				mine    = msg.outgoing,
+				reply   = true,
+				msg_idx = int(midx),
+			})
+		}
+
+		if msg.is_sticker {
+			emoji := msg.content
+			if emoji == "" {emoji = "🖼️"}
+			for ri in 1 ..= NCSTICKER_ROWS {
+				prefix: string
+				if ri == 1 {
+					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+				} else {
+					if is_last {prefix = "   "} else {prefix = "│  "}
+				}
+				append(&disp_rows, DisplayRow{
+					text    = fmt.tprintf("%s%s", prefix, emoji),
+					curs    = midx == cursor_idx,
+					mine    = msg.outgoing,
+					sticker = ri,
+					msg_idx = int(midx),
+				})
+			}
+		} else {
+			txt := msg.content
+			if txt == "" {txt = "[non-text message]"}
+			wrapped := wrap_text(txt, content_w)
+
+			for wi := 0; wi < len(wrapped); wi += 1 {
+				prefix: string
+				if wi == 0 {
+					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+				} else {
+					if is_last {prefix = "   "} else {prefix = "│  "}
+				}
+				append(&disp_rows, DisplayRow{
+					text    = fmt.tprintf("%s%s", prefix, wrapped[wi]),
+					curs    = midx == cursor_idx,
+					mine    = msg.outgoing,
+					msg_idx = int(midx),
+				})
+			}
+		}
+	}
+	return
+}
 
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	// Destroy leftover sticker child planes from last frame
@@ -985,112 +1081,19 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
 	}
 
-	// Build display rows for a window around the cursor message
-	cursor_idx := get_cursor_idx(ci)
-	MAX_WIN_MSGS :: 300
-	half := MAX_WIN_MSGS / 2
-	from := min(cursor_idx + half, count - 1)
-	to := max(cursor_idx - half, 0)
-
-	NCSTICKER_ROWS :: 5
-
-	DispRows: [dynamic]string
-	DispCurs: [dynamic]bool
-	DispHead: [dynamic]bool
-	DispMine: [dynamic]bool
-	DispReply: [dynamic]bool
-	DispSticker: [dynamic]int // 0 = not sticker, n = nth row of sticker (1-indexed)
-	DispMsgIdx: [dynamic]int
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
 
-	for midx := from; midx >= to; midx -= 1 {
-		msg := &msgs[midx]
-		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
-		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
-
-		if is_first {
-			who := get_sender_name(app, msg)
-			// INFO: If the trailing space is removed than the header will have traling next line in some contexts
-			append(&DispRows, fmt.tprintf("○  %s %s ", format_time(msg.date), who))
-			append(&DispCurs, false)
-			append(&DispHead, true)
-			append(&DispMine, msg.outgoing)
-			append(&DispReply, false)
-			append(&DispSticker, 0)
-			append(&DispMsgIdx, int(midx))
-		}
-
-		if msg.reply_to_msg_id != 0 {
-			reply_who := "Unknown"
-			reply_snippet := ""
-			if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
-				reply_who = get_sender_name(app, rmsg)
-				reply_snippet = rmsg.content
-				if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
-					reply_snippet = reply_snippet[:nl]
-				}
-			}
-			if reply_snippet == "" {reply_snippet = "Unknown message"}
-			append(&DispRows, fmt.tprintf("│ ↰ %s: %s", reply_who, reply_snippet))
-			append(&DispCurs, false)
-			append(&DispHead, false)
-			append(&DispMine, msg.outgoing)
-			append(&DispReply, true)
-			append(&DispSticker, 0)
-			append(&DispMsgIdx, int(midx))
-		}
-
-		if msg.is_sticker {
-			emoji := msg.content
-			if emoji == "" {emoji = "🖼️"}
-			for ri in 1 ..= NCSTICKER_ROWS {
-				prefix: string
-				if ri == 1 {
-					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
-				} else {
-					if is_last {prefix = "   "} else {prefix = "│  "}
-				}
-				append(&DispRows, fmt.tprintf("%s%s", prefix, emoji))
-				append(&DispCurs, midx == cursor_idx)
-				append(&DispHead, false)
-				append(&DispMine, msg.outgoing)
-				append(&DispReply, false)
-				append(&DispSticker, ri)
-				append(&DispMsgIdx, int(midx))
-			}
-		} else {
-			txt := msg.content
-			if txt == "" {txt = "[non-text message]"}
-			wrapped := wrap_text(txt, content_w)
-
-			for wi := 0; wi < len(wrapped); wi += 1 {
-				prefix: string
-				if wi == 0 {
-					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
-				} else {
-					if is_last {prefix = "   "} else {prefix = "│  "}
-				}
-				append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
-				append(&DispCurs, midx == cursor_idx)
-				append(&DispHead, false)
-				append(&DispMine, msg.outgoing)
-				append(&DispReply, false)
-				append(&DispSticker, 0)
-				append(&DispMsgIdx, int(midx))
-			}
-		}
-	}
-
-	if len(DispRows) == 0 {return}
+	disp_rows := build_display_rows(app, msgs, get_cursor_idx(ci), content_w)
+	if len(disp_rows) == 0 {return}
 
 	// Initialize or clamp scroll to valid range
-	if ci.msg_scroll < 0 || ci.msg_scroll >= len(DispRows) {
-		ci.msg_scroll = len(DispRows) - 1
+	if ci.msg_scroll < 0 || ci.msg_scroll >= len(disp_rows) {
+		ci.msg_scroll = len(disp_rows) - 1
 	}
 
 	// Adjust scroll to keep cursor visible in viewport
-	adjust_msg_scroll(app, &DispMsgIdx, msg_rows)
+	adjust_msg_scroll(app, &disp_rows, msg_rows)
 
 	// Compute viewport window
 	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
@@ -1102,7 +1105,8 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	}
 	StickerJobs: [dynamic]DrawStickerJob
 	for ri := ci.msg_scroll; ri >= scroll_start && y >= 1; ri -= 1 {
-		txt := DispRows[ri]
+		row := disp_rows[ri]
+		txt := row.text
 
 		n := 0
 		clipped := txt
@@ -1114,10 +1118,10 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			n += 1
 		}
 
-		if DispReply[ri] {
+		if row.reply {
 			nc.set_fg_rgb(app.pl, 130, 130, 130)
-		} else if DispHead[ri] {
-			if DispMine[ri] {
+		} else if row.head {
+			if row.mine {
 				nc.set_fg_rgb(app.pl, 100, 100, 100)
 			} else {
 				nc.set_fg_rgb(app.pl, 0, 200, 255)
@@ -1126,7 +1130,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			nc.set_fg_default(app.pl)
 		}
 
-		if DispCurs[ri] {
+		if row.curs {
 			nc.set_bg_rgb(app.pl, 50, 50, 80)
 			nc.putstr_yx(app.pl, y, msg_x, fmt.tprintf("%*s", avail_w, " "))
 			nc.putstr_yx(app.pl, y, msg_x, clipped)
@@ -1135,8 +1139,8 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			nc.putstr_yx(app.pl, y, msg_x, clipped)
 		}
 
-		if DispSticker[ri] == 1 {
-			append(&StickerJobs, DrawStickerJob{y, DispMsgIdx[ri]})
+		if row.sticker == 1 {
+			append(&StickerJobs, DrawStickerJob{y, row.msg_idx})
 		}
 
 		y -= 1

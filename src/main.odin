@@ -22,12 +22,18 @@ ChatInfo :: struct {
 }
 
 MessageInfo :: struct {
-	id:        i64,
-	chat_id:   i64,
-	sender_id: i64,
-	content:   string,
-	date:      i64,
-	outgoing:  bool,
+	id:             i64,
+	chat_id:        i64,
+	sender_id:      i64,
+	content:        string,
+	date:           i64,
+	outgoing:       bool,
+	sender_is_user: bool,
+}
+
+UserInfo :: struct {
+	id:           i64,
+	display_name: string,
 }
 
 AuthStep :: enum {
@@ -65,6 +71,7 @@ App :: struct {
 	active_idx:  int,
 	active_chat: i64,
 	typing:      bool,
+	users:       map[i64]UserInfo,
 }
 
 main :: proc() {
@@ -99,6 +106,7 @@ main :: proc() {
 		focus      = .Chats,
 		chats      = new([dynamic]ChatInfo),
 		active_idx = -1,
+		users      = make(map[i64]UserInfo),
 	}
 
 	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
@@ -171,6 +179,21 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	case .File:
 	// TODO: file download progress
+
+	case .User:
+		user_obj, ok := tdlib.get_object(obj, "user")
+		if !ok do return
+		uid, _ := tdlib.get_int(user_obj, "id")
+		if uid == 0 do return
+		fn, _ := tdlib.get_string(user_obj, "first_name")
+		ln, _ := tdlib.get_string(user_obj, "last_name")
+		dn := fn
+		if ln != "" {
+			if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
+		}
+		if dn == "" {dn = fmt.tprintf("User%d", uid)}
+		app.users[uid] = UserInfo{id = uid, display_name = strings.clone(dn)}
+		log.infof("Cached user %d: %s", uid, dn)
 	}
 
 	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "messages" {
@@ -244,10 +267,17 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 	outgoing, _ := tdlib.get_bool(msg, "is_outgoing")
 
 	sender_id: i64 = 0
+	sender_is_user := false
 	if sid_obj, ok := tdlib.get_object(msg, "sender_id"); ok {
 		sid, _ := tdlib.get_int(sid_obj, "user_id")
-		if sid == 0 {sid, _ = tdlib.get_int(sid_obj, "chat_id")}
-		sender_id = sid
+		if sid != 0 {
+			sender_id = sid
+			sender_is_user = true
+		} else {
+			sid, _ = tdlib.get_int(sid_obj, "chat_id")
+			sender_id = sid
+			sender_is_user = false
+		}
 	}
 
 	content_str := ""
@@ -264,12 +294,16 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 	}
 
 	info := MessageInfo {
-		id        = id,
-		chat_id   = chat_id,
-		sender_id = sender_id,
-		content   = content_str,
-		date      = date,
-		outgoing  = outgoing,
+		id             = id,
+		chat_id        = chat_id,
+		sender_id      = sender_id,
+		content        = content_str,
+		date           = date,
+		outgoing       = outgoing,
+		sender_is_user = sender_is_user,
+	}
+	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
+		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
 	}
 	if prepend {
 		inject_at(ci.messages, 0, info)
@@ -752,6 +786,20 @@ same_group :: proc(a, b: ^MessageInfo) -> bool {
 	return diff <= GROUP_SECS
 }
 
+get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
+	if msg.outgoing {return "You"}
+	if msg.sender_is_user {
+		if msg.sender_id in app.users {
+			return app.users[msg.sender_id].display_name
+		}
+		return fmt.tprintf("User%d", msg.sender_id)
+	}
+	for c in app.chats {
+		if c.id == msg.sender_id {return c.title}
+	}
+	return fmt.tprintf("Chat%d", msg.sender_id)
+}
+
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	msg_x := panel_w + 2
 	avail_w := cols - msg_x
@@ -813,9 +861,9 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
 
 		if is_first {
-			who := "You"
-			if !msg.outgoing {who = fmt.tprintf("User%d ", msg.sender_id)}
-			append(&DispRows, fmt.tprintf("○  %s %s", format_time(msg.date), who))
+			who := get_sender_name(app, msg)
+			// INFO: If the trailing space is removed than the header will have traling next line in some contexts
+			append(&DispRows, fmt.tprintf("○  %s %s ", format_time(msg.date), who))
 			append(&DispCurs, false)
 			append(&DispHead, true)
 			append(&DispMine, msg.outgoing)

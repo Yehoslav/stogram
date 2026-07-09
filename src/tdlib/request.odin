@@ -56,6 +56,11 @@ GetChat :: struct {
 	chat_id: i64 `json:"chat_id"`,
 }
 
+GetUser :: struct {
+	type_:   string `json:"@type"`,
+	user_id: i64 `json:"user_id"`,
+}
+
 OpenChat :: struct {
 	type_:   string `json:"@type"`,
 	chat_id: i64 `json:"chat_id"`,
@@ -156,6 +161,10 @@ get_chats :: proc(limit: i32 = 100) -> GetChats {
 
 get_chat :: proc(chat_id: i64) -> GetChat {
 	return GetChat{type_ = "getChat", chat_id = chat_id}
+}
+
+get_user :: proc(user_id: i64) -> GetUser {
+	return GetUser{type_ = "getUser", user_id = user_id}
 }
 
 open_chat :: proc(chat_id: i64) -> OpenChat {

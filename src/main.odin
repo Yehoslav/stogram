@@ -7,9 +7,16 @@ import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strings"
+import "core:time"
 
 import nc "notcurses"
 import "tdlib"
+
+TDLibEvent :: struct { obj: json.Object }
+KeyPress   :: nc.NcInput
+EditorPoll :: struct {}
+
+Msg :: union { TDLibEvent, KeyPress, EditorPoll }
 
 ChatInfo :: struct {
 	id:            i64,
@@ -135,56 +142,89 @@ main :: proc() {
 }
 
 app_loop :: proc(app: ^App) {
+	msgs: [dynamic]Msg
+	defer delete(msgs)
+
 	for app.auth_step != .Closing {
-		if val, ok := tdlib.receive(&app.td, 0.02); ok {
-			obj, obj_ok := val.(json.Object)
-			if obj_ok {
-				handle_update(app, obj)
-			}
+		clear(&msgs)
+		poll_events(app, &msgs)
+		for msg in msgs {
+			handle_msg(app, msg)
 		}
-
-		if _, ni, ok := nc.get_nblock(app.ncs); ok {
-			handle_key(app, ni)
-		}
-
-		if app.editor_waiting {
-			state, w_err := os.process_wait(app.editor_proc, 0)
-			if w_err == nil && state.exited {
-				app.editor_waiting = false
-				data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
-				chat_name := "Unknown"
-				for c in app.chats {
-					if c.id == app.editor_chat_id {chat_name = c.title; break}
-				}
-				same_chat := app.active_chat == app.editor_chat_id
-				if r_err == nil && len(data) > 0 {
-					content := strings.trim_space(string(data))
-					if len(content) > 0 {
-						input_clear(app)
-						for r in content {
-							input_add_rune(app, r)
-						}
-						app.typing = true
-						if same_chat {
-							app.status = fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name)
-						} else {
-							app.status = fmt.tprintf("Edit done for %s (now viewing %s) — navigate back to send", chat_name, app.chats[app.active_idx].title)
-						}
-					} else {
-						app.status = fmt.tprintf("Editor returned empty message for %s, cancelled", chat_name)
-					}
-				} else {
-					app.status = fmt.tprintf("Failed to read editor output for %s", chat_name)
-				}
-				_ = os.remove(app.editor_path)
-				app.editor_path = ""
-				app.editor_chat_id = 0
-			}
-		}
-
 		draw(app)
 		nc.render(app.ncs)
 	}
+}
+
+poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
+	val, ok := tdlib.receive(&app.td, 0)
+	if ok {
+		if obj, obj_ok := val.(json.Object); obj_ok {
+			append(msgs, Msg(TDLibEvent{obj}))
+		}
+		for {
+			val, ok := tdlib.receive(&app.td, 0)
+			if !ok {break}
+			if obj, obj_ok := val.(json.Object); obj_ok {
+				append(msgs, Msg(TDLibEvent{obj}))
+			}
+		}
+	} else {
+		time.sleep(5 * time.Millisecond)
+	}
+
+	if _, ni, ok := nc.get_nblock(app.ncs); ok {
+		append(msgs, Msg(KeyPress(ni)))
+	}
+
+	if app.editor_waiting {
+		append(msgs, Msg(EditorPoll{}))
+	}
+}
+
+handle_msg :: proc(app: ^App, msg: Msg) {
+	#partial switch m in msg {
+	case TDLibEvent:
+		handle_update(app, m.obj)
+	case KeyPress:
+		handle_key(app, m)
+	case EditorPoll:
+		handle_editor_done(app)
+	}
+}
+
+handle_editor_done :: proc(app: ^App) {
+	state, w_err := os.process_wait(app.editor_proc, 0)
+	if w_err != nil || !state.exited {return}
+	app.editor_waiting = false
+	data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
+	chat_name := "Unknown"
+	for c in app.chats {
+		if c.id == app.editor_chat_id {chat_name = c.title; break}
+	}
+	same_chat := app.active_chat == app.editor_chat_id
+	if r_err == nil && len(data) > 0 {
+		content := strings.trim_space(string(data))
+		if len(content) > 0 {
+			input_clear(app)
+			for r in content {
+				input_add_rune(app, r)
+			}
+			app.typing = true
+			if same_chat {
+				app.status = fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name)
+			} else {
+				app.status = fmt.tprintf("Edit done for %s (now viewing %s) — navigate back to send", chat_name, app.chats[app.active_idx].title)
+			}
+		} else {
+			app.status = fmt.tprintf("Editor returned empty message for %s, cancelled", chat_name)
+		}
+	} else {
+		app.status = fmt.tprintf("Failed to read editor output for %s", chat_name)
+	}
+	_ = os.remove(app.editor_path)
+	app.editor_path = ""
+	app.editor_chat_id = 0
 }
 
 handle_update :: proc(app: ^App, obj: json.Object) {

@@ -7,6 +7,7 @@ import "core:os"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
+import "core:c/libc"
 
 import nc "notcurses"
 import "tdlib"
@@ -957,9 +958,9 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 }
 
 format_time :: proc(unix_ts: i64) -> string {
-	h := (unix_ts / 3600) % 24
-	m := (unix_ts / 60) % 60
-	return fmt.tprintf("%02d:%02d", h, m)
+	ts := libc.time_t(unix_ts)
+	tm := libc.localtime(&ts)
+	return fmt.tprintf("%02d:%02d", tm.tm_hour, tm.tm_min)
 }
 
 @(private)

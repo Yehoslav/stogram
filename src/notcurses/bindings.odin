@@ -198,6 +198,12 @@ foreign lib {
 	@(link_name = "ncpile_rasterize")
 	_pile_rasterize :: proc(p: ^Plane) -> c.int ---
 
+	@(link_name = "notcurses_check_pixel_support")
+	_check_pixel_support :: proc(nc: ^Notcurses) -> c.int ---
+
+	@(link_name = "notcurses_canopen_images")
+	_canopen_images :: proc(nc: ^Notcurses) -> bool ---
+
 	@(link_name = "ncplane_destroy")
 	_plane_destroy :: proc(p: ^Plane) ---
 

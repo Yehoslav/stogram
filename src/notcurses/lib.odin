@@ -146,3 +146,11 @@ visual_blit :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions) -> 
 visual_destroy :: proc(ncv: ^Ncvisual) {
 	_visual_destroy(ncv)
 }
+
+can_pixel :: proc(nc: ^Notcurses) -> bool {
+	return _check_pixel_support(nc) != 0
+}
+
+canopen_images :: proc(nc: ^Notcurses) -> bool {
+	return _canopen_images(nc)
+}

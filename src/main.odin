@@ -1146,6 +1146,8 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	}
 
 	// Render stickers
+	has_pixel := nc.can_pixel(app.ncs)
+
 	for job in StickerJobs {
 		msg := &msgs[job.midx]
 		if msg.file_local_path == "" {continue}
@@ -1160,11 +1162,20 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			cols = c.uint(content_w),
 		})
 		if child != nil {
-			vopts := nc.NcvisualOptions {
-				n       = child,
-				scaling = c.int(nc.Ncscale.Scale),
-				blitter = c.int(nc.Ncblitter.Default),
-				flags   = 0,
+			vopts: nc.NcvisualOptions
+			if has_pixel {
+				vopts = nc.NcvisualOptions {
+					n       = child,
+					scaling = c.int(nc.Ncscale.Scale),
+					blitter = c.int(nc.Ncblitter.Pixel),
+					flags   = u64(nc.NcvisualOption.NoDegrade),
+				}
+			} else {
+				vopts = nc.NcvisualOptions {
+					n       = child,
+					scaling = c.int(nc.Ncscale.Scale),
+					blitter = c.int(nc.Ncblitter.Default),
+				}
 			}
 			nc.visual_blit(app.ncs, v, &vopts)
 			append(app.sticker_planes, rawptr(child))

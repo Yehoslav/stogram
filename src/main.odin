@@ -17,7 +17,7 @@ ChatInfo :: struct {
 	order:      i64,
 	messages:   ^[dynamic]MessageInfo,
 	msg_cursor: int,
-	msg_scroll: int,
+	msg_scroll: int,     // index into DispRows (display row at viewport bottom, -1 = unset)
 	loaded:     bool,
 }
 
@@ -250,7 +250,7 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		sender_id = sid
 	}
 
-	content_str := "[non-text message]"
+	content_str := ""
 	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
 		if ct, _ := tdlib.get_type(content_obj); ct == "messageText" {
 			if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
@@ -258,6 +258,8 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 					content_str = text
 				}
 			}
+		} else {
+			content_str = fmt.tprintf("[%s]", ct)
 		}
 	}
 
@@ -293,6 +295,7 @@ load_messages :: proc(app: ^App, obj: json.Object) {
 		add_message_from_json(app, msg_obj)
 	}
 	ci.msg_cursor = 0
+	ci.msg_scroll = -1
 	ci.loaded = true
 
 	if len(ci.messages) == 1 {
@@ -487,13 +490,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			if key == 'j' || key == NCKEY_DOWN {
 				if ci.msg_cursor > 0 {
 					ci.msg_cursor -= 1
-					adjust_msg_scroll(app)
 				}
 			}
 			if key == 'k' || key == NCKEY_UP {
 				if ci.msg_cursor < len(ci.messages) - 1 {
 					ci.msg_cursor += 1
-					adjust_msg_scroll(app)
 				}
 			}
 		}
@@ -655,24 +656,29 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	}
 }
 
-adjust_msg_scroll :: proc(app: ^App) {
+adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
 	if app.active_idx < 0 do return
 	ci := &app.chats[app.active_idx]
+	if ci.msg_scroll < 0 do return
 	MARGIN := 3
-	rows, _ := nc.dim_yx(app.pl)
-	msg_rows := rows - 1
-	if app.typing {msg_rows -= 1}
-	count := len(ci.messages)
-	if count <= 1 do return
-	max_scroll := max(count - msg_rows, 0)
 
-	cursor_row := ci.msg_cursor - ci.msg_scroll
-
-	if cursor_row < MARGIN {
-		ci.msg_scroll = max(ci.msg_cursor - MARGIN, 0)
+	cursor_row := -1
+	for i := 0; i < len(DispMsgIdx); i += 1 {
+		if DispMsgIdx[i] == ci.msg_cursor {
+			cursor_row = i
+			break
+		}
 	}
-	if cursor_row > msg_rows - 1 - MARGIN {
-		ci.msg_scroll = min(ci.msg_cursor - (msg_rows - 1 - MARGIN), max_scroll)
+	if cursor_row < 0 do return
+
+	max_row := len(DispMsgIdx) - 1
+	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
+
+	if cursor_row < scroll_start + MARGIN {
+		ci.msg_scroll = clamp(cursor_row + msg_rows - 1 - MARGIN, 0, max_row)
+	}
+	if cursor_row > ci.msg_scroll - MARGIN {
+		ci.msg_scroll = clamp(cursor_row + MARGIN, 0, max_row)
 	}
 }
 
@@ -779,11 +785,6 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		return
 	}
 
-	if ci.msg_cursor < ci.msg_scroll {ci.msg_scroll = ci.msg_cursor}
-	if ci.msg_cursor > ci.msg_scroll + msg_rows - 1 {ci.msg_scroll = ci.msg_cursor - msg_rows + 1}
-
-	view_bottom := max(min(ci.msg_scroll, count - 1), 0)
-
 	// draw input line at bottom
 	if app.typing {
 		nc.set_bg_rgb(app.pl, 20, 20, 40)
@@ -792,22 +793,33 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
 	}
 
-	// Collect display rows, oldest → newest (= top → bottom on screen)
+	// Build display rows for a window around msg_cursor
+	MAX_WIN_MSGS :: 300
+	half := MAX_WIN_MSGS / 2
+	from := min(ci.msg_cursor + half, count - 1)
+	to := max(ci.msg_cursor - half, 0)
+
 	DispRows: [dynamic]string
 	DispCurs: [dynamic]bool
-	content_w := avail_w - 4
+	DispHead: [dynamic]bool
+	DispMine: [dynamic]bool
+	DispMsgIdx: [dynamic]int
+	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
 
-	for midx := count - 1; midx >= view_bottom; midx -= 1 {
+	for midx := from; midx >= to; midx -= 1 {
 		msg := &msgs[midx]
 		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
-		is_last := midx - 1 < view_bottom || !same_group(msg, &msgs[midx - 1])
+		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
 
 		if is_first {
 			who := "You"
-			if !msg.outgoing {who = fmt.tprintf("User%d", msg.sender_id)}
-			append(&DispRows, fmt.tprintf("○  %s %s", who, format_time(msg.date)))
+			if !msg.outgoing {who = fmt.tprintf("User%d ", msg.sender_id)}
+			append(&DispRows, fmt.tprintf("○  %s %s", format_time(msg.date), who))
 			append(&DispCurs, false)
+			append(&DispHead, true)
+			append(&DispMine, msg.outgoing)
+			append(&DispMsgIdx, midx)
 		}
 
 		txt := msg.content
@@ -823,18 +835,28 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			}
 			append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
 			append(&DispCurs, midx == ci.msg_cursor)
-		}
-
-		when false do if is_last {
-			append(&DispRows, "")
-			append(&DispCurs, false)
+			append(&DispHead, false)
+			append(&DispMine, msg.outgoing)
+			append(&DispMsgIdx, midx)
 		}
 	}
 
-	// Draw rows bottom → top (reversed)
+	if len(DispRows) == 0 {return}
+
+	// Initialize or clamp scroll to valid range
+	if ci.msg_scroll < 0 || ci.msg_scroll >= len(DispRows) {
+		ci.msg_scroll = len(DispRows) - 1
+	}
+
+	// Adjust scroll to keep cursor visible in viewport
+	adjust_msg_scroll(app, &DispMsgIdx, msg_rows)
+
+	// Compute viewport window
+	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
+
+	// Draw rows from msg_scroll (bottom) down to scroll_start (top)
 	y := bot
-	for di := 0; di < len(DispRows) && y >= 1; di += 1 {
-		ri := len(DispRows) - 1 - di
+	for ri := ci.msg_scroll; ri >= scroll_start && y >= 1; ri -= 1 {
 		txt := DispRows[ri]
 
 		n := 0
@@ -845,6 +867,16 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 				break
 			}
 			n += 1
+		}
+
+		if DispHead[ri] {
+			if DispMine[ri] {
+				nc.set_fg_rgb(app.pl, 100, 100, 100)
+			} else {
+				nc.set_fg_rgb(app.pl, 0, 200, 255)
+			}
+		} else {
+			nc.set_fg_default(app.pl)
 		}
 
 		if DispCurs[ri] {

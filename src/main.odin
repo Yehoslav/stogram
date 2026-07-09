@@ -307,21 +307,6 @@ update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
 	sort_chats(app.chats)
 }
 
-sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
-	n := len(chats)
-	for i in 0 ..< n - 1 {
-		max_idx := i
-		for j in i + 1 ..< n {
-			if chats[j].order > chats[max_idx].order {
-				max_idx = j
-			}
-		}
-		if max_idx != i {
-			chats[i], chats[max_idx] = chats[max_idx], chats[i]
-		}
-	}
-}
-
 add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false) {
 	chat_id, _ := tdlib.get_int(msg, "chat_id")
 	if chat_id != app.active_chat || app.active_idx < 0 do return
@@ -907,104 +892,7 @@ adjust_msg_scroll :: proc(app: ^App, DispMsgIdx: ^[dynamic]int, msg_rows: int) {
 	}
 }
 
-wrap_text :: proc(text: string, max_w: int) -> [dynamic]string {
-	lines: [dynamic]string
-	if max_w < 1 {append(&lines, text); return lines}
 
-	rest := text
-	for {
-		nl := strings.index_byte(rest, '\n')
-		para: string
-		if nl < 0 {
-			para = rest
-			rest = ""
-		} else {
-			para = rest[:nl]
-			rest = rest[nl + 1:]
-		}
-
-		// split para into words by space/tab
-		words: [dynamic]string
-		ws := 0
-		for i := 0; i <= len(para); i += 1 {
-			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
-				if i > ws {append(&words, para[ws:i])}
-				ws = i + 1
-			}
-		}
-
-		if len(words) == 0 {
-			append(&lines, "")
-			if len(rest) == 0 {break}
-			continue
-		}
-
-		acc: [dynamic]string
-		acc_rw := 0
-
-		for wi := 0; wi < len(words); wi += 1 {
-			wrd := words[wi]
-			rw := 0
-			for _ in wrd {rw += 1}
-			need := rw
-			if acc_rw > 0 {need += 1}
-
-			if acc_rw + need > max_w && acc_rw > 0 {
-				append(&lines, strings.join(acc[:], ""))
-				clear(&acc)
-				acc_rw = 0
-			}
-
-			if acc_rw > 0 {append(&acc, " ")}
-			append(&acc, wrd)
-			acc_rw += need
-		}
-
-		if len(acc) > 0 {
-			append(&lines, strings.join(acc[:], ""))
-		}
-
-		if len(rest) == 0 {break}
-	}
-	return lines
-}
-
-same_group :: proc(a, b: ^MessageInfo) -> bool {
-	GROUP_SECS :: 300
-	if a.sender_id != b.sender_id {return false}
-	diff := a.date - b.date
-	if diff < 0 {diff = -diff}
-	return diff <= GROUP_SECS
-}
-
-get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
-	if msg.outgoing {return "You"}
-	if msg.sender_is_user {
-		if msg.sender_id in app.users {
-			return app.users[msg.sender_id].display_name
-		}
-		return fmt.tprintf("User%d", msg.sender_id)
-	}
-	for c in app.chats {
-		if c.id == msg.sender_id {return c.title}
-	}
-	return fmt.tprintf("Chat%d", msg.sender_id)
-}
-
-get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
-	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {return 0}
-	for i in 0 ..< len(ci.messages) {
-		if ci.messages[i].id == ci.msg_cursor_id {return i}
-	}
-	return 0
-}
-
-find_msg_by_id :: proc(msgs: ^[dynamic]MessageInfo, id: i64) -> ^MessageInfo {
-	for i in 0 ..< len(msgs) {
-		if msgs[i].id == id {return &msgs[i]}
-	}
-	return nil
-}
 
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	// Destroy leftover sticker child planes from last frame
@@ -1125,7 +1013,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispMine, msg.outgoing)
 			append(&DispReply, false)
 			append(&DispSticker, 0)
-			append(&DispMsgIdx, midx)
+			append(&DispMsgIdx, int(midx))
 		}
 
 		if msg.reply_to_msg_id != 0 {
@@ -1145,7 +1033,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispMine, msg.outgoing)
 			append(&DispReply, true)
 			append(&DispSticker, 0)
-			append(&DispMsgIdx, midx)
+			append(&DispMsgIdx, int(midx))
 		}
 
 		if msg.is_sticker {
@@ -1164,7 +1052,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 				append(&DispMine, msg.outgoing)
 				append(&DispReply, false)
 				append(&DispSticker, ri)
-				append(&DispMsgIdx, midx)
+				append(&DispMsgIdx, int(midx))
 			}
 		} else {
 			txt := msg.content
@@ -1184,7 +1072,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 				append(&DispMine, msg.outgoing)
 				append(&DispReply, false)
 				append(&DispSticker, 0)
-				append(&DispMsgIdx, midx)
+				append(&DispMsgIdx, int(midx))
 			}
 		}
 	}
@@ -1287,12 +1175,6 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		}
 		nc.visual_destroy(v)
 	}
-}
-
-format_time :: proc(unix_ts: i64) -> string {
-	ts := libc.time_t(unix_ts)
-	tm := libc.localtime(&ts)
-	return fmt.tprintf("%02d:%02d", tm.tm_hour, tm.tm_min)
 }
 
 @(private)

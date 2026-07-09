@@ -680,9 +680,9 @@ preview_chat :: proc(app: ^App, idx: int) {
 draw_auth :: proc(app: ^App, rows: int, cols: int) {
 	if app.auth_step == .Ready {return}
 	if app.info != "" {
-		nc.set_fg_rgb(app.pl, 180, 180, 180)
-		nc.putstr_yx(app.pl, rows - 2, 0, app.info)
-		nc.set_fg_default(app.pl)
+	set_fg(app.pl, GRAY_LIGHT)
+			nc.putstr_yx(app.pl, rows - 2, 0, app.info)
+			reset_fg(app.pl)
 	}
 	if app.prompt != "" {
 		nc.putstr_yx(app.pl, rows / 2 - 1, 2, app.prompt)
@@ -696,14 +696,14 @@ draw :: proc(app: ^App) {
 	rows, cols := nc.dim_yx(app.pl)
 
 	nc.set_style(app.pl, .Bold)
-	nc.set_fg_rgb(app.pl, 0, 200, 255)
+	set_fg(app.pl, CYAN)
 	nc.putstr_yx(app.pl, 0, 0, "StoGram")
 	nc.clear_style(app.pl)
-	nc.set_fg_default(app.pl)
+	reset_fg(app.pl)
 
-	nc.set_fg_rgb(app.pl, 128, 128, 128)
+	set_fg(app.pl, STATUS_GRAY)
 	nc.putstr_yx(app.pl, 0, cols - 20, app.status)
-	nc.set_fg_default(app.pl)
+	reset_fg(app.pl)
 
 	if app.focus == .Auth {
 		draw_auth(app, rows, cols)
@@ -724,9 +724,9 @@ draw :: proc(app: ^App) {
 	if app.active_idx >= 0 {
 		draw_messages(app, r_msgs)
 	} else {
-		nc.set_fg_rgb(app.pl, 100, 100, 100)
+		set_fg(app.pl, GRAY_DIM)
 		nc.putstr_yx(app.pl, r_msgs.y + r_msgs.h / 2, r_msgs.x + 4, "Select a chat")
-		nc.set_fg_default(app.pl)
+		reset_fg(app.pl)
 	}
 }
 
@@ -738,14 +738,14 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 
 	// separator along right edge
 	if app.focus == .Messages {
-		nc.set_fg_rgb(app.pl, 0, 180, 220)
+		set_fg(app.pl, CYAN_DIM)
 	} else {
-		nc.set_fg_rgb(app.pl, 80, 80, 80)
+		set_fg(app.pl, GRAY_DARK)
 	}
 	for y in r.y ..< r.y + r.h {
 		nc.putstr_yx(app.pl, y, r.x + r.w - 1, "│")
 	}
-	nc.set_fg_default(app.pl)
+	reset_fg(app.pl)
 
 	if count == 0 {
 		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "No chats")
@@ -779,10 +779,10 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 			}
 
 			if i == app.chat_sel {
-				nc.set_bg_rgb(app.pl, 60, 60, 100)
+				set_bg(app.pl, SELECT_BG)
 				nc.putstr_yx(app.pl, ty, r.x + 1, fmt.tprintf("%*s", max_w, " "))
 				nc.putstr_yx(app.pl, ty, r.x + 1, ti)
-				nc.set_bg_default(app.pl)
+				reset_bg(app.pl)
 			} else {
 				nc.putstr_yx(app.pl, ty, 1, ti)
 			}
@@ -894,25 +894,25 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	replying := app.reply_target.msg_id != 0
 	if replying {msg_rows -= 1}
 
-	nc.set_fg_rgb(app.pl, 120, 120, 120)
+	set_fg(app.pl, GRAY)
 	if app.focus == .Messages {
 		nc.putstr_yx(app.pl, 0, msg_x, "Messages ◀")
-		nc.set_fg_rgb(app.pl, 0, 180, 220)
+		set_fg(app.pl, CYAN_DIM)
 	} else {
 		nc.putstr_yx(app.pl, 0, msg_x, "Messages")
 	}
 	for x in msg_x + 20 ..< r.x + r.w {
 		nc.putstr_yx(app.pl, 0, x, "─")
 	}
-	nc.set_fg_default(app.pl)
+	reset_fg(app.pl)
 
 	ci := &app.chats[app.active_idx]
 	msgs := ci.messages
 	count := len(msgs)
 	if count == 0 {
-		nc.set_fg_rgb(app.pl, 100, 100, 100)
+		set_fg(app.pl, GRAY_DIM)
 		nc.putstr_yx(app.pl, r.y + r.h / 2, msg_x, "No messages")
-		nc.set_fg_default(app.pl)
+		reset_fg(app.pl)
 		return
 	}
 
@@ -922,31 +922,29 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		if len(snippet) > 40 {
 			snippet = fmt.tprintf("%s…", snippet[:40])
 		}
-		nc.set_bg_rgb(app.pl, 40, 30, 55)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.set_fg_rgb(app.pl, 180, 160, 220)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, fmt.tprintf("↰ Reply to %s: %s", app.reply_target.sender, snippet))
-		nc.set_bg_default(app.pl)
-		nc.set_fg_default(app.pl)
+		set_fg(app.pl, GRAY_DARK)
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, "─── ")
+		set_fg(app.pl, PURPLE)
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x + 4, fmt.tprintf("↰ %s: %s", app.reply_target.sender, snippet))
+		reset_fg(app.pl)
 	}
 
 	// draw input line at bottom
 	if app.editor_waiting {
-		nc.set_bg_rgb(app.pl, 40, 30, 55)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.set_bg_default(app.pl)
-		nc.set_fg_rgb(app.pl, 180, 160, 220)
+		set_fg(app.pl, GRAY_DARK)
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, "─── ")
+		set_fg(app.pl, PURPLE)
 		chat_name := "Unknown"
 		for c in app.chats {
 			if c.id == app.editor_chat_id {chat_name = c.title; break}
 		}
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("Editing message for %s...", chat_name))
-		nc.set_fg_default(app.pl)
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + 4, fmt.tprintf("Editing message for %s...", chat_name))
+		reset_fg(app.pl)
 	} else if app.typing {
-		nc.set_bg_rgb(app.pl, 20, 20, 40)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.set_bg_default(app.pl)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
+		set_fg(app.pl, GRAY_DARK)
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, "─── ")
+		reset_fg(app.pl)
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + 4, fmt.tprintf("> %s", input_text(app)))
 	}
 
 	content_w := min(avail_w - 4, 100)
@@ -1013,22 +1011,22 @@ draw_messages :: proc(app: ^App, r: Rect) {
 			}
 
 			if row.reply {
-				nc.set_fg_rgb(app.pl, 130, 130, 130)
+				set_fg(app.pl, STATUS_GRAY)
 			} else if row.head {
 				if row.mine {
-					nc.set_fg_rgb(app.pl, 100, 100, 100)
+					set_fg(app.pl, GRAY_DIM)
 				} else {
-					nc.set_fg_rgb(app.pl, 0, 200, 255)
+					set_fg(app.pl, CYAN)
 				}
 			} else {
-				nc.set_fg_default(app.pl)
+				reset_fg(app.pl)
 			}
 
 			if row.curs {
-				nc.set_bg_rgb(app.pl, 50, 50, 80)
+				set_bg(app.pl, CURSOR_BG)
 				nc.putstr_yx(app.pl, ty, msg_x, fmt.tprintf("%*s", avail_w, " "))
 				nc.putstr_yx(app.pl, ty, msg_x, clipped)
-				nc.set_bg_default(app.pl)
+				reset_bg(app.pl)
 			} else {
 				nc.putstr_yx(app.pl, ty, msg_x, clipped)
 			}

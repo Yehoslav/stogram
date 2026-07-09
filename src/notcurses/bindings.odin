@@ -33,14 +33,13 @@ KEY_MOD :: enum {
 // }
 
 NcInput :: struct {
-	id: rune,
-	x, y: c.int,
-	utf8: [5]c.char,
-
-	evtype: EventType,
-	modifiers: bit_set[KEY_MOD; c.uint],
-	ypx, xpy: c.int,
-	eff_text: [4]c.uint32_t,
+	id:        rune,
+	x, y:      c.int,
+	utf8:      [5]c.char,
+	evtype:    EventType,
+	modifiers: bit_set[KEY_MOD;c.uint],
+	ypx, xpy:  c.int,
+	eff_text:  [4]c.uint32_t,
 }
 
 

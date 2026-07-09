@@ -68,10 +68,11 @@ erase :: proc(p: ^Plane) {
 	_erase(p)
 }
 
-dim_yx :: proc(p: ^Plane) -> (int, int) {
-	rows, cols: c.int
-	_dim_yx(p, &rows, &cols)
-	return int(rows), int(cols)
+dim_yx :: proc(p: ^Plane) -> (rows: int, cols: int) {
+	crows, ccols: c.int
+	_dim_yx(p, &crows, &ccols)
+	rows, cols = int(crows), int(ccols)
+	return
 }
 
 set_fg_rgb :: proc(p: ^Plane, r, g, b: u8) -> bool {

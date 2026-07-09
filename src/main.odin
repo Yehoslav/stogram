@@ -59,6 +59,7 @@ App :: struct {
 	active_chat: i64,
 	messages:    ^[dynamic]MessageInfo,
 	msg_cursor:  int,
+	msg_scroll:  int,
 }
 
 main :: proc() {
@@ -104,7 +105,7 @@ main :: proc() {
 
 app_loop :: proc(app: ^App) {
 	for app.auth_step != .Closing {
-		if val, ok := tdlib.receive(&app.td, 0.1); ok {
+		if val, ok := tdlib.receive(&app.td, 0.02); ok {
 			obj, obj_ok := val.(json.Object)
 			if obj_ok {
 				handle_update(app, obj)
@@ -142,13 +143,13 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	case .NewChat:
 		chat_obj, ok := tdlib.get_object(obj, "chat")
-		if !ok { return }
+		if !ok {return}
 		add_chat_from_update(app, chat_obj)
 
 	case .ChatPosition:
 		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
 		pos_obj, pos_ok := tdlib.get_object(obj, "position")
-		if !cid_ok || !pos_ok { return }
+		if !cid_ok || !pos_ok {return}
 		update_chat_position(app, chat_id, pos_obj)
 
 	case .ConnectionState:
@@ -160,7 +161,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	case .NewMessage:
 		msg_obj, ok := tdlib.get_object(obj, "message")
-		if ok { add_message_from_json(app, msg_obj) }
+		if ok {add_message_from_json(app, msg_obj)}
 
 	case .File:
 	// TODO: file download progress
@@ -173,9 +174,9 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 add_chat_from_update :: proc(app: ^App, chat: json.Object) {
 	id, id_ok := tdlib.get_int(chat, "id")
-	if !id_ok { return }
+	if !id_ok {return}
 	title, title_ok := tdlib.get_string(chat, "title")
-	if !title_ok { return }
+	if !title_ok {return}
 
 	info := ChatInfo {
 		id    = id,
@@ -187,13 +188,13 @@ add_chat_from_update :: proc(app: ^App, chat: json.Object) {
 
 update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
 	list_obj, list_ok := tdlib.get_object(position, "list")
-	if !list_ok { return }
+	if !list_ok {return}
 	list_type, type_ok := tdlib.get_type(list_obj)
-	if !type_ok || list_type != "chatListMain" { return }
+	if !type_ok || list_type != "chatListMain" {return}
 
 	order, order_ok := tdlib.get_int(position, "order")
-	if !order_ok { return }
-	if order == 0 { return }
+	if !order_ok {return}
+	if order == 0 {return}
 
 	for _, i in app.chats {
 		if app.chats[i].id == chat_id {
@@ -222,10 +223,10 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 
 add_message_from_json :: proc(app: ^App, msg: json.Object) {
 	chat_id, _ := tdlib.get_int(msg, "chat_id")
-	if chat_id != app.active_chat { return }
+	if chat_id != app.active_chat {return}
 
 	id, id_ok := tdlib.get_int(msg, "id")
-	if !id_ok { return }
+	if !id_ok {return}
 	date, _ := tdlib.get_int(msg, "date")
 	outgoing, _ := tdlib.get_bool(msg, "is_outgoing")
 
@@ -252,17 +253,17 @@ add_message_from_json :: proc(app: ^App, msg: json.Object) {
 
 load_messages :: proc(app: ^App, obj: json.Object) {
 	msg_type, _ := tdlib.get_type(obj)
-	if msg_type != "messages" { return }
+	if msg_type != "messages" {return}
 
-	if app.active_chat == 0 { return }
+	if app.active_chat == 0 {return}
 
 	msgs_arr, arr_ok := tdlib.get_array(obj, "messages")
-	if !arr_ok { return }
+	if !arr_ok {return}
 
 	clear(app.messages)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
-		if !obj_ok { continue }
+		if !obj_ok {continue}
 		add_message_from_json(app, msg_obj)
 	}
 	app.msg_cursor = 0
@@ -295,13 +296,13 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		app.input_len = 0
 		app.cursor_pos = 0
 
-	if code_info, ok := tdlib.get_object(state, "code_info"); ok {
-		if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
-			if type_name, ok := tdlib.get_type(type_obj); ok {
-				app.info = fmt.tprintf("Code type: %s", type_name)
+		if code_info, ok := tdlib.get_object(state, "code_info"); ok {
+			if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
+				if type_name, ok := tdlib.get_type(type_obj); ok {
+					app.info = fmt.tprintf("Code type: %s", type_name)
+				}
 			}
 		}
-	}
 
 	case .WaitPassword:
 		app.auth_step = .EnterPassword
@@ -391,7 +392,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 					sel := app.chats[app.chat_sel]
 					app.active_chat = sel.id
 					clear(app.messages)
-	app.msg_cursor = 0
+					app.msg_cursor = 0
+					app.msg_scroll = 0
+					app.msg_scroll = 0
 					app.status = fmt.tprintf("Chat: %s", sel.title)
 					tdlib.send(&app.td, tdlib.open_chat(sel.id))
 					tdlib.send(&app.td, tdlib.get_chat_history(sel.id))
@@ -401,11 +404,13 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			if key == 'j' || key == NCKEY_DOWN {
 				if app.msg_cursor > 0 {
 					app.msg_cursor -= 1
+					adjust_msg_scroll(app)
 				}
 			}
 			if key == 'k' || key == NCKEY_UP {
 				if app.msg_cursor < len(app.messages) - 1 {
 					app.msg_cursor += 1
+					adjust_msg_scroll(app)
 				}
 			}
 		}
@@ -552,10 +557,28 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	}
 }
 
+adjust_msg_scroll :: proc(app: ^App) {
+	MARGIN := 3
+	rows, _ := nc.dim_yx(app.pl)
+	msg_rows := rows - 1
+	count := len(app.messages)
+	if count <= 1 do return
+	max_scroll := max(count - msg_rows, 0)
+
+	cursor_row := app.msg_cursor - app.msg_scroll
+
+	if cursor_row < MARGIN {
+		app.msg_scroll = max(app.msg_cursor - MARGIN, 0)
+	}
+	if cursor_row > msg_rows - 1 - MARGIN {
+		app.msg_scroll = min(app.msg_cursor - (msg_rows - 1 - MARGIN), max_scroll)
+	}
+}
+
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	msg_x := panel_w + 2
 	avail_w := cols - msg_x
-	if avail_w < 5 { return }
+	if avail_w < 5 {return}
 	msg_rows := rows - 1
 
 	// header line
@@ -581,11 +604,20 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	}
 
 	cursor_idx := app.msg_cursor
-	view_bottom := max(cursor_idx - 3, 0)
+
+	// Safety clamp: ensure cursor stays within viewport
+	if app.msg_cursor < app.msg_scroll {
+		app.msg_scroll = app.msg_cursor
+	}
+	if app.msg_cursor > app.msg_scroll + msg_rows - 1 {
+		app.msg_scroll = app.msg_cursor - msg_rows + 1
+	}
+
+	view_bottom := max(min(app.msg_scroll, count - 1), 0)
 
 	for i := 0; i < msg_rows; i += 1 {
 		idx := view_bottom + i
-		if idx >= count { break }
+		if idx >= count do break
 		y := (rows - 1) - i
 
 		msg := msgs[idx]

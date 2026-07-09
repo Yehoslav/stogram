@@ -62,6 +62,7 @@ App :: struct {
 	chat_scroll: int,
 	active_idx:  int,
 	active_chat: i64,
+	typing:      bool,
 }
 
 main :: proc() {
@@ -164,7 +165,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	case .NewMessage:
 		msg_obj, ok := tdlib.get_object(obj, "message")
-		if ok {add_message_from_json(app, msg_obj)}
+		if ok {add_message_from_json(app, msg_obj, true)}
 
 	case .File:
 	// TODO: file download progress
@@ -225,7 +226,7 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	}
 }
 
-add_message_from_json :: proc(app: ^App, msg: json.Object) {
+add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false) {
 	chat_id, _ := tdlib.get_int(msg, "chat_id")
 	if chat_id != app.active_chat || app.active_idx < 0 do return
 
@@ -258,7 +259,11 @@ add_message_from_json :: proc(app: ^App, msg: json.Object) {
 		date     = date,
 		outgoing = outgoing,
 	}
-	append(ci.messages, info)
+	if prepend {
+		inject_at(ci.messages, 0, info)
+	} else {
+		append(ci.messages, info)
+	}
 }
 
 load_messages :: proc(app: ^App, obj: json.Object) {
@@ -358,6 +363,8 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 	key := ni.id
+	ch := rune(ni.eff_text[0])
+	if ch == 0 {ch = key}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
 		if key == 10 || key == 13 || key == NCKEY_ENTER {
@@ -371,8 +378,8 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			}
 			return
 		}
-		if key >= 32 && key < 127 && app.input_len < len(app.input) - 1 {
-			app.input[app.input_len] = u8(key)
+		if ch >= 32 && ch < 127 && app.input_len < len(app.input) - 1 {
+			app.input[app.input_len] = u8(ch)
 			app.input_len += 1
 			app.cursor_pos += 1
 		}
@@ -419,12 +426,49 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				}
 			}
 		} else {
+			if app.active_idx < 0 do return
+			ci := &app.chats[app.active_idx]
+
+			if app.typing {
+				if key == 27 {
+					app.typing = false
+					return
+				}
+				if key == 10 || key == 13 || key == NCKEY_ENTER {
+					text := string(app.input[:app.input_len])
+					if len(text) > 0 {
+						tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
+					}
+					app.input_len = 0
+					app.cursor_pos = 0
+					app.typing = false
+					return
+				}
+				if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
+					if app.input_len > 0 {
+						app.input_len -= 1
+						app.cursor_pos -= 1
+					}
+					return
+				}
+				if ch >= 32 && ch < 127 && app.input_len < len(app.input) - 1 {
+					app.input[app.input_len] = u8(ch)
+					app.input_len += 1
+					app.cursor_pos += 1
+				}
+				return
+			}
+
 			if key == 'h' || key == NCKEY_LEFT {
 				app.focus = .Chats
 				return
 			}
-			if app.active_idx < 0 do return
-			ci := &app.chats[app.active_idx]
+			if key == 'i' {
+				app.typing = true
+				app.input_len = 0
+				app.cursor_pos = 0
+				return
+			}
 			if key == 'j' || key == NCKEY_DOWN {
 				if ci.msg_cursor > 0 {
 					ci.msg_cursor -= 1
@@ -603,6 +647,7 @@ adjust_msg_scroll :: proc(app: ^App) {
 	MARGIN := 3
 	rows, _ := nc.dim_yx(app.pl)
 	msg_rows := rows - 1
+	if app.typing {msg_rows -= 1}
 	count := len(ci.messages)
 	if count <= 1 do return
 	max_scroll := max(count - msg_rows, 0)
@@ -622,6 +667,11 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	avail_w := cols - msg_x
 	if avail_w < 5 do return
 	msg_rows := rows - 1
+	bot := rows - 1
+	if app.typing {
+		msg_rows -= 1
+		bot -= 1
+	}
 
 	nc.set_fg_rgb(app.pl, 120, 120, 120)
 	if app.focus == .Messages {
@@ -656,10 +706,19 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 
 	view_bottom := max(min(ci.msg_scroll, count - 1), 0)
 
+	// draw input line at bottom row
+	if app.typing {
+		nc.set_bg_rgb(app.pl, 20, 20, 40)
+		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.set_bg_default(app.pl)
+		input_line := fmt.tprintf("> %s", string(app.input[:app.input_len]))
+		nc.putstr_yx(app.pl, rows - 1, msg_x, input_line)
+	}
+
 	for i := 0; i < msg_rows; i += 1 {
 		idx := view_bottom + i
 		if idx >= count do break
-		y := (rows - 1) - i
+		y := bot - i
 
 		msg := msgs[idx]
 		ts := format_time(msg.date)

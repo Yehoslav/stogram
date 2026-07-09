@@ -10,10 +10,13 @@ import nc "notcurses"
 import "tdlib"
 
 ChatInfo :: struct {
-	id:        i64,
-	title:     string,
-	order:     i64,
-	refetched: bool,
+	id:         i64,
+	title:      string,
+	order:      i64,
+	messages:   ^[dynamic]MessageInfo,
+	msg_cursor: int,
+	msg_scroll: int,
+	loaded:     bool,
 }
 
 MessageInfo :: struct {
@@ -57,10 +60,8 @@ App :: struct {
 	chats:       ^[dynamic]ChatInfo,
 	chat_sel:    int,
 	chat_scroll: int,
+	active_idx:  int,
 	active_chat: i64,
-	messages:    ^[dynamic]MessageInfo,
-	msg_cursor:  int,
-	msg_scroll:  int,
 }
 
 main :: proc() {
@@ -88,13 +89,13 @@ main :: proc() {
 	plane := nc.stdplane(ncs)
 
 	app := App {
-		ncs       = ncs,
-		pl        = plane,
-		td        = td,
-		auth_step = .Init,
-		focus     = .Chats,
-		chats     = new([dynamic]ChatInfo),
-		messages  = new([dynamic]MessageInfo),
+		ncs        = ncs,
+		pl         = plane,
+		td         = td,
+		auth_step  = .Init,
+		focus      = .Chats,
+		chats      = new([dynamic]ChatInfo),
+		active_idx = -1,
 	}
 
 	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
@@ -181,9 +182,10 @@ add_chat_from_update :: proc(app: ^App, chat: json.Object) {
 	if !title_ok do return
 
 	info := ChatInfo {
-		id    = id,
-		title = strings.clone(title),
-		order = 0,
+		id       = id,
+		title    = strings.clone(title),
+		order    = 0,
+		messages = new([dynamic]MessageInfo),
 	}
 	append(app.chats, info)
 }
@@ -225,12 +227,13 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 
 add_message_from_json :: proc(app: ^App, msg: json.Object) {
 	chat_id, _ := tdlib.get_int(msg, "chat_id")
-	if chat_id != app.active_chat do return
+	if chat_id != app.active_chat || app.active_idx < 0 do return
 
+	ci := &app.chats[app.active_idx]
 	id, id_ok := tdlib.get_int(msg, "id")
 	if !id_ok do return
 
-	for existing in app.messages {
+	for existing in ci.messages {
 		if existing.id == id do return
 	}
 
@@ -255,36 +258,30 @@ add_message_from_json :: proc(app: ^App, msg: json.Object) {
 		date     = date,
 		outgoing = outgoing,
 	}
-	append(app.messages, info)
+	append(ci.messages, info)
 }
 
 load_messages :: proc(app: ^App, obj: json.Object) {
 	msg_type, _ := tdlib.get_type(obj)
 	if msg_type != "messages" do return
 
-	if app.active_chat == 0 do return
+	if app.active_idx < 0 do return
 
+	ci := &app.chats[app.active_idx]
 	msgs_arr, arr_ok := tdlib.get_array(obj, "messages")
 	if !arr_ok do return
 
-	clear(app.messages)
+	clear(ci.messages)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
 		if !obj_ok do continue
 		add_message_from_json(app, msg_obj)
 	}
-	app.msg_cursor = 0
+	ci.msg_cursor = 0
+	ci.loaded = true
 
-	if len(app.messages) == 1 {
-		for _, i in app.chats {
-			if app.chats[i].id == app.active_chat {
-				if !app.chats[i].refetched {
-					app.chats[i].refetched = true
-					tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat))
-				}
-				break
-			}
-		}
+	if len(ci.messages) == 1 {
+		tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat))
 	}
 }
 
@@ -388,7 +385,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		}
 		if key == '\t' || key == 9 {
 			if app.focus == .Chats {
-				if app.active_chat != 0 {
+				if app.active_idx >= 0 {
 					app.focus = .Messages
 				}
 			} else {
@@ -401,22 +398,20 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				count := len(app.chats)
 				if count > 0 && app.chat_sel < count - 1 {
 					app.chat_sel += 1
-					sel := app.chats[app.chat_sel]
-					preview_chat(app, sel.id, sel.title)
+					preview_chat(app, app.chat_sel)
 				}
 			}
 			if key == 'k' || key == NCKEY_UP {
 				if app.chat_sel > 0 {
 					app.chat_sel -= 1
-					sel := app.chats[app.chat_sel]
-					preview_chat(app, sel.id, sel.title)
+					preview_chat(app, app.chat_sel)
 				}
 			}
 			if key == 'l' || key == NCKEY_RIGHT || key == 10 || key == 13 || key == NCKEY_ENTER {
 				if len(app.chats) > 0 {
-					sel := app.chats[app.chat_sel]
-					if app.active_chat != sel.id {
-						preview_chat(app, sel.id, sel.title)
+					sel := &app.chats[app.chat_sel]
+					if app.active_idx != app.chat_sel {
+						preview_chat(app, app.chat_sel)
 					}
 					tdlib.send(&app.td, tdlib.open_chat(sel.id))
 					app.status = fmt.tprintf("Chat: %s", sel.title)
@@ -428,15 +423,17 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				app.focus = .Chats
 				return
 			}
+			if app.active_idx < 0 do return
+			ci := &app.chats[app.active_idx]
 			if key == 'j' || key == NCKEY_DOWN {
-				if app.msg_cursor > 0 {
-					app.msg_cursor -= 1
+				if ci.msg_cursor > 0 {
+					ci.msg_cursor -= 1
 					adjust_msg_scroll(app)
 				}
 			}
 			if key == 'k' || key == NCKEY_UP {
-				if app.msg_cursor < len(app.messages) - 1 {
-					app.msg_cursor += 1
+				if ci.msg_cursor < len(ci.messages) - 1 {
+					ci.msg_cursor += 1
 					adjust_msg_scroll(app)
 				}
 			}
@@ -475,15 +472,17 @@ submit_input :: proc(app: ^App) {
 	app.cursor_pos = 0
 }
 
-preview_chat :: proc(app: ^App, chat_id: i64, title: string) {
-	if app.active_chat == chat_id do return
-	app.active_chat = chat_id
-	clear(app.messages)
-	app.msg_cursor = 0
-	app.msg_scroll = 0
-	app.status = fmt.tprintf("Chat: %s", title)
-	tdlib.send(&app.td, tdlib.get_chat(chat_id))
-	tdlib.send(&app.td, tdlib.get_chat_history(chat_id))
+preview_chat :: proc(app: ^App, idx: int) {
+	if idx == app.active_idx do return
+	app.active_idx = idx
+	app.active_chat = app.chats[idx].id
+
+	ci := &app.chats[idx]
+	app.status = fmt.tprintf("Chat: %s", ci.title)
+	if ci.loaded do return
+
+	tdlib.send(&app.td, tdlib.get_chat(ci.id))
+	tdlib.send(&app.td, tdlib.get_chat_history(ci.id))
 }
 
 draw :: proc(app: ^App) {
@@ -523,10 +522,8 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	chats := app.chats
 	count := len(chats)
 
-	// auto-preview first chat on initial load
-	if count > 0 && app.active_chat == 0 {
-		sel := chats[app.chat_sel]
-		preview_chat(app, sel.id, sel.title)
+	if count > 0 && app.active_idx < 0 {
+		preview_chat(app, app.chat_sel)
 	}
 
 	// separator
@@ -591,8 +588,7 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 		}
 	}
 
-	// right pane: messages or hint
-	if app.active_chat == 0 {
+	if app.active_idx < 0 {
 		nc.set_fg_rgb(app.pl, 100, 100, 100)
 		nc.putstr_yx(app.pl, rows / 2, PANEL_W + 4, "Select a chat")
 		nc.set_fg_default(app.pl)
@@ -602,20 +598,22 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 }
 
 adjust_msg_scroll :: proc(app: ^App) {
+	if app.active_idx < 0 do return
+	ci := &app.chats[app.active_idx]
 	MARGIN := 3
 	rows, _ := nc.dim_yx(app.pl)
 	msg_rows := rows - 1
-	count := len(app.messages)
+	count := len(ci.messages)
 	if count <= 1 do return
 	max_scroll := max(count - msg_rows, 0)
 
-	cursor_row := app.msg_cursor - app.msg_scroll
+	cursor_row := ci.msg_cursor - ci.msg_scroll
 
 	if cursor_row < MARGIN {
-		app.msg_scroll = max(app.msg_cursor - MARGIN, 0)
+		ci.msg_scroll = max(ci.msg_cursor - MARGIN, 0)
 	}
 	if cursor_row > msg_rows - 1 - MARGIN {
-		app.msg_scroll = min(app.msg_cursor - (msg_rows - 1 - MARGIN), max_scroll)
+		ci.msg_scroll = min(ci.msg_cursor - (msg_rows - 1 - MARGIN), max_scroll)
 	}
 }
 
@@ -625,7 +623,6 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	if avail_w < 5 do return
 	msg_rows := rows - 1
 
-	// header line
 	nc.set_fg_rgb(app.pl, 120, 120, 120)
 	if app.focus == .Messages {
 		nc.putstr_yx(app.pl, 0, msg_x, fmt.tprintf("Messages ◀"))
@@ -638,7 +635,8 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	}
 	nc.set_fg_default(app.pl)
 
-	msgs := app.messages
+	ci := &app.chats[app.active_idx]
+	msgs := ci.messages
 	count := len(msgs)
 	if count == 0 {
 		nc.set_fg_rgb(app.pl, 100, 100, 100)
@@ -647,17 +645,16 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		return
 	}
 
-	cursor_idx := app.msg_cursor
+	cursor_idx := ci.msg_cursor
 
-	// Safety clamp: ensure cursor stays within viewport
-	if app.msg_cursor < app.msg_scroll {
-		app.msg_scroll = app.msg_cursor
+	if ci.msg_cursor < ci.msg_scroll {
+		ci.msg_scroll = ci.msg_cursor
 	}
-	if app.msg_cursor > app.msg_scroll + msg_rows - 1 {
-		app.msg_scroll = app.msg_cursor - msg_rows + 1
+	if ci.msg_cursor > ci.msg_scroll + msg_rows - 1 {
+		ci.msg_scroll = ci.msg_cursor - msg_rows + 1
 	}
 
-	view_bottom := max(min(app.msg_scroll, count - 1), 0)
+	view_bottom := max(min(ci.msg_scroll, count - 1), 0)
 
 	for i := 0; i < msg_rows; i += 1 {
 		idx := view_bottom + i
@@ -668,7 +665,6 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		ts := format_time(msg.date)
 		line := fmt.tprintf("[%s] %s", ts, msg.content)
 
-		// clip to available width (rune-aware)
 		rune_count := 0
 		for _ in line {
 			rune_count += 1

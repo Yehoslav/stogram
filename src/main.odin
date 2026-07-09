@@ -7,8 +7,6 @@ import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strings"
-import "core:unicode"
-import "core:unicode/utf8"
 
 import nc "notcurses"
 import "tdlib"
@@ -496,26 +494,6 @@ NCKEY_UP :: 1115091
 NCKEY_DOWN :: 1115092
 NCKEY_RIGHT :: 1115093
 
-input_add_rune :: proc(app: ^App, ch: rune) {
-	inject_at(&app.input, app.cursor_pos, ch)
-	app.cursor_pos += 1
-}
-
-input_backspace :: proc(app: ^App) {
-	if app.cursor_pos == 0 {return}
-	app.cursor_pos -= 1
-	ordered_remove(&app.input, app.cursor_pos)
-}
-
-input_clear :: proc(app: ^App) {
-	clear(&app.input)
-	app.cursor_pos = 0
-}
-
-input_text :: proc(app: ^App) -> string {
-	return utf8.runes_to_string(app.input[:])
-}
-
 launch_editor :: proc(app: ^App) {
 	if app.editor_waiting {return}
 	pid := os.get_pid()
@@ -562,16 +540,8 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ch == 0 {ch = key}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
-		if key == 10 || key == 13 || key == NCKEY_ENTER {
+		if process_input(app, key, ch) == .Submitted {
 			submit_input(app)
-			return
-		}
-		if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
-			input_backspace(app)
-			return
-		}
-		if unicode.is_graphic(ch) {
-			input_add_rune(app, ch)
 		}
 
 	case .Ready:
@@ -627,23 +597,12 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			ci := &app.chats[app.active_idx]
 
 			if app.typing {
-				if key == 27 {
-					app.typing = false
-					app.reply_target.msg_id = 0
-					return
-				}
-				if key == 10 || key == 13 || key == NCKEY_ENTER {
+				#partial switch process_input(app, key, ch) {
+				case .Submitted:
 					text := input_text(app)
 					if len(text) > 0 {
 						if app.reply_target.msg_id != 0 {
-							tdlib.send(
-								&app.td,
-								tdlib.send_message_with_reply(
-									app.active_chat,
-									text,
-									app.reply_target.msg_id,
-								),
-							)
+							tdlib.send(&app.td, tdlib.send_message_with_reply(app.active_chat, text, app.reply_target.msg_id))
 						} else {
 							tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
 						}
@@ -651,14 +610,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 					input_clear(app)
 					app.typing = false
 					app.reply_target.msg_id = 0
-					return
-				}
-				if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
-					input_backspace(app)
-					return
-				}
-				if unicode.is_graphic(ch) {
-					input_add_rune(app, ch)
+				case .Cancelled:
+					app.typing = false
+					app.reply_target.msg_id = 0
 				}
 				return
 			}

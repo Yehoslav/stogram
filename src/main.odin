@@ -745,7 +745,7 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 	for y in r.y ..< r.y + r.h {
 		nc.putstr_yx(app.pl, y, r.x + r.w - 1, "│")
 	}
-	reset_fg(app.pl)
+	base_fg(app.pl, app.focus == .Chats)
 
 	if count == 0 {
 		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "No chats")
@@ -885,24 +885,25 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	}
 	clear(app.sticker_planes)
 
-	msg_x := r.x + 2
-	avail_w := r.w - 2
-	if avail_w < 10 {return}
-	msg_rows := r.h
-	if app.editor_waiting {msg_rows -= 1}
-	if app.typing {msg_rows -= 1}
+	msg_x := r.x
+	avail_w := r.w
+	msg_rows := r.h - 1
+	if avail_w < 10 do return
+
 	replying := app.reply_target.msg_id != 0
-	if replying {msg_rows -= 1}
+	if app.editor_waiting do msg_rows -= 1
+	if app.typing         do msg_rows -= 1
+	if replying           do msg_rows -= 1
 
 	set_fg(app.pl, GRAY)
 	if app.focus == .Messages {
-		nc.putstr_yx(app.pl, 0, msg_x, "Messages ◀")
+		nc.putstr_yx(app.pl, r.y, msg_x, "Messages ◀")
 		set_fg(app.pl, CYAN_DIM)
 	} else {
-		nc.putstr_yx(app.pl, 0, msg_x, "Messages")
+		nc.putstr_yx(app.pl, r.y, msg_x, "Messages")
 	}
 	for x in msg_x + 20 ..< r.x + r.w {
-		nc.putstr_yx(app.pl, 0, x, "─")
+		nc.putstr_yx(app.pl, r.y, x, "─")
 	}
 	reset_fg(app.pl)
 
@@ -941,10 +942,9 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + 4, fmt.tprintf("Editing message for %s...", chat_name))
 		reset_fg(app.pl)
 	} else if app.typing {
-		set_fg(app.pl, GRAY_DARK)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, "─── ")
-		reset_fg(app.pl)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + 4, fmt.tprintf("> %s", input_text(app)))
+		set_bg(app.pl, GRAY_DARKER)
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("> %-*s", avail_w, input_text(app)))
+		reset_bg(app.pl)
 	}
 
 	content_w := min(avail_w - 4, 100)
@@ -997,7 +997,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	for ri in 0 ..< len(disp_rows) {
 		if y := scroll_item(&sv, 1); y >= 0 {
 			row := disp_rows[ri]
-			ty := y + 1
+			ty := y + r.y + 1
 			txt := row.text
 
 			n := 0
@@ -1019,7 +1019,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 					set_fg(app.pl, CYAN)
 				}
 			} else {
-				reset_fg(app.pl)
+				base_fg(app.pl, app.focus == .Messages)
 			}
 
 			if row.curs {

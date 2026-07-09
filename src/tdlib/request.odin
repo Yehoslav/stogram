@@ -1,5 +1,6 @@
 package tdlib
 
+import "core:encoding/json"
 import "core:fmt"
 
 // ---------------------------------------------------------------------------
@@ -90,10 +91,24 @@ InputMessageText :: struct {
 	text:  FormattedText `json:"text"`,
 }
 
+InputMessageReplyTo :: struct {
+	type_:             string `json:"@type"`,
+	message_id:        i64 `json:"message_id"`,
+	quote:             json.Value `json:"quote"`,
+	checklist_task_id: i32 `json:"checklist_task_id"`,
+}
+
 SendMessage :: struct {
 	type_:                 string `json:"@type"`,
 	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageText `json:"input_message_content"`,
+}
+
+SendMessageWithReply :: struct {
+	type_:                 string `json:"@type"`,
+	chat_id:               i64 `json:"chat_id"`,
+	input_message_content: InputMessageText `json:"input_message_content"`,
+	reply_to:              InputMessageReplyTo `json:"reply_to"`,
 }
 
 LogOut :: struct {
@@ -193,6 +208,27 @@ send_message :: proc(chat_id: i64, text: string) -> SendMessage {
 		input_message_content = InputMessageText {
 			type_ = "inputMessageText",
 			text = FormattedText{type_ = "formattedText", text = text},
+		},
+	}
+}
+
+send_message_with_reply :: proc(
+	chat_id: i64,
+	text: string,
+	reply_to_msg_id: i64,
+) -> SendMessageWithReply {
+	return SendMessageWithReply {
+		type_ = "sendMessage",
+		chat_id = chat_id,
+		input_message_content = InputMessageText {
+			type_ = "inputMessageText",
+			text = FormattedText{type_ = "formattedText", text = text},
+		},
+		reply_to = InputMessageReplyTo {
+			type_ = "inputMessageReplyToMessage",
+			message_id = reply_to_msg_id,
+			quote = nil,
+			checklist_task_id = 0,
 		},
 	}
 }

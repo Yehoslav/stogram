@@ -1,5 +1,6 @@
 package main
 
+import "core:c/libc"
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
@@ -7,34 +8,40 @@ import "core:os"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
-import "core:c/libc"
 
 import nc "notcurses"
 import "tdlib"
 
 ChatInfo :: struct {
-	id:           i64,
-	title:        string,
-	order:        i64,
-	messages:     ^[dynamic]MessageInfo,
-	msg_cursor_id: i64,  // message ID the cursor is on (0 = unset/newest)
-	msg_scroll:   int,     // index into DispRows (display row at viewport bottom, -1 = unset)
-	loaded:       bool,
+	id:            i64,
+	title:         string,
+	order:         i64,
+	messages:      ^[dynamic]MessageInfo,
+	msg_cursor_id: i64, // message ID the cursor is on (0 = unset/newest)
+	msg_scroll:    int, // index into DispRows (display row at viewport bottom, -1 = unset)
+	loaded:        bool,
 }
 
 MessageInfo :: struct {
-	id:             i64,
-	chat_id:        i64,
-	sender_id:      i64,
-	content:        string,
-	date:           i64,
-	outgoing:       bool,
-	sender_is_user: bool,
+	id:              i64,
+	chat_id:         i64,
+	sender_id:       i64,
+	content:         string,
+	date:            i64,
+	outgoing:        bool,
+	sender_is_user:  bool,
+	reply_to_msg_id: i64,
 }
 
 UserInfo :: struct {
 	id:           i64,
 	display_name: string,
+}
+
+ReplyTarget :: struct {
+	msg_id:  i64,
+	sender:  string,
+	snippet: string,
 }
 
 AuthStep :: enum {
@@ -55,24 +62,25 @@ FocusPane :: enum {
 }
 
 App :: struct {
-	ncs:         ^nc.Notcurses,
-	pl:          ^nc.Plane,
-	td:          tdlib.Client,
-	auth_step:   AuthStep,
-	focus:       FocusPane,
-	input:       [dynamic]rune,
-	cursor_pos:  int,
-	prompt:      string,
-	info:        string,
-	status:      string,
-	phone:       string,
-	chats:       ^[dynamic]ChatInfo,
-	chat_sel:    int,
-	chat_scroll: int,
-	active_idx:  int,
-	active_chat: i64,
-	typing:      bool,
-	users:       map[i64]UserInfo,
+	ncs:          ^nc.Notcurses,
+	pl:           ^nc.Plane,
+	td:           tdlib.Client,
+	auth_step:    AuthStep,
+	focus:        FocusPane,
+	input:        [dynamic]rune,
+	cursor_pos:   int,
+	prompt:       string,
+	info:         string,
+	status:       string,
+	phone:        string,
+	chats:        ^[dynamic]ChatInfo,
+	chat_sel:     int,
+	chat_scroll:  int,
+	active_idx:   int,
+	active_chat:  i64,
+	typing:       bool,
+	users:        map[i64]UserInfo,
+	reply_target: ReplyTarget,
 }
 
 main :: proc() {
@@ -92,7 +100,7 @@ main :: proc() {
 	defer nc.destroy(ncs)
 
 	tdlib.set_log_file_path("stogram_td.log")
-	tdlib.set_log_verbosity(5)
+	tdlib.set_log_verbosity(3)
 
 	td := tdlib.create()
 	defer tdlib.destroy(&td)
@@ -193,7 +201,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
 		}
 		if dn == "" {dn = fmt.tprintf("User%d", uid)}
-		app.users[uid] = UserInfo{id = uid, display_name = strings.clone(dn)}
+		app.users[uid] = UserInfo {
+			id           = uid,
+			display_name = strings.clone(dn),
+		}
 		log.infof("Cached user %d: %s", uid, dn)
 	}
 
@@ -294,14 +305,20 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		}
 	}
 
+	reply_to_msg_id: i64 = 0
+	if reply_to_obj, ok := tdlib.get_object(msg, "reply_to"); ok {
+		reply_to_msg_id, _ = tdlib.get_int(reply_to_obj, "message_id")
+	}
+
 	info := MessageInfo {
-		id             = id,
-		chat_id        = chat_id,
-		sender_id      = sender_id,
-		content        = content_str,
-		date           = date,
-		outgoing       = outgoing,
-		sender_is_user = sender_is_user,
+		id              = id,
+		chat_id         = chat_id,
+		sender_id       = sender_id,
+		content         = content_str,
+		date            = date,
+		outgoing        = outgoing,
+		sender_is_user  = sender_is_user,
+		reply_to_msg_id = reply_to_msg_id,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
@@ -496,15 +513,28 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			if app.typing {
 				if key == 27 {
 					app.typing = false
+					app.reply_target.msg_id = 0
 					return
 				}
 				if key == 10 || key == 13 || key == NCKEY_ENTER {
 					text := input_text(app)
 					if len(text) > 0 {
-						tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
+						if app.reply_target.msg_id != 0 {
+							tdlib.send(
+								&app.td,
+								tdlib.send_message_with_reply(
+									app.active_chat,
+									text,
+									app.reply_target.msg_id,
+								),
+							)
+						} else {
+							tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
+						}
 					}
 					input_clear(app)
 					app.typing = false
+					app.reply_target.msg_id = 0
 					return
 				}
 				if key == 127 || key == 8 || key == NCKEY_BACKSPACE || key == NCKEY_DEL {
@@ -519,6 +549,21 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 			if key == 'h' || key == NCKEY_LEFT {
 				app.focus = .Chats
+				return
+			}
+			if key == 'r' {
+				cursor_idx := get_cursor_idx(ci)
+				if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+					msg := &ci.messages[cursor_idx]
+					app.reply_target.msg_id = msg.id
+					app.reply_target.sender = get_sender_name(app, msg)
+					app.reply_target.snippet = msg.content
+					if nl := strings.index_byte(app.reply_target.snippet, '\n'); nl >= 0 {
+						app.reply_target.snippet = app.reply_target.snippet[:nl]
+					}
+				}
+				app.typing = true
+				input_clear(app)
 				return
 			}
 			if key == 'i' {
@@ -811,10 +856,17 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 
 get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
 	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {return 0}
-	for i in 0..<len(ci.messages) {
+	for i in 0 ..< len(ci.messages) {
 		if ci.messages[i].id == ci.msg_cursor_id {return i}
 	}
 	return 0
+}
+
+find_msg_by_id :: proc(msgs: ^[dynamic]MessageInfo, id: i64) -> ^MessageInfo {
+	for i in 0 ..< len(msgs) {
+		if msgs[i].id == id {return &msgs[i]}
+	}
+	return nil
 }
 
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
@@ -824,6 +876,11 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	msg_rows := rows - 1
 	bot := rows - 1
 	if app.typing {
+		msg_rows -= 1
+		bot -= 1
+	}
+	replying := app.reply_target.msg_id != 0
+	if replying {
 		msg_rows -= 1
 		bot -= 1
 	}
@@ -850,6 +907,25 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		return
 	}
 
+	// draw reply bar
+	if replying {
+		snippet := app.reply_target.snippet
+		if len(snippet) > 40 {
+			snippet = fmt.tprintf("%s…", snippet[:40])
+		}
+		nc.set_bg_rgb(app.pl, 40, 30, 55)
+		nc.putstr_yx(app.pl, rows - 2, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.set_fg_rgb(app.pl, 180, 160, 220)
+		nc.putstr_yx(
+			app.pl,
+			rows - 2,
+			msg_x,
+			fmt.tprintf("↰ Reply to %s: %s", app.reply_target.sender, snippet),
+		)
+		nc.set_bg_default(app.pl)
+		nc.set_fg_default(app.pl)
+	}
+
 	// draw input line at bottom
 	if app.typing {
 		nc.set_bg_rgb(app.pl, 20, 20, 40)
@@ -869,6 +945,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	DispCurs: [dynamic]bool
 	DispHead: [dynamic]bool
 	DispMine: [dynamic]bool
+	DispReply: [dynamic]bool
 	DispMsgIdx: [dynamic]int
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
@@ -885,6 +962,26 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispCurs, false)
 			append(&DispHead, true)
 			append(&DispMine, msg.outgoing)
+			append(&DispReply, false)
+			append(&DispMsgIdx, midx)
+		}
+
+		if msg.reply_to_msg_id != 0 {
+			reply_who := "Unknown"
+			reply_snippet := ""
+			if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
+				reply_who = get_sender_name(app, rmsg)
+				reply_snippet = rmsg.content
+				if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
+					reply_snippet = reply_snippet[:nl]
+				}
+			}
+			if reply_snippet == "" {reply_snippet = "Unknown message"}
+			append(&DispRows, fmt.tprintf("│ ↰ %s: %s", reply_who, reply_snippet))
+			append(&DispCurs, false)
+			append(&DispHead, false)
+			append(&DispMine, msg.outgoing)
+			append(&DispReply, true)
 			append(&DispMsgIdx, midx)
 		}
 
@@ -903,6 +1000,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispCurs, midx == cursor_idx)
 			append(&DispHead, false)
 			append(&DispMine, msg.outgoing)
+			append(&DispReply, false)
 			append(&DispMsgIdx, midx)
 		}
 	}
@@ -935,7 +1033,9 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			n += 1
 		}
 
-		if DispHead[ri] {
+		if DispReply[ri] {
+			nc.set_fg_rgb(app.pl, 130, 130, 130)
+		} else if DispHead[ri] {
 			if DispMine[ri] {
 				nc.set_fg_rgb(app.pl, 100, 100, 100)
 			} else {

@@ -707,51 +707,62 @@ draw :: proc(app: ^App) {
 
 	if app.focus == .Auth {
 		draw_auth(app, rows, cols)
+		return
+	}
+
+	lo: Layout
+	layout_begin(&lo, .Horizontal, Rect{0, 1, cols, rows - 1})
+	layout_add(&lo, LayoutFixed{25})
+	layout_add(&lo, LayoutFill{})
+	layout_solve(&lo)
+
+	r_chats := layout_next(&lo)
+	r_msgs  := layout_next(&lo)
+	layout_check(&lo)
+
+	draw_chat_list(app, r_chats)
+	if app.active_idx >= 0 {
+		draw_messages(app, r_msgs)
 	} else {
-		draw_chat_list(app, rows, cols)
+		nc.set_fg_rgb(app.pl, 100, 100, 100)
+		nc.putstr_yx(app.pl, r_msgs.y + r_msgs.h / 2, r_msgs.x + 4, "Select a chat")
+		nc.set_fg_default(app.pl)
 	}
 }
 
-draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
-	PANEL_W :: 25
-	chat_rows := rows - 1
+draw_chat_list :: proc(app: ^App, r: Rect) {
 	chats := app.chats
 	count := len(chats)
 
-	if count > 0 && app.active_idx < 0 {
-		preview_chat(app, app.chat_sel)
-	}
+	if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
 
-	// separator
+	// separator along right edge
 	if app.focus == .Messages {
 		nc.set_fg_rgb(app.pl, 0, 180, 220)
 	} else {
 		nc.set_fg_rgb(app.pl, 80, 80, 80)
 	}
-	for y in 1 ..< rows {
-		nc.putstr_yx(app.pl, y, PANEL_W, "│")
+	for y in r.y ..< r.y + r.h {
+		nc.putstr_yx(app.pl, y, r.x + r.w - 1, "│")
 	}
 	nc.set_fg_default(app.pl)
 
-	// ensure selection within bounds
 	if count == 0 {
-		nc.putstr_yx(app.pl, 2, 2, "No chats")
+		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "No chats")
 		return
 	}
-	if app.chat_sel >= count {
-		app.chat_sel = count - 1
-	}
+	if app.chat_sel >= count {app.chat_sel = count - 1}
 
 	sv: ScrollView
 	sv.offset = app.chat_scroll
-	sv.avail_height = chat_rows
+	sv.avail_height = r.h
 	scroll_ensure_visible(&sv, app.chat_sel, 1, 0)
-	scroll_begin(&sv, chat_rows)
+	scroll_begin(&sv, r.h)
 
-	max_w := PANEL_W - 2
+	max_w := r.w - 2
 	for i in 0 ..< count {
 		if y := scroll_item(&sv, 1); y >= 0 {
-			ty := y + 1
+			ty := r.y + y
 			ti := chats[i].title
 
 			rune_count := 0
@@ -769,8 +780,8 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 
 			if i == app.chat_sel {
 				nc.set_bg_rgb(app.pl, 60, 60, 100)
-				nc.putstr_yx(app.pl, ty, 1, fmt.tprintf("%*s", max_w, " "))
-				nc.putstr_yx(app.pl, ty, 1, ti)
+				nc.putstr_yx(app.pl, ty, r.x + 1, fmt.tprintf("%*s", max_w, " "))
+				nc.putstr_yx(app.pl, ty, r.x + 1, ti)
 				nc.set_bg_default(app.pl)
 			} else {
 				nc.putstr_yx(app.pl, ty, 1, ti)
@@ -780,13 +791,6 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 	scroll_end(&sv)
 	app.chat_scroll = sv.offset
 
-	if app.active_idx < 0 {
-		nc.set_fg_rgb(app.pl, 100, 100, 100)
-		nc.putstr_yx(app.pl, rows / 2, PANEL_W + 4, "Select a chat")
-		nc.set_fg_default(app.pl)
-	} else {
-		draw_messages(app, rows, cols, PANEL_W)
-	}
 }
 
 
@@ -875,17 +879,16 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 	return
 }
 
-draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
-	// Destroy leftover sticker child planes from last frame
+draw_messages :: proc(app: ^App, r: Rect) {
 	for p in app.sticker_planes {
 		nc.plane_destroy(cast(^nc.Plane)p)
 	}
 	clear(app.sticker_planes)
 
-	msg_x := panel_w + 2
-	avail_w := cols - msg_x
+	msg_x := r.x + 2
+	avail_w := r.w - 2
 	if avail_w < 10 {return}
-	msg_rows := rows - 1
+	msg_rows := r.h
 	if app.editor_waiting {msg_rows -= 1}
 	if app.typing {msg_rows -= 1}
 	replying := app.reply_target.msg_id != 0
@@ -898,7 +901,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	} else {
 		nc.putstr_yx(app.pl, 0, msg_x, "Messages")
 	}
-	for x in msg_x + 20 ..< cols {
+	for x in msg_x + 20 ..< r.x + r.w {
 		nc.putstr_yx(app.pl, 0, x, "─")
 	}
 	nc.set_fg_default(app.pl)
@@ -908,7 +911,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	count := len(msgs)
 	if count == 0 {
 		nc.set_fg_rgb(app.pl, 100, 100, 100)
-		nc.putstr_yx(app.pl, rows / 2, msg_x, "No messages")
+		nc.putstr_yx(app.pl, r.y + r.h / 2, msg_x, "No messages")
 		nc.set_fg_default(app.pl)
 		return
 	}
@@ -920,14 +923,9 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			snippet = fmt.tprintf("%s…", snippet[:40])
 		}
 		nc.set_bg_rgb(app.pl, 40, 30, 55)
-		nc.putstr_yx(app.pl, rows - 2, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, fmt.tprintf("%*s", avail_w, " "))
 		nc.set_fg_rgb(app.pl, 180, 160, 220)
-		nc.putstr_yx(
-			app.pl,
-			rows - 2,
-			msg_x,
-			fmt.tprintf("↰ Reply to %s: %s", app.reply_target.sender, snippet),
-		)
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, fmt.tprintf("↰ Reply to %s: %s", app.reply_target.sender, snippet))
 		nc.set_bg_default(app.pl)
 		nc.set_fg_default(app.pl)
 	}
@@ -935,20 +933,20 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	// draw input line at bottom
 	if app.editor_waiting {
 		nc.set_bg_rgb(app.pl, 40, 30, 55)
-		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
 		nc.set_bg_default(app.pl)
 		nc.set_fg_rgb(app.pl, 180, 160, 220)
 		chat_name := "Unknown"
 		for c in app.chats {
 			if c.id == app.editor_chat_id {chat_name = c.title; break}
 		}
-		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("Editing message for %s...", chat_name))
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("Editing message for %s...", chat_name))
 		nc.set_fg_default(app.pl)
 	} else if app.typing {
 		nc.set_bg_rgb(app.pl, 20, 20, 40)
-		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("%*s", avail_w, " "))
 		nc.set_bg_default(app.pl)
-		nc.putstr_yx(app.pl, rows - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("> %s", input_text(app)))
 	}
 
 	content_w := min(avail_w - 4, 100)
@@ -1045,7 +1043,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	has_pixel := nc.can_pixel(app.ncs)
 
 	for job in StickerJobs {
-		if job.y + 1 + NCSTICKER_ROWS > rows {continue}
+		if job.y + 1 + NCSTICKER_ROWS > r.y + r.h {continue}
 		msg := &msgs[job.midx]
 		if msg.file_local_path == "" {continue}
 		if !os.exists(msg.file_local_path) {continue}

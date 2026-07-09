@@ -233,10 +233,20 @@ send_message_with_reply :: proc(
 	}
 }
 
+DownloadFile :: struct {
+	type_:    string `json:"@type"`,
+	file_id:  i32 `json:"file_id"`,
+	priority: i32 `json:"priority"`,
+}
+
 log_out :: proc() -> LogOut {
 	return LogOut{type_ = "logOut"}
 }
 
 close :: proc() -> Close {
 	return Close{type_ = "close"}
+}
+
+download_file :: proc(file_id: i32, priority: i32 = 1) -> DownloadFile {
+	return DownloadFile{type_ = "downloadFile", file_id = file_id, priority = priority}
 }

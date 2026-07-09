@@ -118,3 +118,31 @@ pile_render :: proc(p: ^Plane) -> bool {
 pile_rasterize :: proc(p: ^Plane) -> bool {
 	return _pile_rasterize(p) == 0
 }
+
+plane_destroy :: proc(p: ^Plane) {
+	_plane_destroy(p)
+}
+
+plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane {
+	return _plane_create(parent, opts)
+}
+
+visual_from_file :: proc(file: string) -> (^Ncvisual, bool) {
+	if len(file) == 0 {return nil, false}
+	cstr := strings.clone_to_cstring(file, context.temp_allocator)
+	v := _visual_from_file(cstr)
+	return v, v != nil
+}
+
+visual_decode :: proc(ncv: ^Ncvisual) -> bool {
+	return _visual_decode(ncv) == 0
+}
+
+visual_blit :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions) -> (^Plane, bool) {
+	p := _visual_blit(nc, ncv, vopts)
+	return p, p != nil
+}
+
+visual_destroy :: proc(ncv: ^Ncvisual) {
+	_visual_destroy(ncv)
+}

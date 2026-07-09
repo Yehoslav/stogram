@@ -1,5 +1,6 @@
 package main
 
+import "core:c"
 import "core:c/libc"
 import "core:encoding/json"
 import "core:fmt"
@@ -31,6 +32,9 @@ MessageInfo :: struct {
 	outgoing:        bool,
 	sender_is_user:  bool,
 	reply_to_msg_id: i64,
+	is_sticker:      bool,
+	file_id:         i32,
+	file_local_path: string,
 }
 
 UserInfo :: struct {
@@ -81,6 +85,7 @@ App :: struct {
 	typing:       bool,
 	users:        map[i64]UserInfo,
 	reply_target: ReplyTarget,
+	sticker_planes: ^[dynamic]rawptr,
 }
 
 main :: proc() {
@@ -108,14 +113,15 @@ main :: proc() {
 	plane := nc.stdplane(ncs)
 
 	app := App {
-		ncs        = ncs,
-		pl         = plane,
-		td         = td,
-		auth_step  = .Init,
-		focus      = .Chats,
-		chats      = new([dynamic]ChatInfo),
-		active_idx = -1,
-		users      = make(map[i64]UserInfo),
+		ncs            = ncs,
+		pl             = plane,
+		td             = td,
+		auth_step      = .Init,
+		focus          = .Chats,
+		chats          = new([dynamic]ChatInfo),
+		active_idx     = -1,
+		users          = make(map[i64]UserInfo),
+		sticker_planes = new([dynamic]rawptr),
 	}
 
 	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
@@ -187,7 +193,21 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		if ok {add_message_from_json(app, msg_obj, true)}
 
 	case .File:
-	// TODO: file download progress
+		if file_obj, ok := tdlib.get_object(obj, "file"); ok {
+			fid, _ := tdlib.get_int(file_obj, "id")
+			if local_obj, ok := tdlib.get_object(file_obj, "local"); ok {
+				path, _ := tdlib.get_string(local_obj, "path")
+				if path != "" && app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for i in 0 ..< len(ci.messages) {
+						if ci.messages[i].file_id == i32(fid) {
+							ci.messages[i].file_local_path = path
+							break
+						}
+					}
+				}
+			}
+		}
 
 	case .User:
 		user_obj, ok := tdlib.get_object(obj, "user")
@@ -293,14 +313,39 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 	}
 
 	content_str := ""
+	file_id: i32 = 0
+	file_local_path := ""
+	is_sticker := false
 	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
-		if ct, _ := tdlib.get_type(content_obj); ct == "messageText" {
+		ct, _ := tdlib.get_type(content_obj)
+		switch ct {
+		case "messageText":
 			if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
 				if text, ok := tdlib.get_string(text_obj, "text"); ok {
 					content_str = text
 				}
 			}
-		} else {
+		case "messageSticker":
+			is_sticker = true
+			if sticker_obj, ok := tdlib.get_object(content_obj, "sticker"); ok {
+				if emoji, ok := tdlib.get_string(sticker_obj, "emoji"); ok {
+					content_str = emoji
+				} else {
+					content_str = "🖼️"
+				}
+				if file_obj, ok := tdlib.get_object(sticker_obj, "sticker"); ok {
+					fid, _ := tdlib.get_int(file_obj, "id")
+					file_id = i32(fid)
+					if local_obj, ok := tdlib.get_object(file_obj, "local"); ok {
+						path, _ := tdlib.get_string(local_obj, "path")
+						file_local_path = path
+					}
+				}
+				if file_local_path == "" && file_id != 0 {
+					tdlib.send(&app.td, tdlib.download_file(file_id))
+				}
+			}
+		case:
 			content_str = fmt.tprintf("[%s]", ct)
 		}
 	}
@@ -319,6 +364,9 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		outgoing        = outgoing,
 		sender_is_user  = sender_is_user,
 		reply_to_msg_id = reply_to_msg_id,
+		is_sticker      = is_sticker,
+		file_id         = file_id,
+		file_local_path = file_local_path,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
@@ -870,6 +918,12 @@ find_msg_by_id :: proc(msgs: ^[dynamic]MessageInfo, id: i64) -> ^MessageInfo {
 }
 
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
+	// Destroy leftover sticker child planes from last frame
+	for p in app.sticker_planes {
+		nc.plane_destroy(cast(^nc.Plane)p)
+	}
+	clear(app.sticker_planes)
+
 	msg_x := panel_w + 2
 	avail_w := cols - msg_x
 	if avail_w < 10 {return}
@@ -941,11 +995,14 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	from := min(cursor_idx + half, count - 1)
 	to := max(cursor_idx - half, 0)
 
+	NCSTICKER_ROWS :: 5
+
 	DispRows: [dynamic]string
 	DispCurs: [dynamic]bool
 	DispHead: [dynamic]bool
 	DispMine: [dynamic]bool
 	DispReply: [dynamic]bool
+	DispSticker: [dynamic]int // 0 = not sticker, n = nth row of sticker (1-indexed)
 	DispMsgIdx: [dynamic]int
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
@@ -963,6 +1020,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispHead, true)
 			append(&DispMine, msg.outgoing)
 			append(&DispReply, false)
+			append(&DispSticker, 0)
 			append(&DispMsgIdx, midx)
 		}
 
@@ -982,26 +1040,48 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 			append(&DispHead, false)
 			append(&DispMine, msg.outgoing)
 			append(&DispReply, true)
+			append(&DispSticker, 0)
 			append(&DispMsgIdx, midx)
 		}
 
-		txt := msg.content
-		if txt == "" {txt = "[non-text message]"}
-		wrapped := wrap_text(txt, content_w)
-
-		for wi := 0; wi < len(wrapped); wi += 1 {
-			prefix: string
-			if wi == 0 {
-				if is_last {prefix = "╰─ "} else {prefix = "├─ "}
-			} else {
-				if is_last {prefix = "   "} else {prefix = "│  "}
+		if msg.is_sticker {
+			emoji := msg.content
+			if emoji == "" {emoji = "🖼️"}
+			for ri in 1 ..= NCSTICKER_ROWS {
+				prefix: string
+				if ri == 1 {
+					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+				} else {
+					if is_last {prefix = "   "} else {prefix = "│  "}
+				}
+				append(&DispRows, fmt.tprintf("%s%s", prefix, emoji))
+				append(&DispCurs, midx == cursor_idx)
+				append(&DispHead, false)
+				append(&DispMine, msg.outgoing)
+				append(&DispReply, false)
+				append(&DispSticker, ri)
+				append(&DispMsgIdx, midx)
 			}
-			append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
-			append(&DispCurs, midx == cursor_idx)
-			append(&DispHead, false)
-			append(&DispMine, msg.outgoing)
-			append(&DispReply, false)
-			append(&DispMsgIdx, midx)
+		} else {
+			txt := msg.content
+			if txt == "" {txt = "[non-text message]"}
+			wrapped := wrap_text(txt, content_w)
+
+			for wi := 0; wi < len(wrapped); wi += 1 {
+				prefix: string
+				if wi == 0 {
+					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+				} else {
+					if is_last {prefix = "   "} else {prefix = "│  "}
+				}
+				append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
+				append(&DispCurs, midx == cursor_idx)
+				append(&DispHead, false)
+				append(&DispMine, msg.outgoing)
+				append(&DispReply, false)
+				append(&DispSticker, 0)
+				append(&DispMsgIdx, midx)
+			}
 		}
 	}
 
@@ -1020,6 +1100,10 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 
 	// Draw rows from msg_scroll (bottom) down to scroll_start (top)
 	y := bot
+	DrawStickerJob :: struct {
+		y, midx: int,
+	}
+	StickerJobs: [dynamic]DrawStickerJob
 	for ri := ci.msg_scroll; ri >= scroll_start && y >= 1; ri -= 1 {
 		txt := DispRows[ri]
 
@@ -1053,7 +1137,39 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		} else {
 			nc.putstr_yx(app.pl, y, msg_x, clipped)
 		}
+
+		if DispSticker[ri] == 1 {
+			append(&StickerJobs, DrawStickerJob{y, DispMsgIdx[ri]})
+		}
+
 		y -= 1
+	}
+
+	// Render stickers
+	for job in StickerJobs {
+		msg := &msgs[job.midx]
+		if msg.file_local_path == "" {continue}
+		if !os.exists(msg.file_local_path) {continue}
+		v, v_ok := nc.visual_from_file(msg.file_local_path)
+		if !v_ok {continue}
+
+		child := nc.plane_create(app.pl, &nc.NcplaneOptions{
+			y    = c.int(job.y),
+			x    = c.int(msg_x + 4),
+			rows = c.uint(NCSTICKER_ROWS),
+			cols = c.uint(content_w),
+		})
+		if child != nil {
+			vopts := nc.NcvisualOptions {
+				n       = child,
+				scaling = c.int(nc.Ncscale.Scale),
+				blitter = c.int(nc.Ncblitter.Default),
+				flags   = 0,
+			}
+			nc.visual_blit(app.ncs, v, &vopts)
+			append(app.sticker_planes, rawptr(child))
+		}
+		nc.visual_destroy(v)
 	}
 }
 

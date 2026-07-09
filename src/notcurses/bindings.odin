@@ -69,7 +69,68 @@ MouseEvents :: enum u32 {
 	DragEvents = 2,
 }
 
-@(default_calling_convention = "c")
+Ncvisual :: struct {}
+
+NcvisualOptions :: struct {
+	n:              ^Plane,
+	scaling:        c.int,
+	y, x:           c.int,
+	begy, begx:     c.uint,
+	leny, lenx:     c.uint,
+	blitter:        c.int,
+	flags:          u64,
+	transcolor:     u32,
+	pxoffy, pxoffx: c.uint,
+}
+
+Ncscale :: enum c.int {
+	None       = 0,
+	Scale      = 1,
+	Stretch    = 2,
+	NoneHires  = 3,
+	ScaleHires = 4,
+}
+
+Ncblitter :: enum c.int {
+	Default = 0,
+	_1x1    = 1,
+	_2x1    = 2,
+	_2x2    = 3,
+	_3x2    = 4,
+	_4x2    = 5,
+	Braille = 6,
+	Pixel   = 7,
+	_4x1    = 8,
+	_8x1    = 9,
+}
+
+Ncalign :: enum c.int {
+	Unaligned = 0,
+	Left      = 1,
+	Center    = 2,
+	Right     = 3,
+}
+
+NcvisualOption :: enum u64 {
+	NoDegrade    = 0x0001,
+	Blend        = 0x0002,
+	HorAligned   = 0x0004,
+	VerAligned   = 0x0008,
+	AddAlpha     = 0x0010,
+	ChildPlane   = 0x0020,
+	NoInterpolate = 0x0040,
+}
+
+NcplaneOptions :: struct {
+	y, x:               c.int,
+	rows, cols:         c.uint,
+	userptr:            rawptr,
+	name:               cstring,
+	resizecb:           rawptr,
+	flags:              u64,
+	margin_b, margin_r: c.uint,
+}
+
 foreign lib {
 	@(link_name = "notcurses_init")
 	_init :: proc(opts: rawptr, fp: rawptr) -> ^Notcurses ---
@@ -136,4 +197,22 @@ foreign lib {
 
 	@(link_name = "ncpile_rasterize")
 	_pile_rasterize :: proc(p: ^Plane) -> c.int ---
+
+	@(link_name = "ncplane_destroy")
+	_plane_destroy :: proc(p: ^Plane) ---
+
+	@(link_name = "ncplane_create")
+	_plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane ---
+
+	@(link_name = "ncvisual_from_file")
+	_visual_from_file :: proc(file: cstring) -> ^Ncvisual ---
+
+	@(link_name = "ncvisual_decode")
+	_visual_decode :: proc(ncv: ^Ncvisual) -> c.int ---
+
+	@(link_name = "ncvisual_blit")
+	_visual_blit :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions) -> ^Plane ---
+
+	@(link_name = "ncvisual_destroy")
+	_visual_destroy :: proc(ncv: ^Ncvisual) ---
 }

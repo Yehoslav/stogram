@@ -13,7 +13,7 @@
         notcurses = pkgs.notcurses;
         tdlib = pkgs.tdlib;
       in
-      {
+      rec {
         packages.default = pkgs.stdenv.mkDerivation {
           pname = "stogram";
           version = "0.1.0";
@@ -26,6 +26,7 @@
             odin build src/ \
               -out:stogram \
               -debug \
+              -ignore-unknown-attributes \
               -extra-linker-flags:"$(pkg-config --libs notcurses notcurses-ffi)"
           '';
 

@@ -742,47 +742,43 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 		app.chat_sel = count - 1
 	}
 
-	// clamp scroll
-	max_visible := chat_rows
-	if app.chat_scroll > count - max_visible {
-		app.chat_scroll = max(count - max_visible, 0)
-	}
-	if app.chat_sel < app.chat_scroll {
-		app.chat_scroll = app.chat_sel
-	}
-	if app.chat_sel >= app.chat_scroll + max_visible {
-		app.chat_scroll = app.chat_sel - max_visible + 1
-	}
+	sv: ScrollView
+	sv.offset = app.chat_scroll
+	sv.avail_height = chat_rows
+	scroll_ensure_visible(&sv, app.chat_sel, 1, 0)
+	scroll_begin(&sv, chat_rows)
 
 	max_w := PANEL_W - 2
-	for i in app.chat_scroll ..< min(count, app.chat_scroll + max_visible) {
-		y := i - app.chat_scroll + 1
-		ti := chats[i].title
+	for i in 0 ..< count {
+		if y := scroll_item(&sv, 1); y >= 0 {
+			ty := y + 1
+			ti := chats[i].title
 
-		rune_count := 0
-		for _ in ti {
-			rune_count += 1
-		}
-		if rune_count > max_w {
-			n := 0
-			for _, offset in ti {
-				if n >= max_w - 1 {
-					ti = fmt.tprintf("%s…", ti[:offset])
-					break
+			rune_count := 0
+			for _ in ti {rune_count += 1}
+			if rune_count > max_w {
+				n := 0
+				for _, offset in ti {
+					if n >= max_w - 1 {
+						ti = fmt.tprintf("%s…", ti[:offset])
+						break
+					}
+					n += 1
 				}
-				n += 1
+			}
+
+			if i == app.chat_sel {
+				nc.set_bg_rgb(app.pl, 60, 60, 100)
+				nc.putstr_yx(app.pl, ty, 1, fmt.tprintf("%*s", max_w, " "))
+				nc.putstr_yx(app.pl, ty, 1, ti)
+				nc.set_bg_default(app.pl)
+			} else {
+				nc.putstr_yx(app.pl, ty, 1, ti)
 			}
 		}
-
-		if i == app.chat_sel {
-			nc.set_bg_rgb(app.pl, 60, 60, 100)
-			nc.putstr_yx(app.pl, y, 1, fmt.tprintf("%*s", max_w, " "))
-			nc.putstr_yx(app.pl, y, 1, ti)
-			nc.set_bg_default(app.pl)
-		} else {
-			nc.putstr_yx(app.pl, y, 1, ti)
-		}
 	}
+	scroll_end(&sv)
+	app.chat_scroll = sv.offset
 
 	if app.active_idx < 0 {
 		nc.set_fg_rgb(app.pl, 100, 100, 100)
@@ -790,34 +786,6 @@ draw_chat_list :: proc(app: ^App, rows: int, cols: int) {
 		nc.set_fg_default(app.pl)
 	} else {
 		draw_messages(app, rows, cols, PANEL_W)
-	}
-}
-
-adjust_msg_scroll :: proc(app: ^App, rows: ^#soa[dynamic]DisplayRow, msg_rows: int) {
-	if app.active_idx < 0 do return
-	ci := &app.chats[app.active_idx]
-	if ci.msg_scroll < 0 do return
-	MARGIN := 3
-
-	cursor_idx := get_cursor_idx(ci)
-
-	cursor_row := -1
-	for i := 0; i < len(rows); i += 1 {
-		if rows[i].msg_idx == cursor_idx {
-			cursor_row = i
-			break
-		}
-	}
-	if cursor_row < 0 do return
-
-	max_row := len(rows) - 1
-	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
-
-	if cursor_row < scroll_start + MARGIN {
-		ci.msg_scroll = clamp(cursor_row + msg_rows - 1 - MARGIN, 0, max_row)
-	}
-	if cursor_row > ci.msg_scroll - MARGIN {
-		ci.msg_scroll = clamp(cursor_row + MARGIN, 0, max_row)
 	}
 }
 
@@ -918,20 +886,10 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	avail_w := cols - msg_x
 	if avail_w < 10 {return}
 	msg_rows := rows - 1
-	bot := rows - 1
-	if app.editor_waiting {
-		msg_rows -= 1
-		bot -= 1
-	}
-	if app.typing {
-		msg_rows -= 1
-		bot -= 1
-	}
+	if app.editor_waiting {msg_rows -= 1}
+	if app.typing {msg_rows -= 1}
 	replying := app.reply_target.msg_id != 0
-	if replying {
-		msg_rows -= 1
-		bot -= 1
-	}
+	if replying {msg_rows -= 1}
 
 	nc.set_fg_rgb(app.pl, 120, 120, 120)
 	if app.focus == .Messages {
@@ -999,63 +957,88 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	disp_rows := build_display_rows(app, msgs, get_cursor_idx(ci), content_w)
 	if len(disp_rows) == 0 {return}
 
-	// Initialize or clamp scroll to valid range
-	if ci.msg_scroll < 0 || ci.msg_scroll >= len(disp_rows) {
-		ci.msg_scroll = len(disp_rows) - 1
+	sv: ScrollView
+	if ci.msg_scroll < 0 || ci.msg_scroll > max(0, len(disp_rows) - msg_rows) {
+		ci.msg_scroll = max(len(disp_rows) - msg_rows, 0)
 	}
+	sv.offset = ci.msg_scroll
+	sv.avail_height = msg_rows
 
-	// Adjust scroll to keep cursor visible in viewport
-	adjust_msg_scroll(app, &disp_rows, msg_rows)
+	// Compute full height of the cursor message so scroll keeps it entirely visible
+	cursor_idx := get_cursor_idx(ci)
+	cursor_row := -1
+	for ri in 0 ..< len(disp_rows) {
+		if disp_rows[ri].msg_idx == cursor_idx {
+			cursor_row = ri
+			break
+		}
+	}
+	if cursor_row >= 0 {
+		msg_h := 1
+		for ri := cursor_row + 1; ri < len(disp_rows); ri += 1 {
+			if disp_rows[ri].msg_idx != disp_rows[cursor_row].msg_idx {break}
+			msg_h += 1
+		}
+		scroll_ensure_visible(&sv, cursor_row, msg_h, 3)
+	}
+	max_off := max(len(disp_rows) - msg_rows, 0)
+	if sv.offset > max_off {sv.offset = max_off}
+	if sv.offset < 0 {sv.offset = 0}
+	ci.msg_scroll = sv.offset
 
-	// Compute viewport window
-	scroll_start := max(ci.msg_scroll - msg_rows + 1, 0)
+	// Pass 1: measure — compute base_y for bottom alignment
+	scroll_begin(&sv, msg_rows, .Bottom)
+	for ri in 0 ..< len(disp_rows) {scroll_item(&sv, 1)}
+	scroll_end(&sv)
 
-	// Draw rows from msg_scroll (bottom) down to scroll_start (top)
-	y := bot
+	// Pass 2: render — draw with correct base_y
+	scroll_render(&sv)
+
 	DrawStickerJob :: struct {
 		y, midx: int,
 	}
 	StickerJobs: [dynamic]DrawStickerJob
-	for ri := ci.msg_scroll; ri >= scroll_start && y >= 1; ri -= 1 {
-		row := disp_rows[ri]
-		txt := row.text
+	for ri in 0 ..< len(disp_rows) {
+		if y := scroll_item(&sv, 1); y >= 0 {
+			row := disp_rows[ri]
+			ty := y + 1
+			txt := row.text
 
-		n := 0
-		clipped := txt
-		for _, off in txt {
-			if n >= avail_w - 1 {
-				clipped = fmt.tprintf("%s…", txt[:off])
-				break
+			n := 0
+			clipped := txt
+			for _, off in txt {
+				if n >= avail_w - 1 {
+					clipped = fmt.tprintf("%s…", txt[:off])
+					break
+				}
+				n += 1
 			}
-			n += 1
-		}
 
-		if row.reply {
-			nc.set_fg_rgb(app.pl, 130, 130, 130)
-		} else if row.head {
-			if row.mine {
-				nc.set_fg_rgb(app.pl, 100, 100, 100)
+			if row.reply {
+				nc.set_fg_rgb(app.pl, 130, 130, 130)
+			} else if row.head {
+				if row.mine {
+					nc.set_fg_rgb(app.pl, 100, 100, 100)
+				} else {
+					nc.set_fg_rgb(app.pl, 0, 200, 255)
+				}
 			} else {
-				nc.set_fg_rgb(app.pl, 0, 200, 255)
+				nc.set_fg_default(app.pl)
 			}
-		} else {
-			nc.set_fg_default(app.pl)
-		}
 
-		if row.curs {
-			nc.set_bg_rgb(app.pl, 50, 50, 80)
-			nc.putstr_yx(app.pl, y, msg_x, fmt.tprintf("%*s", avail_w, " "))
-			nc.putstr_yx(app.pl, y, msg_x, clipped)
-			nc.set_bg_default(app.pl)
-		} else {
-			nc.putstr_yx(app.pl, y, msg_x, clipped)
-		}
+			if row.curs {
+				nc.set_bg_rgb(app.pl, 50, 50, 80)
+				nc.putstr_yx(app.pl, ty, msg_x, fmt.tprintf("%*s", avail_w, " "))
+				nc.putstr_yx(app.pl, ty, msg_x, clipped)
+				nc.set_bg_default(app.pl)
+			} else {
+				nc.putstr_yx(app.pl, ty, msg_x, clipped)
+			}
 
-		if row.sticker == 1 {
-			append(&StickerJobs, DrawStickerJob{y, row.msg_idx})
+			if row.sticker == 1 {
+				append(&StickerJobs, DrawStickerJob{ty, row.msg_idx})
+			}
 		}
-
-		y -= 1
 	}
 
 	// Render stickers

@@ -20,11 +20,12 @@ ChatInfo :: struct {
 }
 
 MessageInfo :: struct {
-	id:       i64,
-	chat_id:  i64,
-	content:  string,
-	date:     i64,
-	outgoing: bool,
+	id:        i64,
+	chat_id:   i64,
+	sender_id: i64,
+	content:   string,
+	date:      i64,
+	outgoing:  bool,
 }
 
 AuthStep :: enum {
@@ -241,6 +242,13 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 	date, _ := tdlib.get_int(msg, "date")
 	outgoing, _ := tdlib.get_bool(msg, "is_outgoing")
 
+	sender_id: i64 = 0
+	if sid_obj, ok := tdlib.get_object(msg, "sender_id"); ok {
+		sid, _ := tdlib.get_int(sid_obj, "user_id")
+		if sid == 0 {sid, _ = tdlib.get_int(sid_obj, "chat_id")}
+		sender_id = sid
+	}
+
 	content_str := "[non-text message]"
 	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
 		if ct, _ := tdlib.get_type(content_obj); ct == "messageText" {
@@ -253,11 +261,12 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 	}
 
 	info := MessageInfo {
-		id       = id,
-		chat_id  = chat_id,
-		content  = content_str,
-		date     = date,
-		outgoing = outgoing,
+		id        = id,
+		chat_id   = chat_id,
+		sender_id = sender_id,
+		content   = content_str,
+		date      = date,
+		outgoing  = outgoing,
 	}
 	if prepend {
 		inject_at(ci.messages, 0, info)
@@ -459,7 +468,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				return
 			}
 
-			if key == 'h' || key == NCKEY_LEFT {
+		if key == 'h' || key == NCKEY_LEFT {
 				app.focus = .Chats
 				return
 			}
@@ -662,10 +671,80 @@ adjust_msg_scroll :: proc(app: ^App) {
 	}
 }
 
+wrap_text :: proc(text: string, max_w: int) -> [dynamic]string {
+	lines: [dynamic]string
+	if max_w < 1 {append(&lines, text); return lines}
+
+	rest := text
+	for {
+		nl := strings.index_byte(rest, '\n')
+		para: string
+		if nl < 0 {
+			para = rest
+			rest = ""
+		} else {
+			para = rest[:nl]
+			rest = rest[nl + 1:]
+		}
+
+		// split para into words by space/tab
+		words: [dynamic]string
+		ws := 0
+		for i := 0; i <= len(para); i += 1 {
+			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
+				if i > ws {append(&words, para[ws:i])}
+				ws = i + 1
+			}
+		}
+
+		if len(words) == 0 {
+			append(&lines, "")
+			if len(rest) == 0 {break}
+			continue
+		}
+
+		acc: [dynamic]string
+		acc_rw := 0
+
+		for wi := 0; wi < len(words); wi += 1 {
+			wrd := words[wi]
+			rw := 0
+			for _ in wrd {rw += 1}
+			need := rw
+			if acc_rw > 0 {need += 1}
+
+			if acc_rw + need > max_w && acc_rw > 0 {
+				append(&lines, strings.join(acc[:], ""))
+				clear(&acc)
+				acc_rw = 0
+			}
+
+			if acc_rw > 0 {append(&acc, " ")}
+			append(&acc, wrd)
+			acc_rw += need
+		}
+
+		if len(acc) > 0 {
+			append(&lines, strings.join(acc[:], ""))
+		}
+
+		if len(rest) == 0 {break}
+	}
+	return lines
+}
+
+same_group :: proc(a, b: ^MessageInfo) -> bool {
+	GROUP_SECS :: 300
+	if a.sender_id != b.sender_id {return false}
+	diff := a.date - b.date
+	if diff < 0 {diff = -diff}
+	return diff <= GROUP_SECS
+}
+
 draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 	msg_x := panel_w + 2
 	avail_w := cols - msg_x
-	if avail_w < 5 do return
+	if avail_w < 10 {return}
 	msg_rows := rows - 1
 	bot := rows - 1
 	if app.typing {
@@ -675,7 +754,7 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 
 	nc.set_fg_rgb(app.pl, 120, 120, 120)
 	if app.focus == .Messages {
-		nc.putstr_yx(app.pl, 0, msg_x, fmt.tprintf("Messages ◀"))
+		nc.putstr_yx(app.pl, 0, msg_x, "Messages ◀")
 		nc.set_fg_rgb(app.pl, 0, 180, 220)
 	} else {
 		nc.putstr_yx(app.pl, 0, msg_x, "Messages")
@@ -695,14 +774,8 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		return
 	}
 
-	cursor_idx := ci.msg_cursor
-
-	if ci.msg_cursor < ci.msg_scroll {
-		ci.msg_scroll = ci.msg_cursor
-	}
-	if ci.msg_cursor > ci.msg_scroll + msg_rows - 1 {
-		ci.msg_scroll = ci.msg_cursor - msg_rows + 1
-	}
+	if ci.msg_cursor < ci.msg_scroll {ci.msg_scroll = ci.msg_cursor}
+	if ci.msg_cursor > ci.msg_scroll + msg_rows - 1 {ci.msg_scroll = ci.msg_cursor - msg_rows + 1}
 
 	view_bottom := max(min(ci.msg_scroll, count - 1), 0)
 
@@ -715,46 +788,71 @@ draw_messages :: proc(app: ^App, rows: int, cols: int, panel_w: int) {
 		nc.putstr_yx(app.pl, rows - 1, msg_x, input_line)
 	}
 
-	for i := 0; i < msg_rows; i += 1 {
-		idx := view_bottom + i
-		if idx >= count do break
-		y := bot - i
+	// Collect display rows, oldest → newest (= top → bottom on screen)
+	DispRows: [dynamic]string
+	DispCurs: [dynamic]bool
+	content_w := avail_w - 4
+	if content_w < 1 {content_w = 1}
 
-		msg := msgs[idx]
-		ts := format_time(msg.date)
-		line := fmt.tprintf("[%s] %s", ts, msg.content)
+	for midx := count - 1; midx >= view_bottom; midx -= 1 {
+		msg := &msgs[midx]
+		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
+		is_last := midx - 1 < view_bottom || !same_group(msg, &msgs[midx - 1])
 
-		rune_count := 0
-		for _ in line {
-			rune_count += 1
+		if is_first {
+			who := "You"
+			if !msg.outgoing {who = fmt.tprintf("User%d", msg.sender_id)}
+			append(&DispRows, fmt.tprintf("○  %s %s", who, format_time(msg.date)))
+			append(&DispCurs, false)
 		}
-		if rune_count > avail_w {
-			n := 0
-			for _, offset in line {
-				if n >= avail_w - 1 {
-					line = fmt.tprintf("%s…", line[:offset])
-					break
-				}
-				n += 1
+
+		txt := msg.content
+		if txt == "" {txt = "[non-text message]"}
+		wrapped := wrap_text(txt, content_w)
+
+		for wi := 0; wi < len(wrapped); wi += 1 {
+			prefix: string
+			if wi == 0 {
+				if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+			} else {
+				if is_last {prefix = "   "} else {prefix = "│  "}
 			}
+			append(&DispRows, fmt.tprintf("%s%s", prefix, wrapped[wi]))
+			append(&DispCurs, midx == ci.msg_cursor)
 		}
 
-		if msg.outgoing {
-			nc.set_fg_rgb(app.pl, 150, 200, 255)
-		} else {
-			nc.set_fg_default(app.pl)
-		}
-
-		if app.focus == .Messages && idx == cursor_idx {
-			nc.set_bg_rgb(app.pl, 50, 50, 80)
-			nc.putstr_yx(app.pl, y, msg_x, fmt.tprintf("%*s", avail_w, " "))
-			nc.putstr_yx(app.pl, y, msg_x, line)
-			nc.set_bg_default(app.pl)
-		} else {
-			nc.putstr_yx(app.pl, y, msg_x, line)
+		when false do if is_last {
+			append(&DispRows, "")
+			append(&DispCurs, false)
 		}
 	}
-	nc.set_fg_default(app.pl)
+
+	// Draw rows bottom → top (reversed)
+	y := bot
+	for di := 0; di < len(DispRows) && y >= 1; di += 1 {
+		ri := len(DispRows) - 1 - di
+		txt := DispRows[ri]
+
+		n := 0
+		clipped := txt
+		for _, off in txt {
+			if n >= avail_w - 1 {
+				clipped = fmt.tprintf("%s…", txt[:off])
+				break
+			}
+			n += 1
+		}
+
+		if DispCurs[ri] {
+			nc.set_bg_rgb(app.pl, 50, 50, 80)
+			nc.putstr_yx(app.pl, y, msg_x, fmt.tprintf("%*s", avail_w, " "))
+			nc.putstr_yx(app.pl, y, msg_x, clipped)
+			nc.set_bg_default(app.pl)
+		} else {
+			nc.putstr_yx(app.pl, y, msg_x, clipped)
+		}
+		y -= 1
+	}
 }
 
 format_time :: proc(unix_ts: i64) -> string {

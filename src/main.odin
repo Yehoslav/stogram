@@ -17,11 +17,13 @@ TDLibEvent :: struct {
 }
 KeyPress :: nc.NcInput
 EditorPoll :: struct {}
+PasteMsg   :: struct { text: string }
 
 Msg :: union {
 	TDLibEvent,
 	KeyPress,
 	EditorPoll,
+	PasteMsg,
 }
 
 ChatInfo :: struct {
@@ -120,7 +122,7 @@ App :: struct {
 	modal_chat_id:       i64,
 	modal_msg_id:        i64,
 	modal_revoke:        bool,
-	notifications:       [dynamic]Notification,
+	notifications: [dynamic]Notification,
 }
 
 main :: proc() {
@@ -138,6 +140,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer nc.destroy(ncs)
+	_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'h'})
 
 	tdlib.set_log_file_path("stogram_td.log")
 	tdlib.set_log_verbosity(3)
@@ -205,8 +208,56 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 		time.sleep(15 * time.Millisecond)
 	}
 
-	if _, ni, ok := nc.get_nblock(app.ncs); ok {
-		append(msgs, Msg(KeyPress(ni)))
+	// ── Collect keys and scan for bracketed paste ──
+	key_buf: [dynamic]rune
+	defer delete(key_buf)
+	for {
+		if _, ni, ok := nc.get_nblock(app.ncs); ok {
+			append(&key_buf, ni.id)
+			append(msgs, Msg(KeyPress(ni)))
+		} else {
+			break
+		}
+	}
+	key_start := len(msgs) - len(key_buf)
+
+	if len(key_buf) >= 12 {
+		MARKER_LEN :: 6  // esc + '[' + '2' + '0' + '0'/'1' + '~'
+		start_idx := -1
+		for i := 0; i <= len(key_buf) - MARKER_LEN; i += 1 {
+			if key_buf[i] == 27 && key_buf[i+1] == '[' &&
+			   key_buf[i+2] == '2' && key_buf[i+3] == '0' &&
+			   key_buf[i+4] == '0' && key_buf[i+5] == '~' {
+				start_idx = i
+				break
+			}
+		}
+		if start_idx >= 0 {
+			end_idx := -1
+			for i := start_idx + MARKER_LEN; i <= len(key_buf) - MARKER_LEN; i += 1 {
+				if key_buf[i] == 27 && key_buf[i+1] == '[' &&
+				   key_buf[i+2] == '2' && key_buf[i+3] == '0' &&
+				   key_buf[i+4] == '1' && key_buf[i+5] == '~' {
+					end_idx = i
+					break
+				}
+			}
+			if end_idx > start_idx {
+				sb: strings.Builder
+				for i := start_idx + MARKER_LEN; i < end_idx; i += 1 {
+					strings.write_rune(&sb, key_buf[i])
+				}
+				paste_text := strings.to_string(sb)
+
+				// Remove paste key events from msgs
+				rem_start := key_start + start_idx
+				rem_end   := key_start + end_idx + MARKER_LEN
+				for i := rem_end - 1; i >= rem_start; i -= 1 {
+					ordered_remove(msgs, i)
+				}
+				append(msgs, Msg(PasteMsg{paste_text}))
+			}
+		}
 	}
 
 	if app.editor_waiting {
@@ -222,6 +273,10 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 		handle_key(app, m)
 	case EditorPoll:
 		handle_editor_done(app)
+	case PasteMsg:
+		if app.focus == .Messages && app.active_idx >= 0 && app.typing {
+			input_add_text(app, m.text)
+		}
 	}
 }
 
@@ -269,9 +324,7 @@ handle_editor_done :: proc(app: ^App) {
 				return
 			}
 			input_clear(app)
-			for r in content {
-				input_add_rune(app, r)
-			}
+			input_add_text(app, content)
 			app.typing = true
 			if same_chat {
 				push_notification(
@@ -753,7 +806,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			msg := &ci.messages[cursor_idx]
 			app.editing_msg_id = msg.id
 			input_clear(app)
-			for r in msg.content {input_add_rune(app, r)}
+			input_add_text(app, msg.content)
 			app.typing = true
 		}
 		return true

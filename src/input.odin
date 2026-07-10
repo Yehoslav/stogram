@@ -27,6 +27,12 @@ input_add_rune :: proc(app: ^App, ch: rune) {
 	app.cursor_pos += 1
 }
 
+input_add_text :: proc(app: ^App, text: string) {
+	for r in text {
+		input_add_rune(app, r)
+	}
+}
+
 input_backspace :: proc(app: ^App) {
 	if app.cursor_pos == 0 {return}
 	app.cursor_pos -= 1

@@ -40,6 +40,7 @@ MessageInfo :: struct {
 	is_sticker:      bool,
 	file_id:         i32,
 	file_local_path: string,
+	pending:         bool,
 }
 
 UserInfo :: struct {
@@ -108,6 +109,11 @@ App :: struct {
 	editor_chat_id: i64,
 	editor_initial_text: string,
 	editor_name: string,
+	editing_msg_id: i64,
+	modal_active: bool,
+	modal_chat_id: i64,
+	modal_msg_id: i64,
+	modal_revoke: bool,
 	notifications: [dynamic]Notification,
 }
 
@@ -307,6 +313,94 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		msg_obj, ok := tdlib.get_object(obj, "message")
 		if ok {add_message_from_json(app, msg_obj, true)}
 
+	case .MessageSendSucceeded:
+		if app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		old_id, _ := tdlib.get_int(obj, "old_message_id")
+		if msg_obj, ok := tdlib.get_object(obj, "message"); ok {
+			new_id, _ := tdlib.get_int(msg_obj, "chat_id") // skip
+			new_id, _ = tdlib.get_int(msg_obj, "id")
+			for i in 0 ..< len(ci.messages) {
+				if ci.messages[i].id == old_id {
+					ci.messages[i].id = new_id
+					ci.messages[i].pending = false
+					if ci.msg_cursor_id == old_id {
+						ci.msg_cursor_id = new_id
+					}
+					break
+				}
+			}
+		}
+
+	case .MessageSendFailed:
+		if app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		old_id, _ := tdlib.get_int(obj, "old_message_id")
+		error_msg, _ := tdlib.get_error_message(obj)
+		for i in 0 ..< len(ci.messages) {
+			if ci.messages[i].id == old_id {
+				ordered_remove(ci.messages, i)
+				if ci.msg_cursor_id == old_id {
+					ci.msg_cursor_id = 0
+				}
+				break
+			}
+		}
+		if error_msg != "" {
+			push_notification(app, fmt.tprintf("Send failed: %s", error_msg))
+		} else {
+			push_notification(app, "Failed to send message")
+		}
+
+	case .MessageContent:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		msg_id, _ := tdlib.get_int(obj, "message_id")
+		if chat_id != app.active_chat || app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		for i in 0 ..< len(ci.messages) {
+			if ci.messages[i].id == msg_id {
+				content_obj, ok := tdlib.get_object(obj, "new_content")
+				if !ok {break}
+				ct, _ := tdlib.get_type(content_obj)
+				switch ct {
+				case "messageText":
+					if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
+						if text, ok := tdlib.get_string(text_obj, "text"); ok {
+							ci.messages[i].content = strings.clone(text)
+						}
+					}
+				case:
+					ci.messages[i].content = fmt.aprintf("[%s]", ct)
+				}
+				break
+			}
+		}
+
+	case .DeleteMessages:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		if chat_id != app.active_chat || app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		if ids_arr, ok := tdlib.get_array(obj, "message_ids"); ok {
+			for id_val in ids_arr {
+				msg_id, ok := id_val.(json.Integer)
+				if !ok {continue}
+				deleted := false
+				for j := len(ci.messages) - 1; j >= 0; j -= 1 {
+					if ci.messages[j].id == msg_id {
+						ordered_remove(ci.messages, j)
+						if ci.msg_cursor_id == msg_id {
+							ci.msg_cursor_id = 0
+						}
+						deleted = true
+						break
+					}
+				}
+				if deleted {
+					push_notification(app, "Message deleted")
+				}
+			}
+		}
+
 	case .File:
 		if file_obj, ok := tdlib.get_object(obj, "file"); ok {
 			fid, _ := tdlib.get_int(file_obj, "id")
@@ -467,6 +561,7 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		is_sticker      = is_sticker,
 		file_id         = file_id,
 		file_local_path = file_local_path,
+		pending         = id < 0,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
@@ -626,8 +721,37 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		app.typing = true
 		input_clear(app)
 		return true
+	case 'e':
+		if app.editor_waiting {return true}
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			msg := &ci.messages[cursor_idx]
+			app.editing_msg_id = msg.id
+			input_clear(app)
+			for r in msg.content {input_add_rune(app, r)}
+			app.typing = true
+		}
+		return true
 	case 'E':
 		launch_editor(app)
+		return true
+	case 'y':
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			text := ci.messages[cursor_idx].content
+			if len(text) > 0 {
+				r, w, err := os.pipe()
+				if err == nil {
+					_, _ = os.write(w, transmute([]byte)text)
+					os.close(w)
+					_, _ = os.process_start(os.Process_Desc{
+						command = {"wl-copy"},
+						stdin = r,
+					})
+					os.close(r)
+				}
+			}
+		}
 		return true
 	case 'j', NCKEY_DOWN:
 		cursor_idx := get_cursor_idx(ci)
@@ -667,13 +791,52 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 
+	if key == 4 || (key == 68 && ni.modifiers - {.NUMLOCK} == {.CTRL}) {
+		if app.focus == .Messages && app.active_idx >= 0 && !app.typing && !app.editor_waiting {
+			ci := &app.chats[app.active_idx]
+			cursor_idx := get_cursor_idx(ci)
+			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+				app.modal_active = true
+				app.modal_chat_id = app.active_chat
+				app.modal_msg_id = ci.messages[cursor_idx].id
+				app.modal_revoke = true
+			}
+		}
+		return
+	}
+
+	if app.modal_active {
+		if key == 27 || key == 'n' {app.modal_active = false; return}
+		if key == 't' {app.modal_revoke = !app.modal_revoke; return}
+		if key == 'y' || key == 10 || key == 13 || key == NCKEY_ENTER {
+			tdlib.send(&app.td, tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke))
+			app.modal_active = false
+			if app.active_chat == app.modal_chat_id && app.active_idx >= 0 {
+				ci := &app.chats[app.active_idx]
+				for i in 0 ..< len(ci.messages) {
+					if ci.messages[i].id == app.modal_msg_id {
+						ordered_remove(ci.messages, i)
+						if ci.msg_cursor_id == app.modal_msg_id {
+							ci.msg_cursor_id = 0
+						}
+						break
+					}
+				}
+			}
+			push_notification(app, "Message deleted")
+		}
+		return
+	}
+
 	if update_auth(app, key, ch)     {return}
 	if app.focus == .Messages && app.active_idx >= 0 && app.typing {
 		#partial switch process_input(app, key, ch) {
 		case .Submitted:
 			text := input_text(app)
 			if len(text) > 0 {
-				if app.reply_target.msg_id != 0 {
+				if app.editing_msg_id != 0 {
+					tdlib.send(&app.td, tdlib.edit_message_text(app.active_chat, app.editing_msg_id, text))
+				} else if app.reply_target.msg_id != 0 {
 					tdlib.send(&app.td, tdlib.send_message_with_reply(app.active_chat, text, app.reply_target.msg_id))
 				} else {
 					tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
@@ -681,9 +844,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			}
 			input_clear(app)
 			app.typing = false
+			app.editing_msg_id = 0
 			app.reply_target.msg_id = 0
 		case .Cancelled:
 			app.typing = false
+			app.editing_msg_id = 0
 			app.reply_target.msg_id = 0
 		}
 		return
@@ -719,6 +884,44 @@ draw_auth :: proc(app: ^App, rows: int, cols: int) {
 	}
 }
 
+draw_modal :: proc(app: ^App, rows: int, cols: int) {
+	if !app.modal_active {return}
+	W :: 36
+	H :: 7
+	x := cols / 2 - W / 2
+	y := rows / 2 - H / 2
+
+	set_bg(app.pl, PURPLE_DIM)
+	for dy in 0 ..< H {
+		nc.putstr_yx(app.pl, y + dy, x, fmt.tprintf("%*s", W, " "))
+	}
+
+	set_fg(app.pl, CYAN)
+	horiz, _ := strings.repeat("─", W - 2, context.temp_allocator)
+	nc.putstr_yx(app.pl, y, x, fmt.tprintf("┌%s┐", horiz))
+	nc.putstr_yx(app.pl, y + H - 1, x, fmt.tprintf("└%s┘", horiz))
+	for dy in 1 ..< H - 1 {
+		nc.putstr_yx(app.pl, y + dy, x, "│")
+		nc.putstr_yx(app.pl, y + dy, x + W - 1, "│")
+	}
+	reset_fg(app.pl)
+
+	set_fg(app.pl, PURPLE)
+	nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
+	reset_fg(app.pl)
+
+	check := " "
+	if app.modal_revoke {check = "✓"}
+	set_fg(app.pl, GRAY_LIGHT)
+	nc.putstr_yx(app.pl, y + 3, x + 2, fmt.tprintf("[%s] Delete for everyone", check))
+	reset_fg(app.pl)
+
+	set_fg(app.pl, GRAY_DIM)
+	nc.putstr_yx(app.pl, y + 5, x + 2, "y=yes  n=no  t=toggle")
+	reset_fg(app.pl)
+	reset_bg(app.pl)
+}
+
 draw :: proc(app: ^App) {
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
@@ -732,8 +935,6 @@ draw :: proc(app: ^App) {
 	set_fg(app.pl, STATUS_GRAY)
 	nc.putstr_yx(app.pl, 0, cols - 20, strings.to_string(app.status_buf))
 	reset_fg(app.pl)
-
-	draw_notifications(app, cols)
 
 	if app.focus == .Auth {
 		draw_auth(app, rows, cols)
@@ -758,6 +959,10 @@ draw :: proc(app: ^App) {
 		nc.putstr_yx(app.pl, r_msgs.y + r_msgs.h / 2, r_msgs.x + 4, "Select a chat")
 		reset_fg(app.pl)
 	}
+
+	draw_notifications(app, cols)
+	draw_modal(app, rows, cols)
+
 }
 
 draw_chat_list :: proc(app: ^App, r: Rect) {
@@ -947,8 +1152,14 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		return
 	}
 
-	// draw reply bar
-	if replying {
+	// draw action bar
+	if app.editing_msg_id != 0 {
+		set_fg(app.pl, GRAY_DARK)
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, "─── ")
+		set_fg(app.pl, PURPLE)
+		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x + 4, "Editing message...")
+		reset_fg(app.pl)
+	} else if replying {
 		snippet := app.reply_target.snippet
 		if len(snippet) > 40 {
 			snippet = fmt.tprintf("%s…", snippet[:40])
@@ -1050,6 +1261,9 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				}
 			} else {
 				base_fg(app.pl, app.focus == .Messages)
+			}
+			if msgs[row.msg_idx].pending {
+				set_fg(app.pl, GRAY_DIM)
 			}
 
 			if row.curs {

@@ -233,6 +233,20 @@ send_message_with_reply :: proc(
 	}
 }
 
+EditMessageText :: struct {
+	type_:                 string       `json:"@type"`,
+	chat_id:               i64          `json:"chat_id"`,
+	message_id:            i64          `json:"message_id"`,
+	input_message_content: InputMessageText `json:"input_message_content"`,
+}
+
+DeleteMessages :: struct {
+	type_:    string `json:"@type"`,
+	chat_id:  i64   `json:"chat_id"`,
+	message_ids: []i64 `json:"message_ids"`,
+	revoke:   bool  `json:"revoke"`,
+}
+
 DownloadFile :: struct {
 	type_:    string `json:"@type"`,
 	file_id:  i32 `json:"file_id"`,
@@ -245,6 +259,27 @@ log_out :: proc() -> LogOut {
 
 close :: proc() -> Close {
 	return Close{type_ = "close"}
+}
+
+edit_message_text :: proc(chat_id: i64, message_id: i64, text: string) -> EditMessageText {
+	return EditMessageText {
+		type_ = "editMessageText",
+		chat_id = chat_id,
+		message_id = message_id,
+		input_message_content = InputMessageText {
+			type_ = "inputMessageText",
+			text = FormattedText{type_ = "formattedText", text = text},
+		},
+	}
+}
+
+delete_messages :: proc(chat_id: i64, message_ids: []i64, revoke: bool) -> DeleteMessages {
+	return DeleteMessages {
+		type_ = "deleteMessages",
+		chat_id = chat_id,
+		message_ids = message_ids,
+		revoke = revoke,
+	}
 }
 
 download_file :: proc(file_id: i32, priority: i32 = 1) -> DownloadFile {

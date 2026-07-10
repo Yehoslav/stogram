@@ -141,6 +141,8 @@ Update :: enum {
 	ChatAction,
 	MessageSendSucceeded,
 	MessageSendFailed,
+	MessageContent,
+	DeleteMessages,
 	ConnectionState,
 	File,
 	User,
@@ -172,6 +174,10 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .MessageSendSucceeded
 	case "updateMessageSendFailed":
 		return .MessageSendFailed
+	case "updateMessageContent":
+		return .MessageContent
+	case "updateDeleteMessages":
+		return .DeleteMessages
 	case "updateConnectionState":
 		return .ConnectionState
 	case "updateFile":

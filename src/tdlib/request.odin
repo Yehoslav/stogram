@@ -234,17 +234,17 @@ send_message_with_reply :: proc(
 }
 
 EditMessageText :: struct {
-	type_:                 string       `json:"@type"`,
-	chat_id:               i64          `json:"chat_id"`,
-	message_id:            i64          `json:"message_id"`,
+	type_:                 string `json:"@type"`,
+	chat_id:               i64 `json:"chat_id"`,
+	message_id:            i64 `json:"message_id"`,
 	input_message_content: InputMessageText `json:"input_message_content"`,
 }
 
 DeleteMessages :: struct {
-	type_:    string `json:"@type"`,
-	chat_id:  i64   `json:"chat_id"`,
+	type_:       string `json:"@type"`,
+	chat_id:     i64 `json:"chat_id"`,
 	message_ids: []i64 `json:"message_ids"`,
-	revoke:   bool  `json:"revoke"`,
+	revoke:      bool `json:"revoke"`,
 }
 
 DownloadFile :: struct {

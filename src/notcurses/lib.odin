@@ -4,13 +4,6 @@ import "core:c"
 import "core:fmt"
 import "core:strings"
 
-EventType :: enum c.int {
-	Unknown = 0,
-	Press   = 1,
-	Repeat  = 2,
-	Release = 3,
-}
-
 Result :: enum c.int {
 	Ok  = 0,
 	Err = -1,
@@ -95,7 +88,7 @@ set_bg_palindex :: proc(p: ^Plane, idx: int) -> bool {
 }
 
 set_style :: proc(p: ^Plane, style: Style) -> bool {
-	return _set_styles(p, c.uint(style)) == 0
+	return _set_styles(p, transmute(c.uint)style) == 0
 }
 
 clear_style :: proc(p: ^Plane) {

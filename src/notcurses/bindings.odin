@@ -18,19 +18,12 @@ KEY_MOD :: enum {
 	NUMLOCK,
 }
 
-
-// NcInput :: struct {
-// 	utf8:      cstring,
-// 	garb:      ^u8,
-// 	id:        u32,
-// 	y:         c.int,
-// 	x:         c.int,
-// 	evtype:    EventType,
-// 	modifiers: u32,
-// 	xpx:       c.int,
-// 	ypx:       c.int,
-// 	eff_text:  ^u32,
-// }
+EventType :: enum c.int {
+	Unknown = 0,
+	Press   = 1,
+	Repeat  = 2,
+	Release = 3,
+}
 
 NcInput :: struct {
 	id:        rune,
@@ -56,12 +49,15 @@ Flags :: enum u64 {
 	ClickablePlanes   = 1 << 10,
 }
 
-Style :: enum u32 {
-	Bold      = 0x0001,
-	Italic    = 0x0002,
-	Underline = 0x0004,
-	Strike    = 0x0020,
+Style_Flag :: enum c.uint {
+	Struck,
+	Bold,
+	Undercurl,
+	Underline,
+	Italic,
 }
+
+Style :: bit_set[Style_Flag;c.uint]
 
 MouseEvents :: enum u32 {
 	NoEvents   = 0,
@@ -112,12 +108,12 @@ Ncalign :: enum c.int {
 }
 
 NcvisualOption :: enum u64 {
-	NoDegrade    = 0x0001,
-	Blend        = 0x0002,
-	HorAligned   = 0x0004,
-	VerAligned   = 0x0008,
-	AddAlpha     = 0x0010,
-	ChildPlane   = 0x0020,
+	NoDegrade     = 0x0001,
+	Blend         = 0x0002,
+	HorAligned    = 0x0004,
+	VerAligned    = 0x0008,
+	AddAlpha      = 0x0010,
+	ChildPlane    = 0x0020,
 	NoInterpolate = 0x0040,
 }
 

@@ -1,13 +1,23 @@
 package main
 
-Rect :: struct { x, y, w, h: int }
+Rect :: struct {
+	x, y, w, h: int,
+}
 
-LayoutAxis :: enum { Horizontal, Vertical }
+LayoutAxis :: enum {
+	Horizontal,
+	Vertical,
+}
 
-LayoutFixed :: struct { size: int }
-LayoutFill  :: struct {}
+LayoutFixed :: struct {
+	size: int,
+}
+LayoutFill :: struct {}
 
-LayoutConstraint :: union { LayoutFixed, LayoutFill }
+LayoutConstraint :: union {
+	LayoutFixed,
+	LayoutFill,
+}
 
 LayoutItem :: struct {
 	constraint: LayoutConstraint,
@@ -38,8 +48,10 @@ layout_solve :: proc(lo: ^Layout) {
 	fill_count := 0
 	for item in lo.items {
 		#partial switch c in item.constraint {
-		case LayoutFixed: fixed_total += c.size
-		case LayoutFill:  fill_count += 1
+		case LayoutFixed:
+			fixed_total += c.size
+		case LayoutFill:
+			fill_count += 1
 		}
 	}
 	fill_size := fill_count > 0 ? (available - fixed_total) / fill_count : 0

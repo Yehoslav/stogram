@@ -124,7 +124,14 @@ update_sb :: proc(sb: ^strings.Builder, fmt_str: string, args: ..any, loc := #ca
 	old_cap := cap(sb.buf)
 	fmt.sbprintf(sb, fmt_str, ..args)
 	if cap(sb.buf) > old_cap && old_cap > 0 {
-		log.warnf("sb grew: %d → %d at %s:%d (format: %s)", old_cap, cap(sb.buf), loc.file_path, loc.line, fmt_str)
+		log.warnf(
+			"sb grew: %d → %d at %s:%d (format: %s)",
+			old_cap,
+			cap(sb.buf),
+			loc.file_path,
+			loc.line,
+			fmt_str,
+		)
 	}
 }
 
@@ -133,7 +140,14 @@ write_sb :: proc(sb: ^strings.Builder, s: string, loc := #caller_location) {
 	old_cap := cap(sb.buf)
 	strings.write_string(sb, s)
 	if cap(sb.buf) > old_cap && old_cap > 0 {
-		log.warnf("sb grew: %d → %d at %s:%d (text: %s)", old_cap, cap(sb.buf), loc.file_path, loc.line, s)
+		log.warnf(
+			"sb grew: %d → %d at %s:%d (text: %s)",
+			old_cap,
+			cap(sb.buf),
+			loc.file_path,
+			loc.line,
+			s,
+		)
 	}
 }
 

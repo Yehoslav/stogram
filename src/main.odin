@@ -12,11 +12,17 @@ import "core:time"
 import nc "notcurses"
 import "tdlib"
 
-TDLibEvent :: struct { obj: json.Object }
-KeyPress   :: nc.NcInput
+TDLibEvent :: struct {
+	obj: json.Object,
+}
+KeyPress :: nc.NcInput
 EditorPoll :: struct {}
 
-Msg :: union { TDLibEvent, KeyPress, EditorPoll }
+Msg :: union {
+	TDLibEvent,
+	KeyPress,
+	EditorPoll,
+}
 
 ChatInfo :: struct {
 	id:            i64,
@@ -83,38 +89,38 @@ FocusPane :: enum {
 }
 
 App :: struct {
-	ncs:          ^nc.Notcurses,
-	pl:           ^nc.Plane,
-	td:           tdlib.Client,
-	auth_step:    AuthStep,
-	focus:        FocusPane,
-	input:        [dynamic]rune,
-	cursor_pos:   int,
-	prompt_buf:   strings.Builder,
-	info_buf:     strings.Builder,
-	status_buf:   strings.Builder,
-	phone:        string,
-	chats:        ^[dynamic]ChatInfo,
-	chat_sel:     int,
-	chat_scroll:  int,
-	active_idx:   int,
-	active_chat:  i64,
-	typing:       bool,
-	users:        map[i64]UserInfo,
-	reply_target: ReplyTarget,
-	sticker_planes: ^[dynamic]rawptr,
-	editor_waiting: bool,
-	editor_proc:    os.Process,
-	editor_path:    string,
-	editor_chat_id: i64,
+	ncs:                 ^nc.Notcurses,
+	pl:                  ^nc.Plane,
+	td:                  tdlib.Client,
+	auth_step:           AuthStep,
+	focus:               FocusPane,
+	input:               [dynamic]rune,
+	cursor_pos:          int,
+	prompt_buf:          strings.Builder,
+	info_buf:            strings.Builder,
+	status_buf:          strings.Builder,
+	phone:               string,
+	chats:               ^[dynamic]ChatInfo,
+	chat_sel:            int,
+	chat_scroll:         int,
+	active_idx:          int,
+	active_chat:         i64,
+	typing:              bool,
+	users:               map[i64]UserInfo,
+	reply_target:        ReplyTarget,
+	sticker_planes:      ^[dynamic]rawptr,
+	editor_waiting:      bool,
+	editor_proc:         os.Process,
+	editor_path:         string,
+	editor_chat_id:      i64,
 	editor_initial_text: string,
-	editor_name: string,
-	editing_msg_id: i64,
-	modal_active: bool,
-	modal_chat_id: i64,
-	modal_msg_id: i64,
-	modal_revoke: bool,
-	notifications: [dynamic]Notification,
+	editor_name:         string,
+	editing_msg_id:      i64,
+	modal_active:        bool,
+	modal_chat_id:       i64,
+	modal_msg_id:        i64,
+	modal_revoke:        bool,
+	notifications:       [dynamic]Notification,
 }
 
 main :: proc() {
@@ -172,7 +178,7 @@ app_loop :: proc(app: ^App) {
 		free_all(context.temp_allocator)
 		clear(&msgs)
 		poll_events(app, &msgs)
-		if len(msgs) > 0 {
+		if len(msgs) > 0 || len(app.notifications) > 0 {
 			for msg in msgs {
 				handle_msg(app, msg)
 			}
@@ -210,9 +216,12 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 
 handle_msg :: proc(app: ^App, msg: Msg) {
 	#partial switch m in msg {
-	case TDLibEvent: handle_update(app, m.obj)
-	case KeyPress:   handle_key(app, m)
-	case EditorPoll: handle_editor_done(app)
+	case TDLibEvent:
+		handle_update(app, m.obj)
+	case KeyPress:
+		handle_key(app, m)
+	case EditorPoll:
+		handle_editor_done(app)
 	}
 }
 
@@ -233,7 +242,10 @@ handle_editor_done :: proc(app: ^App) {
 	defer cleanup_editor(app)
 
 	if !state.success {
-		push_notification(app, fmt.tprintf("'%s' failed (exit code %d)", app.editor_name, state.exit_code))
+		push_notification(
+			app,
+			fmt.tprintf("'%s' failed (exit code %d)", app.editor_name, state.exit_code),
+		)
 		return
 	}
 
@@ -241,7 +253,7 @@ handle_editor_done :: proc(app: ^App) {
 	chat_name := "Unknown"
 	for c in app.chats {
 		if c.id == app.editor_chat_id {
-			chat_name = c.title;
+			chat_name = c.title
 			break
 		}
 	}
@@ -250,7 +262,10 @@ handle_editor_done :: proc(app: ^App) {
 		content := strings.trim_space(string(data))
 		if len(content) > 0 {
 			if content == app.editor_initial_text {
-				push_notification(app, fmt.tprintf("Editor didn't modify the file for %s", chat_name))
+				push_notification(
+					app,
+					fmt.tprintf("Editor didn't modify the file for %s", chat_name),
+				)
 				return
 			}
 			input_clear(app)
@@ -259,9 +274,19 @@ handle_editor_done :: proc(app: ^App) {
 			}
 			app.typing = true
 			if same_chat {
-				push_notification(app, fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name))
+				push_notification(
+					app,
+					fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name),
+				)
 			} else {
-				push_notification(app, fmt.tprintf("Edit done for %s — now viewing %s", chat_name, app.chats[app.active_idx].title))
+				push_notification(
+					app,
+					fmt.tprintf(
+						"Edit done for %s — now viewing %s",
+						chat_name,
+						app.chats[app.active_idx].title,
+					),
+				)
 			}
 		} else {
 			push_notification(app, fmt.tprintf("Editor returned empty message for %s", chat_name))
@@ -628,9 +653,9 @@ launch_editor :: proc(app: ^App) {
 	if term == "" {term = "xterm"}
 	editor_cmd := os.get_env("EDITOR", context.temp_allocator)
 	if editor_cmd == "" {editor_cmd = "vi"}
-	p, err := os.process_start(os.Process_Desc{
-		command = {term, "-e", editor_cmd, app.editor_path},
-	})
+	p, err := os.process_start(
+		os.Process_Desc{command = {term, "-e", editor_cmd, app.editor_path}},
+	)
 	if err != nil {
 		push_notification(app, fmt.tprintf("Failed to launch editor: %s", os.error_string(err)))
 		_ = os.remove(app.editor_path)
@@ -744,10 +769,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 				if err == nil {
 					_, _ = os.write(w, transmute([]byte)text)
 					os.close(w)
-					_, _ = os.process_start(os.Process_Desc{
-						command = {"wl-copy"},
-						stdin = r,
-					})
+					_, _ = os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
 					os.close(r)
 				}
 			}
@@ -809,7 +831,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		if key == 27 || key == 'n' {app.modal_active = false; return}
 		if key == 't' {app.modal_revoke = !app.modal_revoke; return}
 		if key == 'y' || key == 10 || key == 13 || key == NCKEY_ENTER {
-			tdlib.send(&app.td, tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke))
+			tdlib.send(
+				&app.td,
+				tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),
+			)
 			app.modal_active = false
 			if app.active_chat == app.modal_chat_id && app.active_idx >= 0 {
 				ci := &app.chats[app.active_idx]
@@ -828,16 +853,26 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 
-	if update_auth(app, key, ch)     {return}
+	if update_auth(app, key, ch) {return}
 	if app.focus == .Messages && app.active_idx >= 0 && app.typing {
 		#partial switch process_input(app, key, ch) {
 		case .Submitted:
 			text := input_text(app)
 			if len(text) > 0 {
 				if app.editing_msg_id != 0 {
-					tdlib.send(&app.td, tdlib.edit_message_text(app.active_chat, app.editing_msg_id, text))
+					tdlib.send(
+						&app.td,
+						tdlib.edit_message_text(app.active_chat, app.editing_msg_id, text),
+					)
 				} else if app.reply_target.msg_id != 0 {
-					tdlib.send(&app.td, tdlib.send_message_with_reply(app.active_chat, text, app.reply_target.msg_id))
+					tdlib.send(
+						&app.td,
+						tdlib.send_message_with_reply(
+							app.active_chat,
+							text,
+							app.reply_target.msg_id,
+						),
+					)
 				} else {
 					tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
 				}
@@ -853,8 +888,8 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		}
 		return
 	}
-	if update_chat_list(app, key)     {return}
-	if update_messages(app, key)      {return}
+	if update_chat_list(app, key) {return}
+	if update_messages(app, key) {return}
 }
 
 preview_chat :: proc(app: ^App, idx: int) {
@@ -891,7 +926,7 @@ draw_modal :: proc(app: ^App, rows: int, cols: int) {
 	x := cols / 2 - W / 2
 	y := rows / 2 - H / 2
 
-	set_bg(app.pl, PURPLE_DIM)
+	set_bg(app.pl, GRAY_DARKER)
 	for dy in 0 ..< H {
 		nc.putstr_yx(app.pl, y + dy, x, fmt.tprintf("%*s", W, " "))
 	}
@@ -906,7 +941,7 @@ draw_modal :: proc(app: ^App, rows: int, cols: int) {
 	}
 	reset_fg(app.pl)
 
-	set_fg(app.pl, PURPLE)
+	set_fg(app.pl, CYAN)
 	nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
 	reset_fg(app.pl)
 
@@ -926,13 +961,13 @@ draw :: proc(app: ^App) {
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
 
-	nc.set_style(app.pl, .Bold)
+	nc.set_style(app.pl, {.Bold})
 	set_fg(app.pl, CYAN)
 	nc.putstr_yx(app.pl, 0, 0, "StoGram")
 	nc.clear_style(app.pl)
 	reset_fg(app.pl)
 
-	set_fg(app.pl, STATUS_GRAY)
+	set_fg(app.pl, GRAY)
 	nc.putstr_yx(app.pl, 0, cols - 20, strings.to_string(app.status_buf))
 	reset_fg(app.pl)
 
@@ -948,7 +983,7 @@ draw :: proc(app: ^App) {
 	layout_solve(&lo)
 
 	r_chats := layout_next(&lo)
-	r_msgs  := layout_next(&lo)
+	r_msgs := layout_next(&lo)
 	layout_check(&lo)
 
 	draw_chat_list(app, r_chats)
@@ -973,7 +1008,7 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 
 	// separator along right edge
 	if app.focus == .Messages {
-		set_fg(app.pl, CYAN_DIM)
+		set_fg(app.pl, CYAN)
 	} else {
 		set_fg(app.pl, GRAY_DARK)
 	}
@@ -1029,7 +1064,14 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 }
 
 
-build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: int, content_w: int) -> (disp_rows: #soa[dynamic]DisplayRow) {
+build_display_rows :: proc(
+	app: ^App,
+	msgs: ^[dynamic]MessageInfo,
+	cursor_idx: int,
+	content_w: int,
+) -> (
+	disp_rows: #soa[dynamic]DisplayRow,
+) {
 	count := len(msgs)
 	if count == 0 {return}
 	MAX_WIN_MSGS :: 300
@@ -1043,13 +1085,16 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 
 		if is_first {
 			who := get_sender_name(app, msg)
-			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("○  %s %s", format_time(msg.date), who),
-				curs    = false,
-				head    = true,
-				mine    = msg.outgoing,
-				msg_idx = int(midx),
-			})
+			append(
+				&disp_rows,
+				DisplayRow {
+					text = fmt.tprintf("○  %s %s", format_time(msg.date), who),
+					curs = false,
+					head = true,
+					mine = msg.outgoing,
+					msg_idx = int(midx),
+				},
+			)
 		}
 
 		if msg.reply_to_msg_id != 0 {
@@ -1063,13 +1108,16 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 				}
 			}
 			if reply_snippet == "" {reply_snippet = "Unknown message"}
-			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("│ ↰ %s: %s", reply_who, reply_snippet),
-				curs    = false,
-				mine    = msg.outgoing,
-				reply   = true,
-				msg_idx = int(midx),
-			})
+			append(
+				&disp_rows,
+				DisplayRow {
+					text = fmt.tprintf("│  ↳%s: %s", reply_who, reply_snippet),
+					curs = false,
+					mine = msg.outgoing,
+					reply = true,
+					msg_idx = int(midx),
+				},
+			)
 		}
 
 		if msg.is_sticker {
@@ -1082,13 +1130,16 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 				} else {
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
-				append(&disp_rows, DisplayRow{
-					text    = fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
-					curs    = midx == cursor_idx,
-					mine    = msg.outgoing,
-					sticker = ri,
-					msg_idx = int(midx),
-				})
+				append(
+					&disp_rows,
+					DisplayRow {
+						text = fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
+						curs = midx == cursor_idx,
+						mine = msg.outgoing,
+						sticker = ri,
+						msg_idx = int(midx),
+					},
+				)
 			}
 		} else {
 			txt := msg.content
@@ -1102,12 +1153,15 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 				} else {
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
-				append(&disp_rows, DisplayRow{
-					text    = fmt.tprintf("%s%s", prefix, wrapped[wi]),
-					curs    = midx == cursor_idx,
-					mine    = msg.outgoing,
-					msg_idx = int(midx),
-				})
+				append(
+					&disp_rows,
+					DisplayRow {
+						text = fmt.tprintf("%s%s", prefix, wrapped[wi]),
+						curs = midx == cursor_idx,
+						mine = msg.outgoing,
+						msg_idx = int(midx),
+					},
+				)
 			}
 		}
 	}
@@ -1127,13 +1181,13 @@ draw_messages :: proc(app: ^App, r: Rect) {
 
 	replying := app.reply_target.msg_id != 0
 	if app.editor_waiting do msg_rows -= 1
-	if app.typing         do msg_rows -= 1
-	if replying           do msg_rows -= 1
+	if app.typing do msg_rows -= 1
+	if replying do msg_rows -= 1
 
 	set_fg(app.pl, GRAY)
 	if app.focus == .Messages {
 		nc.putstr_yx(app.pl, r.y, msg_x, "Messages ◀")
-		set_fg(app.pl, CYAN_DIM)
+		set_fg(app.pl, CYAN)
 	} else {
 		nc.putstr_yx(app.pl, r.y, msg_x, "Messages")
 	}
@@ -1167,7 +1221,12 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		set_fg(app.pl, GRAY_DARK)
 		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, "─── ")
 		set_fg(app.pl, PURPLE)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x + 4, fmt.tprintf("↰ %s: %s", app.reply_target.sender, snippet))
+		nc.putstr_yx(
+			app.pl,
+			r.y + r.h - 2,
+			msg_x + 4,
+			fmt.tprintf(" ↳%s: %s", app.reply_target.sender, snippet),
+		)
 		reset_fg(app.pl)
 	}
 
@@ -1180,7 +1239,12 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		for c in app.chats {
 			if c.id == app.editor_chat_id {chat_name = c.title; break}
 		}
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + 4, fmt.tprintf("Editing message for %s...", chat_name))
+		nc.putstr_yx(
+			app.pl,
+			r.y + r.h - 1,
+			msg_x + 4,
+			fmt.tprintf("Editing message for %s...", chat_name),
+		)
 		reset_fg(app.pl)
 	} else if app.typing {
 		set_bg(app.pl, GRAY_DARKER)
@@ -1252,15 +1316,26 @@ draw_messages :: proc(app: ^App, r: Rect) {
 			}
 
 			if row.reply {
-				set_fg(app.pl, STATUS_GRAY)
+				if row.mine {
+					set_fg(app.pl, OUT_REPLY)
+				} else {
+					set_fg(app.pl, IN_REPLY)
+				}
 			} else if row.head {
 				if row.mine {
-					set_fg(app.pl, GRAY_DIM)
+					set_fg(app.pl, OUT_NAME)
 				} else {
-					set_fg(app.pl, CYAN)
+					set_fg(app.pl, IN_NAME)
 				}
 			} else {
-				base_fg(app.pl, app.focus == .Messages)
+				if row.mine {
+					set_fg(app.pl, OUT_TEXT)
+				} else {
+					set_fg(app.pl, IN_TEXT)
+				}
+				if app.focus != .Messages {
+					set_fg(app.pl, STATUS_GRAY)
+				}
 			}
 			if msgs[row.msg_idx].pending {
 				set_fg(app.pl, GRAY_DIM)
@@ -1292,12 +1367,15 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		v, v_ok := nc.visual_from_file(msg.file_local_path)
 		if !v_ok {continue}
 
-		child := nc.plane_create(app.pl, &nc.NcplaneOptions{
-			y    = c.int(job.y),
-			x    = c.int(msg_x + 3),
-			rows = c.uint(NCSTICKER_ROWS),
-			cols = c.uint(content_w),
-		})
+		child := nc.plane_create(
+			app.pl,
+			&nc.NcplaneOptions {
+				y = c.int(job.y),
+				x = c.int(msg_x + 3),
+				rows = c.uint(NCSTICKER_ROWS),
+				cols = c.uint(content_w),
+			},
+		)
 		if child != nil {
 			vopts: nc.NcvisualOptions
 			if has_pixel {

@@ -39,13 +39,14 @@ draw_notifications :: proc(app: ^App, cols: int) {
 		if len(txt) > max_w {
 			txt = fmt.tprintf("%s…", txt[:max_w - 1])
 		}
-		start_x := cols - 4 - len(txt) - BORDER_W * 2
+		start_x := cols - len(txt) - BORDER_W * 2
 
-		set_fg(app.pl, PURPLE)
-		set_bg(app.pl, PURPLE_DIM)
-		nc.putstr_yx(app.pl, y, start_x, "│")
-		nc.putstr_yx(app.pl, y, start_x + 1, fmt.tprintf("%*s", len(txt), " "))
-		nc.putstr_yx(app.pl, y, start_x + 1, txt)
+		set_fg(app.pl, ANSI_BRIGHT_RED)
+		set_bg(app.pl, GRAY_DARK)
+		nc.set_style(app.pl, {.Bold})
+		nc.putstr_yx(app.pl, y, start_x, "│ ")
+		nc.clear_style(app.pl)
+		nc.putstr_yx(app.pl, y, start_x + 2, txt)
 		reset_bg(app.pl)
 	}
 	reset_fg(app.pl)

@@ -50,13 +50,13 @@ mice_enable :: proc(nc: ^Notcurses, events: MouseEvents) -> bool {
 
 putstr :: proc(p: ^Plane, s: string) -> bool {
 	if len(s) == 0 {return true}
-	cstr := strings.clone_to_cstring(s, context.temp_allocator)
+	cstr := strings.clone_to_cstring(sanitize_text(s), context.temp_allocator)
 	return _putstr(p, cstr) >= 0
 }
 
 putstr_yx :: proc(p: ^Plane, y, x: int, s: string) -> bool {
 	if len(s) == 0 {return true}
-	cstr := strings.clone_to_cstring(s, context.temp_allocator)
+	cstr := strings.clone_to_cstring(sanitize_text(s), context.temp_allocator)
 	return _putstr_yx(p, c.int(y), c.int(x), cstr) >= 0
 }
 

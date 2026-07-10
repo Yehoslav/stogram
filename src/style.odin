@@ -16,6 +16,7 @@ base_fg :: proc(pl: ^nc.Plane, focused: bool) {
 CYAN        :: Color{0, 200, 255}
 CYAN_DIM    :: Color{0, 180, 220}
 PURPLE      :: Color{180, 160, 220}
+PURPLE_DIM  :: Color{45, 25, 65}
 STATUS_GRAY :: Color{130, 130, 130}
 GRAY_DIM    :: Color{100, 100, 100}
 GRAY        :: Color{120, 120, 120}

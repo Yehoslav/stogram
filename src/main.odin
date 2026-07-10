@@ -106,6 +106,7 @@ App :: struct {
 	editor_proc:    os.Process,
 	editor_path:    string,
 	editor_chat_id: i64,
+	notifications: [dynamic]Notification,
 }
 
 main :: proc() {
@@ -194,12 +195,9 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 
 handle_msg :: proc(app: ^App, msg: Msg) {
 	#partial switch m in msg {
-	case TDLibEvent:
-		handle_update(app, m.obj)
-	case KeyPress:
-		handle_key(app, m)
-	case EditorPoll:
-		handle_editor_done(app)
+	case TDLibEvent: handle_update(app, m.obj)
+	case KeyPress:   handle_key(app, m)
+	case EditorPoll: handle_editor_done(app)
 	}
 }
 
@@ -210,7 +208,10 @@ handle_editor_done :: proc(app: ^App) {
 	data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
 	chat_name := "Unknown"
 	for c in app.chats {
-		if c.id == app.editor_chat_id {chat_name = c.title; break}
+		if c.id == app.editor_chat_id {
+			chat_name = c.title;
+			break
+		}
 	}
 	same_chat := app.active_chat == app.editor_chat_id
 	if r_err == nil && len(data) > 0 {
@@ -222,15 +223,15 @@ handle_editor_done :: proc(app: ^App) {
 			}
 			app.typing = true
 			if same_chat {
-				app.status = fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name)
+				push_notification(app, fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name))
 			} else {
-				app.status = fmt.tprintf("Edit done for %s (now viewing %s) — navigate back to send", chat_name, app.chats[app.active_idx].title)
+				push_notification(app, fmt.tprintf("Edit done for %s — now viewing %s", chat_name, app.chats[app.active_idx].title))
 			}
 		} else {
-			app.status = fmt.tprintf("Editor returned empty message for %s, cancelled", chat_name)
+			push_notification(app, fmt.tprintf("Editor returned empty message for %s", chat_name))
 		}
 	} else {
-		app.status = fmt.tprintf("Failed to read editor output for %s", chat_name)
+		push_notification(app, fmt.tprintf("Failed to read editor output for %s", chat_name))
 	}
 	_ = os.remove(app.editor_path)
 	app.editor_path = ""
@@ -242,7 +243,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		code, _ := tdlib.get_error_code(obj)
 		msg, msg_ok := tdlib.get_error_message(obj)
 		if msg_ok {
-			app.status = fmt.tprintf("Error %d: %s", code, msg)
+			push_notification(app, fmt.tprintf("Error %d: %s", code, msg))
 			log.errorf("TDLib error %d: %s", code, msg)
 		}
 		return
@@ -509,7 +510,7 @@ launch_editor :: proc(app: ^App) {
 		command = {term, "-e", editor_cmd, app.editor_path},
 	})
 	if err != nil {
-		app.status = fmt.tprintf("Failed to launch editor: %s", os.error_string(err))
+		push_notification(app, fmt.tprintf("Failed to launch editor: %s", os.error_string(err)))
 		_ = os.remove(app.editor_path)
 		app.editor_path = ""
 		return
@@ -704,6 +705,8 @@ draw :: proc(app: ^App) {
 	set_fg(app.pl, STATUS_GRAY)
 	nc.putstr_yx(app.pl, 0, cols - 20, app.status)
 	reset_fg(app.pl)
+
+	draw_notifications(app, cols)
 
 	if app.focus == .Auth {
 		draw_auth(app, rows, cols)

@@ -2,6 +2,7 @@ package main
 
 import "core:c/libc"
 import "core:fmt"
+import "core:log"
 import "core:strings"
 
 sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
@@ -115,6 +116,25 @@ find_msg_by_id :: proc(msgs: ^[dynamic]MessageInfo, id: i64) -> ^MessageInfo {
 		if msgs[i].id == id {return &msgs[i]}
 	}
 	return nil
+}
+
+// TODO: Check the logs to see if clamping the strings is needed.
+update_sb :: proc(sb: ^strings.Builder, fmt_str: string, args: ..any, loc := #caller_location) {
+	strings.builder_reset(sb)
+	old_cap := cap(sb.buf)
+	fmt.sbprintf(sb, fmt_str, ..args)
+	if cap(sb.buf) > old_cap && old_cap > 0 {
+		log.warnf("sb grew: %d → %d at %s:%d (format: %s)", old_cap, cap(sb.buf), loc.file_path, loc.line, fmt_str)
+	}
+}
+
+write_sb :: proc(sb: ^strings.Builder, s: string, loc := #caller_location) {
+	strings.builder_reset(sb)
+	old_cap := cap(sb.buf)
+	strings.write_string(sb, s)
+	if cap(sb.buf) > old_cap && old_cap > 0 {
+		log.warnf("sb grew: %d → %d at %s:%d (text: %s)", old_cap, cap(sb.buf), loc.file_path, loc.line, s)
+	}
 }
 
 format_time :: proc(unix_ts: i64) -> string {

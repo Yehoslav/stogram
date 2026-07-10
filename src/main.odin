@@ -89,9 +89,9 @@ App :: struct {
 	focus:        FocusPane,
 	input:        [dynamic]rune,
 	cursor_pos:   int,
-	prompt:       string,
-	info:         string,
-	status:       string,
+	prompt_buf:   strings.Builder,
+	info_buf:     strings.Builder,
+	status_buf:   strings.Builder,
 	phone:        string,
 	chats:        ^[dynamic]ChatInfo,
 	chat_sel:     int,
@@ -146,6 +146,10 @@ main :: proc() {
 		users          = make(map[i64]UserInfo),
 		sticker_planes = new([dynamic]rawptr),
 	}
+
+	strings.builder_init_len_cap(&app.status_buf, 0, 256)
+	strings.builder_init_len_cap(&app.info_buf, 0, 256)
+	strings.builder_init_len_cap(&app.prompt_buf, 0, 256)
 
 	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
 	tdlib.send(&td, params)
@@ -294,7 +298,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		conn_obj, _ := tdlib.get_object(obj, "state")
 		if conn_state, ok := tdlib.parse_connection_state(conn_obj); ok {
 			log.infof("Connection state: %v", conn_state)
-			app.info = fmt.tprintf("Connection: %v", conn_state)
+			update_sb(&app.info_buf, "Connection: %v", conn_state)
 		}
 
 	case .NewMessage:
@@ -440,7 +444,7 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 				}
 			}
 		case:
-			content_str = fmt.tprintf("[%s]", ct)
+			content_str = fmt.aprintf("[%s]", ct)
 		}
 	}
 
@@ -514,7 +518,7 @@ NCSTICKER_ROWS :: 5
 launch_editor :: proc(app: ^App) {
 	if app.editor_waiting {return}
 	pid := os.get_pid()
-	app.editor_path = fmt.tprintf("/tmp/stogram_edit_%d.txt", pid)
+	app.editor_path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
 	text := input_text(app)
 	if len(text) > 0 {
 		f, err := os.open(app.editor_path, {.Write, .Create}, os.Permissions_Default_File)
@@ -547,7 +551,7 @@ launch_editor :: proc(app: ^App) {
 	app.editor_waiting = true
 	input_clear(app)
 	app.typing = false
-	app.status = fmt.tprintf("Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
+	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
 }
 
 update_auth :: proc(app: ^App, key: rune, ch: rune) -> bool {
@@ -585,7 +589,7 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 				preview_chat(app, app.chat_sel)
 			}
 			tdlib.send(&app.td, tdlib.open_chat(sel.id))
-			app.status = fmt.tprintf("Chat: %s", sel.title)
+			update_sb(&app.status_buf, "Chat: %s", sel.title)
 			app.focus = .Messages
 		}
 		return true
@@ -692,7 +696,7 @@ preview_chat :: proc(app: ^App, idx: int) {
 	app.active_chat = app.chats[idx].id
 
 	ci := &app.chats[idx]
-	app.status = fmt.tprintf("Chat: %s", ci.title)
+	update_sb(&app.status_buf, "Chat: %s", ci.title)
 	if ci.loaded do return
 
 	tdlib.send(&app.td, tdlib.get_chat(ci.id))
@@ -701,13 +705,13 @@ preview_chat :: proc(app: ^App, idx: int) {
 
 draw_auth :: proc(app: ^App, rows: int, cols: int) {
 	if app.auth_step == .Ready {return}
-	if app.info != "" {
-	set_fg(app.pl, GRAY_LIGHT)
-			nc.putstr_yx(app.pl, rows - 2, 0, app.info)
-			reset_fg(app.pl)
+	if info := strings.to_string(app.info_buf); info != "" {
+		set_fg(app.pl, GRAY_LIGHT)
+		nc.putstr_yx(app.pl, rows - 2, 0, info)
+		reset_fg(app.pl)
 	}
-	if app.prompt != "" {
-		nc.putstr_yx(app.pl, rows / 2 - 1, 2, app.prompt)
+	if prompt := strings.to_string(app.prompt_buf); prompt != "" {
+		nc.putstr_yx(app.pl, rows / 2 - 1, 2, prompt)
 		input_line := fmt.tprintf("> %s", input_text(app))
 		nc.putstr_yx(app.pl, rows / 2, 2, input_line)
 	}
@@ -724,7 +728,7 @@ draw :: proc(app: ^App) {
 	reset_fg(app.pl)
 
 	set_fg(app.pl, STATUS_GRAY)
-	nc.putstr_yx(app.pl, 0, cols - 20, app.status)
+	nc.putstr_yx(app.pl, 0, cols - 20, strings.to_string(app.status_buf))
 	reset_fg(app.pl)
 
 	draw_notifications(app, cols)
@@ -872,7 +876,7 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
 				append(&disp_rows, DisplayRow{
-					text    = fmt.tprintf("%s%s", prefix, emoji),
+					text    = fmt.tprintf("%s", prefix),
 					curs    = midx == cursor_idx,
 					mine    = msg.outgoing,
 					sticker = ri,
@@ -1074,7 +1078,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 
 		child := nc.plane_create(app.pl, &nc.NcplaneOptions{
 			y    = c.int(job.y),
-			x    = c.int(msg_x + 4),
+			x    = c.int(msg_x + 3),
 			rows = c.uint(NCSTICKER_ROWS),
 			cols = c.uint(content_w),
 		})

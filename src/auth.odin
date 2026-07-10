@@ -3,6 +3,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
+import "core:strings"
 
 import "tdlib"
 
@@ -14,7 +15,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	}
 
 	log.infof("Auth state: %v", auth_state)
-	app.status = fmt.tprintf("Auth: %v", auth_state)
+	update_sb(&app.status_buf, "Auth: %v", auth_state)
 
 	#partial switch auth_state {
 	case .WaitTdlibParameters:
@@ -23,18 +24,18 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 
 	case .WaitPhoneNumber:
 		app.auth_step = .EnterPhone
-		app.prompt = "Enter phone number (with country code, e.g. +1234567890):"
+		write_sb(&app.prompt_buf, "Enter phone number (with country code, e.g. +1234567890):")
 		input_clear(app)
 
 	case .WaitCode:
 		app.auth_step = .EnterCode
-		app.prompt = "Enter authentication code:"
+		write_sb(&app.prompt_buf, "Enter authentication code:")
 		input_clear(app)
 
 		if code_info, ok := tdlib.get_object(state, "code_info"); ok {
 			if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
 				if type_name, ok := tdlib.get_type(type_obj); ok {
-					app.info = fmt.tprintf("Code type: %s", type_name)
+					update_sb(&app.info_buf, "Code type: %s", type_name)
 				}
 			}
 		}
@@ -42,25 +43,25 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	case .WaitPassword:
 		app.auth_step = .EnterPassword
 		if hint, ok := tdlib.get_string(state, "password_hint"); ok && hint != "" {
-			app.prompt = fmt.tprintf("Enter 2FA password (hint: %s):", hint)
+			update_sb(&app.prompt_buf, "Enter 2FA password (hint: %s):", hint)
 		} else {
-			app.prompt = "Enter 2FA password:"
+			write_sb(&app.prompt_buf, "Enter 2FA password:")
 		}
 		input_clear(app)
 
 	case .Ready:
 		app.auth_step = .Ready
 		app.focus = .Chats
-		app.prompt = ""
-		app.status = "Connected! Fetching chats..."
-		app.info = "Ready"
+		strings.builder_reset(&app.prompt_buf)
+		write_sb(&app.status_buf, "Connected! Fetching chats...")
+		write_sb(&app.info_buf, "Ready")
 
 		req := tdlib.get_chats(50)
 		tdlib.send(&app.td, req)
 
 	case .Closed:
 		app.auth_step = .Closing
-		app.status = "Connection closed"
+		write_sb(&app.status_buf, "Connection closed")
 	}
 }
 
@@ -71,22 +72,22 @@ submit_input :: proc(app: ^App) {
 	case .EnterPhone:
 		app.phone = text
 		app.auth_step = .WaitCode
-		app.prompt = ""
-		app.info = fmt.tprintf("Phone: %s", text)
-		app.status = "Requesting code..."
+		strings.builder_reset(&app.prompt_buf)
+		update_sb(&app.info_buf, "Phone: %s", text)
+		write_sb(&app.status_buf, "Requesting code...")
 		req := tdlib.set_authentication_phone_number(text)
 		tdlib.send(&app.td, req)
 
 	case .EnterCode:
 		app.auth_step = .WaitPassword
-		app.prompt = ""
-		app.status = "Checking code..."
+		strings.builder_reset(&app.prompt_buf)
+		write_sb(&app.status_buf, "Checking code...")
 		req := tdlib.check_authentication_code(text)
 		tdlib.send(&app.td, req)
 
 	case .EnterPassword:
-		app.prompt = ""
-		app.status = "Checking password..."
+		strings.builder_reset(&app.prompt_buf)
+		write_sb(&app.status_buf, "Checking password...")
 		req := tdlib.check_authentication_password(text)
 		tdlib.send(&app.td, req)
 	}

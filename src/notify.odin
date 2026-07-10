@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:strings"
 import "core:time"
 
 import nc "notcurses"
@@ -13,19 +14,22 @@ Notification :: struct {
 }
 
 push_notification :: proc(app: ^App, text: string) {
-	append(&app.notifications, Notification{text = text, time = time.now()})
+	notif_text := strings.clone(text)
+	append(&app.notifications, Notification{text = notif_text, time = time.now()})
 }
 
 draw_notifications :: proc(app: ^App, cols: int) {
 	now := time.now()
-	keep := 0
-	for n in app.notifications {
-		if time.since(n.time) < NOTIFY_DURATION {
-			app.notifications[keep] = n
-			keep += 1
+	to := 0
+	for i in 0 ..< len(app.notifications) {
+		if time.since(app.notifications[i].time) < NOTIFY_DURATION {
+			if to != i {app.notifications[to] = app.notifications[i]}
+			to += 1
+		} else {
+			delete(app.notifications[i].text)
 		}
 	}
-	resize(&app.notifications, keep)
+	resize(&app.notifications, to)
 
 	BORDER_W :: 1
 	for n, i in app.notifications {

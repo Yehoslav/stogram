@@ -159,6 +159,7 @@ app_loop :: proc(app: ^App) {
 	defer delete(msgs)
 
 	for app.auth_step != .Closing {
+		free_all(context.temp_allocator)
 		clear(&msgs)
 		poll_events(app, &msgs)
 		for msg in msgs {

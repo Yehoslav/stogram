@@ -8,6 +8,7 @@ import "core:log"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "core:unicode/utf8"
 
 import nc "notcurses"
 import "tdlib"
@@ -1300,9 +1301,41 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		)
 		reset_fg(app.pl)
 	} else if app.typing {
-		set_bg(app.pl, GRAY_DARKER)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, fmt.tprintf("> %-*s", avail_w, input_text(app)))
-		reset_bg(app.pl)
+		text := input_text(app)
+		pre := "> "
+		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, pre)
+		// Find byte offset of the character at cursor_pos
+		byte_off := 0
+		for i in 0 ..< app.cursor_pos {
+			_, size := utf8.decode_rune_in_string(text[byte_off:])
+			if size == 0 {break}
+			byte_off += size
+		}
+		pre_len := len(pre)
+		// Text before cursor
+		if byte_off > 0 {
+			nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + pre_len, text[:byte_off])
+		}
+		// Character at cursor — highlighted
+		_, rune_size := utf8.decode_rune_in_string(text[byte_off:])
+		if rune_size > 0 {
+			cx := msg_x + pre_len + app.cursor_pos
+			set_fg(app.pl, BG)
+			set_bg(app.pl, SELECT_BG)
+			nc.putstr_yx(app.pl, r.y + r.h - 1, cx, text[byte_off:byte_off + rune_size])
+			reset_fg(app.pl)
+			reset_bg(app.pl)
+		} else {
+			// Cursor at end — draw block
+			cx := msg_x + pre_len + app.cursor_pos
+			set_fg(app.pl, PURPLE)
+			nc.putstr_yx(app.pl, r.y + r.h - 1, cx, "█")
+			reset_fg(app.pl)
+		}
+		// Text after cursor
+		if byte_off + rune_size < len(text) {
+			nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + pre_len + app.cursor_pos + 1, text[byte_off + rune_size:])
+		}
 	}
 
 	content_w := min(avail_w - 4, 100)

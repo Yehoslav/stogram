@@ -166,11 +166,13 @@ app_loop :: proc(app: ^App) {
 		free_all(context.temp_allocator)
 		clear(&msgs)
 		poll_events(app, &msgs)
-		for msg in msgs {
-			handle_msg(app, msg)
+		if len(msgs) > 0 {
+			for msg in msgs {
+				handle_msg(app, msg)
+			}
+			draw(app)
+			nc.render(app.ncs)
 		}
-		draw(app)
-		nc.render(app.ncs)
 	}
 }
 
@@ -188,7 +190,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 			}
 		}
 	} else {
-		time.sleep(5 * time.Millisecond)
+		time.sleep(15 * time.Millisecond)
 	}
 
 	if _, ni, ok := nc.get_nblock(app.ncs); ok {
@@ -876,7 +878,7 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
 				append(&disp_rows, DisplayRow{
-					text    = fmt.tprintf("%s", prefix),
+					text    = fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
 					curs    = midx == cursor_idx,
 					mine    = msg.outgoing,
 					sticker = ri,

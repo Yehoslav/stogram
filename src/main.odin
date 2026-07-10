@@ -106,6 +106,8 @@ App :: struct {
 	editor_proc:    os.Process,
 	editor_path:    string,
 	editor_chat_id: i64,
+	editor_initial_text: string,
+	editor_name: string,
 	notifications: [dynamic]Notification,
 }
 
@@ -201,10 +203,27 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	}
 }
 
+cleanup_editor :: proc(app: ^App) {
+	delete(app.editor_initial_text)
+	app.editor_initial_text = ""
+	delete(app.editor_name)
+	app.editor_name = ""
+	_ = os.remove(app.editor_path)
+	app.editor_path = ""
+	app.editor_chat_id = 0
+}
+
 handle_editor_done :: proc(app: ^App) {
 	state, w_err := os.process_wait(app.editor_proc, 0)
 	if w_err != nil || !state.exited {return}
 	app.editor_waiting = false
+	defer cleanup_editor(app)
+
+	if !state.success {
+		push_notification(app, fmt.tprintf("'%s' failed (exit code %d)", app.editor_name, state.exit_code))
+		return
+	}
+
 	data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
 	chat_name := "Unknown"
 	for c in app.chats {
@@ -217,6 +236,10 @@ handle_editor_done :: proc(app: ^App) {
 	if r_err == nil && len(data) > 0 {
 		content := strings.trim_space(string(data))
 		if len(content) > 0 {
+			if content == app.editor_initial_text {
+				push_notification(app, fmt.tprintf("Editor didn't modify the file for %s", chat_name))
+				return
+			}
 			input_clear(app)
 			for r in content {
 				input_add_rune(app, r)
@@ -233,9 +256,6 @@ handle_editor_done :: proc(app: ^App) {
 	} else {
 		push_notification(app, fmt.tprintf("Failed to read editor output for %s", chat_name))
 	}
-	_ = os.remove(app.editor_path)
-	app.editor_path = ""
-	app.editor_chat_id = 0
 }
 
 handle_update :: proc(app: ^App, obj: json.Object) {
@@ -515,6 +535,8 @@ launch_editor :: proc(app: ^App) {
 		app.editor_path = ""
 		return
 	}
+	app.editor_initial_text = strings.clone(text)
+	app.editor_name = strings.clone(editor_cmd)
 	app.editor_chat_id = app.active_chat
 	chat_name := "Unknown"
 	for c in app.chats {
@@ -625,10 +647,8 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if key == 'q' || key == 'Q' {
 		if app.editor_waiting {
 			_ = os.process_kill(app.editor_proc)
-			_ = os.remove(app.editor_path)
 			app.editor_waiting = false
-			app.editor_path = ""
-			app.editor_chat_id = 0
+			cleanup_editor(app)
 		}
 		tdlib.send(&app.td, tdlib.close())
 		app.auth_step = .Closing

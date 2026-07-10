@@ -832,7 +832,7 @@ build_display_rows :: proc(app: ^App, msgs: ^[dynamic]MessageInfo, cursor_idx: i
 		if is_first {
 			who := get_sender_name(app, msg)
 			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("○  %s %s ", format_time(msg.date), who),
+				text    = fmt.tprintf("○  %s %s", format_time(msg.date), who),
 				curs    = false,
 				head    = true,
 				mine    = msg.outgoing,

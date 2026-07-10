@@ -2,6 +2,7 @@ package notcurses
 
 import "core:c"
 import "core:fmt"
+import "core:strings"
 
 EventType :: enum c.int {
 	Unknown = 0,
@@ -56,12 +57,14 @@ mice_enable :: proc(nc: ^Notcurses, events: MouseEvents) -> bool {
 
 putstr :: proc(p: ^Plane, s: string) -> bool {
 	if len(s) == 0 {return true}
-	return _putstr(p, cstring(raw_data(s))) >= 0
+	cstr := strings.clone_to_cstring(s, context.temp_allocator)
+	return _putstr(p, cstr) >= 0
 }
 
 putstr_yx :: proc(p: ^Plane, y, x: int, s: string) -> bool {
 	if len(s) == 0 {return true}
-	return _putstr_yx(p, c.int(y), c.int(x), cstring(raw_data(s))) >= 0
+	cstr := strings.clone_to_cstring(s, context.temp_allocator)
+	return _putstr_yx(p, c.int(y), c.int(x), cstr) >= 0
 }
 
 erase :: proc(p: ^Plane) {

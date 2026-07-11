@@ -5,6 +5,7 @@
 ```
 src/
   main.odin          — Entry point, app loop, auth flow, UI drawing
+  input_box.odin     — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
   notcurses/
     bindings.odin    — Raw C FFI to libnotcurses
     lib.odin         — Idiomatic Odin wrappers
@@ -156,6 +157,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 
 ## Relevant Files
 - `/src/main.odin` — Entry point, auth flow, UI drawing loop, logger setup, API credentials
+- `/src/input_box.odin` — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
 - `/src/notcurses/bindings.odin` — Raw C FFI to libnotcurses
 - `/src/notcurses/lib.odin` — Idiomatic wrappers, `EventType` enum, empty-string guards
 - `/src/tdlib/bindings.odin` — Raw C FFI to libtdjson
@@ -173,9 +175,14 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Auth flow (phone → code → 2FA) tested to completion with production credentials
 - Per-chat state: `ChatInfo` owns `messages[]`, `msg_cursor_id`, `msg_scroll`, `loaded` flag
 - Message wrapping with grouping: `wrap_text` word-wraps, `same_group` groups same-sender within 300s, box-drawing (`├─`/`╰─`/`│`)
-- Input as `[dynamic]rune` with cursor editing, `unicode.is_graphic` for message input
+- InputBox component: self-contained `InputBox` struct with text buffer, cursor, wrapping, scrolling, drawing
+- Free cursor movement: left/right arrows, up/down across wrapped lines, Home/End, Ctrl+A/E/B/F/W/U/D
+- Input text wrapping: character-based at available width, `> ` prefix for first line, `· ` prefix for continuations
+- Input scrolling: max 3 visible wrapped lines, scroll viewport keeps cursor visible
+- Input height calculation: `input_box_height()` returns rows needed (context bar + wrapped text)
+- Input drawing: `input_box_draw()` renders reply/edit bar + wrapped text with cursor highlight
+- Reply target and editing_msg_id owned by InputBox
 - Display-row-based viewport: `msg_scroll` is `DispRows` index, windowed row building
-- Reply support: `SendMessageWithReply`, reply preview line, reply bar above input
 - Sticker rendering via ncvisual + ffmpeg (WebP), with pixel-aware fallback (`NCBLIT_PIXEL` or `NCBLIT_DEFAULT`)
 - External editor: press `E` in Messages pane → spawns `$TERMINAL -e $EDITOR` with temp file, shows "Waiting for editor...", polls with `os.process_wait(proc, 0)`, reads back content into input buffer on completion
 - Build flag: `-ignore-unknown-attributes` for odin dev-2026-06 compatibility
@@ -189,7 +196,6 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 ## Next Steps
 1. More content types (photo, voice captions)
 2. Vim-like key mode system (normal/insert/visual/command)
-3. Left/right arrow cursor movement in typing mode
-4. Load more on scroll – paginate older messages when `k` reaches oldest loaded
-5. Animated sticker formats (TGS Lottie, WebM)
-6. Lua/Umka configuration (post-prototype)
+3. Load more on scroll – paginate older messages when `k` reaches oldest loaded
+4. Animated sticker formats (TGS Lottie, WebM)
+5. Lua/Umka configuration (post-prototype)

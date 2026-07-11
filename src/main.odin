@@ -97,8 +97,7 @@ App :: struct {
 	td:                  tdlib.Client,
 	auth_step:           AuthStep,
 	focus:               FocusPane,
-	input:               [dynamic]rune,
-	cursor_pos:          int,
+	input_box:           InputBox,
 	prompt_buf:          strings.Builder,
 	info_buf:            strings.Builder,
 	status_buf:          strings.Builder,
@@ -108,9 +107,7 @@ App :: struct {
 	chat_scroll:         int,
 	active_idx:          int,
 	active_chat:         i64,
-	typing:              bool,
 	users:               map[i64]UserInfo,
-	reply_target:        ReplyTarget,
 	sticker_planes:      ^[dynamic]rawptr,
 	editor_waiting:      bool,
 	editor_proc:         os.Process,
@@ -118,7 +115,6 @@ App :: struct {
 	editor_chat_id:      i64,
 	editor_initial_text: string,
 	editor_name:         string,
-	editing_msg_id:      i64,
 	modal_active:        bool,
 	modal_chat_id:       i64,
 	modal_msg_id:        i64,
@@ -162,6 +158,7 @@ main :: proc() {
 		users          = make(map[i64]UserInfo),
 		sticker_planes = new([dynamic]rawptr),
 	}
+	input_box_init(&app.input_box)
 
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
 	strings.builder_init_len_cap(&app.info_buf, 0, 256)
@@ -275,8 +272,8 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	case EditorPoll:
 		handle_editor_done(app)
 	case PasteMsg:
-		if app.focus == .Messages && app.active_idx >= 0 && app.typing {
-			input_add_text(app, m.text)
+		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
+			input_box_add_text(&app.input_box, m.text)
 		}
 	}
 }
@@ -324,9 +321,9 @@ handle_editor_done :: proc(app: ^App) {
 				)
 				return
 			}
-			input_clear(app)
-			input_add_text(app, content)
-			app.typing = true
+		input_box_clear(&app.input_box)
+		input_box_add_text(&app.input_box, content)
+		app.input_box.is_typing = true
 			if same_chat {
 				push_notification(
 					app,
@@ -695,7 +692,7 @@ launch_editor :: proc(app: ^App) {
 	if app.editor_waiting {return}
 	pid := os.get_pid()
 	app.editor_path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
-	text := input_text(app)
+	text := input_box_text(&app.input_box)
 	if len(text) > 0 {
 		f, err := os.open(app.editor_path, {.Write, .Create}, os.Permissions_Default_File)
 		if err == nil {
@@ -725,8 +722,8 @@ launch_editor :: proc(app: ^App) {
 	}
 	app.editor_proc = p
 	app.editor_waiting = true
-	input_clear(app)
-	app.typing = false
+	input_box_clear(&app.input_box)
+	app.input_box.is_typing = false
 	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
 }
 
@@ -734,7 +731,8 @@ update_auth :: proc(app: ^App, key: rune, ch: rune) -> bool {
 	if app.focus != .Auth {return false}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
-		if process_input(app, key, ch) == .Submitted {
+		_, cols := nc.dim_yx(app.pl)
+		if input_box_process_key(&app.input_box, key, ch, cols) == .Submitted {
 			submit_input(app)
 		}
 		return true
@@ -785,30 +783,30 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
-			app.reply_target.msg_id = msg.id
-			app.reply_target.sender = get_sender_name(app, msg)
-			app.reply_target.snippet = msg.content
-			if nl := strings.index_byte(app.reply_target.snippet, '\n'); nl >= 0 {
-				app.reply_target.snippet = app.reply_target.snippet[:nl]
+			app.input_box.reply_target.msg_id = msg.id
+			app.input_box.reply_target.sender = get_sender_name(app, msg)
+			app.input_box.reply_target.snippet = msg.content
+			if nl := strings.index_byte(app.input_box.reply_target.snippet, '\n'); nl >= 0 {
+				app.input_box.reply_target.snippet = app.input_box.reply_target.snippet[:nl]
 			}
 		}
-		app.typing = true
-		input_clear(app)
+		app.input_box.is_typing = true
+		input_box_clear(&app.input_box)
 		return true
 	case 'i':
 		if app.editor_waiting {return true}
-		app.typing = true
-		input_clear(app)
+		app.input_box.is_typing = true
+		input_box_clear(&app.input_box)
 		return true
 	case 'e':
 		if app.editor_waiting {return true}
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
-			app.editing_msg_id = msg.id
-			input_clear(app)
-			input_add_text(app, msg.content)
-			app.typing = true
+			app.input_box.editing_msg_id = msg.id
+			input_box_clear(&app.input_box)
+			input_box_add_text(&app.input_box, msg.content)
+			app.input_box.is_typing = true
 		}
 		return true
 	case 'E':
@@ -868,7 +866,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	}
 
 	if key == 4 || (key == 68 && ni.modifiers - {.NUMLOCK} == {.CTRL}) {
-		if app.focus == .Messages && app.active_idx >= 0 && !app.typing && !app.editor_waiting {
+		if app.focus == .Messages && app.active_idx >= 0 && !app.input_box.is_typing && !app.editor_waiting {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
@@ -908,37 +906,39 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	}
 
 	if update_auth(app, key, ch) {return}
-	if app.focus == .Messages && app.active_idx >= 0 && app.typing {
-		#partial switch process_input(app, key, ch) {
+	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
+		_, cols := nc.dim_yx(app.pl)
+		avail_w := cols
+		#partial switch input_box_process_key(&app.input_box, key, ch, avail_w) {
 		case .Submitted:
-			text := input_text(app)
+			text := input_box_text(&app.input_box)
 			if len(text) > 0 {
-				if app.editing_msg_id != 0 {
+				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(
 						&app.td,
-						tdlib.edit_message_text(app.active_chat, app.editing_msg_id, text),
+						tdlib.edit_message_text(app.active_chat, app.input_box.editing_msg_id, text),
 					)
-				} else if app.reply_target.msg_id != 0 {
+				} else if app.input_box.reply_target.msg_id != 0 {
 					tdlib.send(
 						&app.td,
 						tdlib.send_message_with_reply(
 							app.active_chat,
 							text,
-							app.reply_target.msg_id,
+							app.input_box.reply_target.msg_id,
 						),
 					)
 				} else {
 					tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
 				}
 			}
-			input_clear(app)
-			app.typing = false
-			app.editing_msg_id = 0
-			app.reply_target.msg_id = 0
+			input_box_clear(&app.input_box)
+			app.input_box.is_typing = false
+			app.input_box.editing_msg_id = 0
+			app.input_box.reply_target.msg_id = 0
 		case .Cancelled:
-			app.typing = false
-			app.editing_msg_id = 0
-			app.reply_target.msg_id = 0
+			app.input_box.is_typing = false
+			app.input_box.editing_msg_id = 0
+			app.input_box.reply_target.msg_id = 0
 		}
 		return
 	}
@@ -968,7 +968,7 @@ draw_auth :: proc(app: ^App, rows: int, cols: int) {
 	}
 	if prompt := strings.to_string(app.prompt_buf); prompt != "" {
 		nc.putstr_yx(app.pl, rows / 2 - 1, 2, prompt)
-		input_line := fmt.tprintf("> %s", input_text(app))
+		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
 		nc.putstr_yx(app.pl, rows / 2, 2, input_line)
 	}
 }
@@ -1233,10 +1233,8 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	msg_rows := r.h - 1
 	if avail_w < 10 do return
 
-	replying := app.reply_target.msg_id != 0
-	if app.editor_waiting do msg_rows -= 1
-	if app.typing do msg_rows -= 1
-	if replying do msg_rows -= 1
+	ib_h := input_box_height(&app.input_box, avail_w, app.editor_waiting)
+	if ib_h > 0 do msg_rows -= ib_h
 
 	set_fg(app.pl, GRAY)
 	if app.focus == .Messages {
@@ -1260,82 +1258,20 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		return
 	}
 
-	// draw action bar
-	if app.editing_msg_id != 0 {
-		set_fg(app.pl, GRAY_DARK)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, "─── ")
-		set_fg(app.pl, PURPLE)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x + 4, "Editing message...")
-		reset_fg(app.pl)
-	} else if replying {
-		snippet := app.reply_target.snippet
-		if len(snippet) > 40 {
-			snippet = fmt.tprintf("%s…", snippet[:40])
-		}
-		set_fg(app.pl, GRAY_DARK)
-		nc.putstr_yx(app.pl, r.y + r.h - 2, msg_x, "─── ")
-		set_fg(app.pl, PURPLE)
-		nc.putstr_yx(
-			app.pl,
-			r.y + r.h - 2,
-			msg_x + 4,
-			fmt.tprintf(" ↳%s: %s", app.reply_target.sender, snippet),
-		)
-		reset_fg(app.pl)
-	}
-
-	// draw input line at bottom
-	if app.editor_waiting {
-		set_fg(app.pl, GRAY_DARK)
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, "─── ")
-		set_fg(app.pl, PURPLE)
+	// draw input box component at bottom
+	if ib_h > 0 {
 		chat_name := "Unknown"
 		for c in app.chats {
 			if c.id == app.editor_chat_id {chat_name = c.title; break}
 		}
-		nc.putstr_yx(
+		input_box_draw(
+			&app.input_box,
 			app.pl,
-			r.y + r.h - 1,
-			msg_x + 4,
-			fmt.tprintf("Editing message for %s...", chat_name),
+			Rect{msg_x, r.y + r.h - ib_h, avail_w, ib_h},
+			avail_w,
+			app.editor_waiting,
+			chat_name,
 		)
-		reset_fg(app.pl)
-	} else if app.typing {
-		text := input_text(app)
-		pre := "> "
-		nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x, pre)
-		// Find byte offset of the character at cursor_pos
-		byte_off := 0
-		for i in 0 ..< app.cursor_pos {
-			_, size := utf8.decode_rune_in_string(text[byte_off:])
-			if size == 0 {break}
-			byte_off += size
-		}
-		pre_len := len(pre)
-		// Text before cursor
-		if byte_off > 0 {
-			nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + pre_len, text[:byte_off])
-		}
-		// Character at cursor — highlighted
-		_, rune_size := utf8.decode_rune_in_string(text[byte_off:])
-		if rune_size > 0 {
-			cx := msg_x + pre_len + app.cursor_pos
-			set_fg(app.pl, BG)
-			set_bg(app.pl, SELECT_BG)
-			nc.putstr_yx(app.pl, r.y + r.h - 1, cx, text[byte_off:byte_off + rune_size])
-			reset_fg(app.pl)
-			reset_bg(app.pl)
-		} else {
-			// Cursor at end — draw block
-			cx := msg_x + pre_len + app.cursor_pos
-			set_fg(app.pl, PURPLE)
-			nc.putstr_yx(app.pl, r.y + r.h - 1, cx, "█")
-			reset_fg(app.pl)
-		}
-		// Text after cursor
-		if byte_off + rune_size < len(text) {
-			nc.putstr_yx(app.pl, r.y + r.h - 1, msg_x + pre_len + app.cursor_pos + 1, text[byte_off + rune_size:])
-		}
 	}
 
 	content_w := min(avail_w - 4, 100)

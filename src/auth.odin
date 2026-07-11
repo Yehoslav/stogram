@@ -25,12 +25,12 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	case .WaitPhoneNumber:
 		app.auth_step = .EnterPhone
 		write_sb(&app.prompt_buf, "Enter phone number (with country code, e.g. +1234567890):")
-		input_clear(app)
+		input_box_clear(&app.input_box)
 
 	case .WaitCode:
 		app.auth_step = .EnterCode
 		write_sb(&app.prompt_buf, "Enter authentication code:")
-		input_clear(app)
+		input_box_clear(&app.input_box)
 
 		if code_info, ok := tdlib.get_object(state, "code_info"); ok {
 			if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
@@ -47,7 +47,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		} else {
 			write_sb(&app.prompt_buf, "Enter 2FA password:")
 		}
-		input_clear(app)
+		input_box_clear(&app.input_box)
 
 	case .Ready:
 		app.auth_step = .Ready
@@ -66,7 +66,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 }
 
 submit_input :: proc(app: ^App) {
-	text := input_text(app)
+	text := input_box_text(&app.input_box)
 
 	#partial switch app.auth_step {
 	case .EnterPhone:
@@ -92,5 +92,5 @@ submit_input :: proc(app: ^App) {
 		tdlib.send(&app.td, req)
 	}
 
-	input_clear(app)
+	input_box_clear(&app.input_box)
 }

@@ -89,12 +89,19 @@ FocusPane :: enum {
 	Messages,
 }
 
+FrameLayout :: struct {
+	body:     Rect,
+	chats:    Rect,
+	messages: Rect,
+}
+
 App :: struct {
 	ncs:                 ^nc.Notcurses,
 	pl:                  ^nc.Plane,
 	td:                  tdlib.Client,
 	auth_step:           AuthStep,
 	focus:               FocusPane,
+	fl:                  FrameLayout,
 	input_box:           InputBox,
 	prompt_buf:          strings.Builder,
 	info_buf:            strings.Builder,
@@ -209,6 +216,9 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	defer delete(key_buf)
 	for {
 		if _, ni, ok := nc.get_nblock(app.ncs); ok {
+			if ni.id == nc.NCKEY_RESIZE {
+				_ = 2+2
+			}
 			append(&key_buf, ni.id)
 			append(msgs, Msg(KeyPress(ni)))
 		} else {
@@ -276,9 +286,7 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	case PasteMsg:
 		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 			input_box_add_text(&app.input_box, m.text)
-
-			_, cols := nc.dim_yx(app.pl)
-			input_box_ensure_cursor_visible(&app.input_box, cols - INPUT_PREFIX_WIDTH)
+			input_box_ensure_cursor_visible(&app.input_box, app.fl.messages.w - INPUT_PREFIX_WIDTH)
 		}
 	}
 }
@@ -728,8 +736,7 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if app.focus != .Auth {return false}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
-		_, cols := nc.dim_yx(app.pl)
-		if input_box_process_key(&app.input_box, ni, cols) == .Submitted {
+		if input_box_process_key(&app.input_box, ni, app.fl.body.w) == .Submitted {
 			submit_input(app)
 		}
 		return true
@@ -904,8 +911,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	if update_auth(app, ni) {return}
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
-		_, cols := nc.dim_yx(app.pl)
-		avail_w := cols
+		avail_w := app.fl.messages.w
 		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
@@ -1033,16 +1039,17 @@ draw :: proc(app: ^App) {
 	layout_add(&lo, LayoutFill{})
 	layout_solve(&lo)
 
-	r_chats := layout_next(&lo)
-	r_msgs := layout_next(&lo)
+	app.fl.body = Rect{0, 1, cols, rows - 1}
+	app.fl.chats = layout_next(&lo)
+	app.fl.messages = layout_next(&lo)
 	layout_check(&lo)
 
-	draw_chat_list(app, r_chats)
+	draw_chat_list(app, app.fl.chats)
 	if app.active_idx >= 0 {
-		draw_messages(app, r_msgs)
+		draw_messages(app, app.fl.messages)
 	} else {
 		set_fg(app.pl, GRAY_DIM)
-		nc.putstr_yx(app.pl, r_msgs.y + r_msgs.h / 2, r_msgs.x + 4, "Select a chat")
+		nc.putstr_yx(app.pl, app.fl.messages.y + app.fl.messages.h / 2, app.fl.messages.x + 4, "Select a chat")
 		reset_fg(app.pl)
 	}
 

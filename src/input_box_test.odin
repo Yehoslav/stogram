@@ -59,17 +59,19 @@ wrap_single_word :: proc(t: ^testing.T) {
 wrap_exact_width :: proc(t: ^testing.T) {
 	text := str_runes("abcde")
 	lines := input_wrap(text, 5)
-	testing.expect(t, len(lines) == 1, "exact width → 1 line")
+	testing.expect(t, len(lines) == 2, "exact width → 1 line + trailing empty")
 	testing.expect(t, str_eq(line_text(text, lines[0]), "abcde"), "content is 'abcde'")
+	testing.expect(t, lines[1].start == lines[1].end, "trailing line is empty")
 }
 
 @(test)
 wrap_soft_break :: proc(t: ^testing.T) {
 	text := str_runes("abcdefghij")
 	lines := input_wrap(text, 5)
-	testing.expect(t, len(lines) == 2, "10 chars at width 5 → 2 lines")
+	testing.expect(t, len(lines) == 3, "10 chars at width 5 → 2 lines + trailing empty")
 	testing.expect(t, str_eq(line_text(text, lines[0]), "abcde"), "line 0 = 'abcde'")
 	testing.expect(t, str_eq(line_text(text, lines[1]), "fghij"), "line 1 = 'fghij'")
+	testing.expect(t, lines[2].start == lines[2].end, "trailing line is empty")
 	testing.expect(t, !lines[0].continuation, "first line not continuation")
 	testing.expect(t, lines[1].continuation, "second line IS continuation")
 }
@@ -164,10 +166,11 @@ wrap_newline_with_soft_wrap :: proc(t: ^testing.T) {
 wrap_width_one :: proc(t: ^testing.T) {
 	text := str_runes("abc")
 	lines := input_wrap(text, 1)
-	testing.expect(t, len(lines) == 3, "3 chars at width 1 → 3 lines")
+	testing.expect(t, len(lines) == 4, "3 chars at width 1 → 3 lines + trailing empty")
 	testing.expect(t, str_eq(line_text(text, lines[0]), "a"))
 	testing.expect(t, str_eq(line_text(text, lines[1]), "b"))
 	testing.expect(t, str_eq(line_text(text, lines[2]), "c"))
+	testing.expect(t, lines[3].start == lines[3].end, "trailing line is empty")
 }
 
 // ── input_cursor_to_display tests ──

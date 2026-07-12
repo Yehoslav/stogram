@@ -1,8 +1,6 @@
 package main
 
-import "core:c"
 import "core:fmt"
-import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 
@@ -169,9 +167,15 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 		para_count += 1
 	}
 
-	if len(lines) == 0 {
-		append(&lines, InputLine{0, 0, false})
+	// If the last line is exactly full, add a trailing empty line so the
+	// cursor past end sits at col 0 of a new line instead of going off-screen.
+	if len(lines) > 0 {
+		last := lines[len(lines) - 1]
+		if last.end - last.start >= w {
+			append(&lines, InputLine{len(text), len(text), false})
+		}
 	}
+
 	return lines
 }
 
@@ -179,10 +183,15 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 
 input_cursor_to_display :: proc(text: []rune, cursor_pos: int, max_w: int) -> (line_idx: int, col: int) {
 	lines := input_wrap(text, max_w)
-	for i in 0 ..< len(lines) {
-		line := lines[i]
+	for line, i in lines {
 		if cursor_pos >= line.start && cursor_pos < line.end {
 			return i, cursor_pos - line.start
+		}
+	}
+	// Cursor between lines (e.g. at a \n character) — show at end of previous line
+	for i in 0 ..< len(lines) - 1 {
+		if cursor_pos >= lines[i].end && cursor_pos < lines[i + 1].start {
+			return i, lines[i].end - lines[i].start
 		}
 	}
 	// Cursor past end
@@ -213,16 +222,23 @@ input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: in
 
 // ── Key processing ──
 
-input_box_process_key :: proc(box: ^InputBox, key: rune, ch: rune, avail_w: int) -> InputResult {
+input_box_process_key :: proc(box: ^InputBox, ni: nc.NcInput, avail_w: int) -> InputResult {
 	text_w := avail_w - INPUT_PREFIX_WIDTH
 	if text_w < 1 {text_w = 1}
 
-	if key == 10 || key == 13 || key == NCKEY_ENTER {return .Submitted}
+	key := ni.id
+	ch := rune(ni.eff_text[0])
+	if ch == 0 {ch = key}
+
+	if key == 10 || key == 13 || key == nc.NCKEY_ENTER {return .Submitted}
 	if key == 27 {return .Cancelled}
 
+	ctrl := ni.modifiers - {.NUMLOCK} == {.CTRL}
+
 	switch key {
-		input_box_backspace(box)
 	case 127, 8, nc.NCKEY_BACKSPACE:
+		if ctrl do input_box_delete_word_backward(box)
+		else do    input_box_backspace(box)
 	case nc.NCKEY_DEL:
 		input_box_delete(box)
 	case nc.NCKEY_LEFT:
@@ -238,23 +254,41 @@ input_box_process_key :: proc(box: ^InputBox, key: rune, ch: rune, avail_w: int)
 		line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 		box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
 	case:
-		// Ctrl key combinations (key < 32)
-		if key < 32 {
+		if ctrl {
 			switch key {
-			case 1: // Ctrl+A — home
+			case 'A': // Ctrl+A — home
 				input_box_move_home(box)
-			case 5: // Ctrl+E — end
+			case 'E': // Ctrl+E — end
 				input_box_move_end(box)
-			case 23: // Ctrl+W — delete word backward
-				input_box_delete_word_backward(box)
-			case 21: // Ctrl+U — delete to start
+			case 'U': // Ctrl+U — delete to start
 				input_box_delete_to_start(box)
-			case 4: // Ctrl+D — delete forward
+			case 'D': // Ctrl+D — delete forward
 				input_box_delete(box)
-			case 2: // Ctrl+B — left
+			case 'H': // Ctrl+H — left
 				input_box_move_left(box)
-			case 6: // Ctrl+F — right
+			case 'L': // Ctrl+L — right
 				input_box_move_right(box)
+			case 'J': // Ctrl+J — down
+				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
+				box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
+				line_idx, col = input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
+				_ = col
+			case 'K': // Ctrl+K — up
+				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
+				if line_idx > 0 {
+					box.cursor_pos = input_display_to_cursor(box.text[:], line_idx - 1, col, text_w)
+				}
+			}
+		} else if key < 32 {
+			// Legacy: raw control characters (some terminals still send these)
+			switch key {
+			case 1: input_box_move_home(box)
+			case 5: input_box_move_end(box)
+			case 23: input_box_delete_word_backward(box)
+			case 21: input_box_delete_to_start(box)
+			case 4: input_box_delete(box)
+			case 2: input_box_move_left(box)
+			case 6: input_box_move_right(box)
 			}
 		} else if unicode.is_graphic(ch) {
 			input_box_add_rune(box, ch)
@@ -315,12 +349,13 @@ input_box_draw :: proc(
 	msg_x := r.x
 	row := r.y
 
+	set_bg(pl, GRAY_DARK)
 	// 1. Context bar (reply or edit)
 	if box.editing_msg_id != 0 {
-		set_fg(pl, GRAY_DARK)
-		nc.putstr_yx(pl, row, msg_x, "─── ")
+		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(pl, row, msg_x, "─ ")
 		set_fg(pl, PURPLE)
-		nc.putstr_yx(pl, row, msg_x + 4, "Editing message...")
+		nc.putstr_yx(pl, row, msg_x + 2, "Editing message...")
 		reset_fg(pl)
 		row += 1
 	} else if box.reply_target.msg_id != 0 {
@@ -328,13 +363,13 @@ input_box_draw :: proc(
 		if len(snippet) > avail_w - 8 {
 			snippet = fmt.tprintf("%.*s…", avail_w - 9, snippet)
 		}
-		set_fg(pl, GRAY_DARK)
-		nc.putstr_yx(pl, row, msg_x, "─── ")
+		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(pl, row, msg_x, "─ ")
 		set_fg(pl, PURPLE)
 		nc.putstr_yx(
 			pl,
 			row,
-			msg_x + 4,
+			msg_x + 2,
 			fmt.tprintf(" ↳%s: %s", box.reply_target.sender, snippet),
 		)
 		reset_fg(pl)
@@ -343,13 +378,13 @@ input_box_draw :: proc(
 
 	// 2. Editor waiting status (not owned by InputBox, but drawn here for layout)
 	if editor_waiting {
-		set_fg(pl, GRAY_DARK)
-		nc.putstr_yx(pl, row, msg_x, "─── ")
+		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(pl, row, msg_x, "─ ")
 		set_fg(pl, PURPLE)
 		nc.putstr_yx(
 			pl,
 			row,
-			msg_x + 4,
+			msg_x + 2,
 			fmt.tprintf("Editing message for %s...", editor_chat_name),
 		)
 		reset_fg(pl)
@@ -359,16 +394,17 @@ input_box_draw :: proc(
 	if !box.is_typing {return}
 
 	// 3. Wrapped text with scrolling and cursor
-	text_w := avail_w - INPUT_PREFIX_WIDTH
-	if text_w < 1 {text_w = 1}
-	lines := input_wrap(box.text[:], text_w)
+	line_w := avail_w - INPUT_PREFIX_WIDTH
+	if line_w < 1 {line_w = 1}
+	lines := input_wrap(box.text[:], line_w)
 
 	// Ensure scroll is valid
 	max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
 	if box.scroll_offset > max_scroll {box.scroll_offset = max_scroll}
 	if box.scroll_offset < 0 {box.scroll_offset = 0}
 
-	cursor_line, cursor_col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
+	input_box_ensure_cursor_visible(box, line_w)
+	cursor_line, cursor_col := input_cursor_to_display(box.text[:], box.cursor_pos, line_w)
 
 	for vi in 0 ..< MAX_INPUT_VISIBLE_LINES {
 		li := vi + box.scroll_offset
@@ -407,10 +443,10 @@ input_box_draw :: proc(
 				if rune_size > 0 {
 					cx := msg_x + INPUT_PREFIX_WIDTH + cursor_col
 					set_fg(pl, BG)
-					set_bg(pl, SELECT_BG)
+					set_bg(pl, PURPLE)
 					nc.putstr_yx(pl, row, cx, line_text[byte_off:byte_off + rune_size])
 					reset_fg(pl)
-					reset_bg(pl)
+					set_bg(pl, GRAY_DARK)
 				}
 			} else {
 				// Cursor at end of line — draw block
@@ -423,6 +459,7 @@ input_box_draw :: proc(
 
 		row += 1
 	}
+	reset_bg(pl)
 }
 
 rune_count :: proc(s: string) -> int {

@@ -1,14 +1,12 @@
 package main
 
 import "core:c"
-import "core:c/libc"
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strings"
 import "core:time"
-import "core:unicode/utf8"
 
 import nc "notcurses"
 import "tdlib"
@@ -243,7 +241,11 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 			if end_idx > start_idx {
 				sb: strings.Builder
 				for i := start_idx + MARKER_LEN; i < end_idx; i += 1 {
-					strings.write_rune(&sb, key_buf[i])
+					r := key_buf[i]
+					if r == nc.NCKEY_ENTER {
+						r = '\n'
+					}
+					strings.write_rune(&sb, r)
 				}
 				paste_text := strings.to_string(sb)
 
@@ -274,6 +276,9 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	case PasteMsg:
 		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 			input_box_add_text(&app.input_box, m.text)
+
+			_, cols := nc.dim_yx(app.pl)
+			input_box_ensure_cursor_visible(&app.input_box, cols - INPUT_PREFIX_WIDTH)
 		}
 	}
 }
@@ -719,12 +724,12 @@ launch_editor :: proc(app: ^App) {
 	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
 }
 
-update_auth :: proc(app: ^App, key: rune, ch: rune) -> bool {
+update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if app.focus != .Auth {return false}
 	#partial switch app.auth_step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
 		_, cols := nc.dim_yx(app.pl)
-		if input_box_process_key(&app.input_box, key, ch, cols) == .Submitted {
+		if input_box_process_key(&app.input_box, ni, cols) == .Submitted {
 			submit_input(app)
 		}
 		return true
@@ -897,11 +902,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 
-	if update_auth(app, key, ch) {return}
+	if update_auth(app, ni) {return}
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 		_, cols := nc.dim_yx(app.pl)
 		avail_w := cols
-		#partial switch input_box_process_key(&app.input_box, key, ch, avail_w) {
+		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
 			if len(text) > 0 {

@@ -678,14 +678,6 @@ load_messages :: proc(app: ^App, obj: json.Object) {
 	}
 }
 
-NCKEY_BACKSPACE :: 1115008
-NCKEY_DEL :: 1115007
-NCKEY_ENTER :: 1115121
-NCKEY_LEFT :: 1115090
-NCKEY_UP :: 1115091
-NCKEY_DOWN :: 1115092
-NCKEY_RIGHT :: 1115093
-
 NCSTICKER_ROWS :: 5
 
 launch_editor :: proc(app: ^App) {
@@ -743,20 +735,20 @@ update_auth :: proc(app: ^App, key: rune, ch: rune) -> bool {
 update_chat_list :: proc(app: ^App, key: rune) -> bool {
 	if app.focus != .Chats {return false}
 	switch key {
-	case 'j', NCKEY_DOWN:
+	case 'j', nc.NCKEY_DOWN:
 		count := len(app.chats)
 		if count > 0 && app.chat_sel < count - 1 {
 			app.chat_sel += 1
 			preview_chat(app, app.chat_sel)
 		}
 		return true
-	case 'k', NCKEY_UP:
+	case 'k', nc.NCKEY_UP:
 		if app.chat_sel > 0 {
 			app.chat_sel -= 1
 			preview_chat(app, app.chat_sel)
 		}
 		return true
-	case 'l', NCKEY_RIGHT, 10, 13, NCKEY_ENTER:
+	case 'l', nc.NCKEY_RIGHT, 10, 13, nc.NCKEY_ENTER:
 		if len(app.chats) > 0 {
 			sel := &app.chats[app.chat_sel]
 			if app.active_idx != app.chat_sel {
@@ -775,7 +767,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	if app.focus != .Messages || app.active_idx < 0 {return false}
 	ci := &app.chats[app.active_idx]
 	switch key {
-	case 'h', NCKEY_LEFT:
+	case 'h', nc.NCKEY_LEFT:
 		app.focus = .Chats
 		return true
 	case 'r':
@@ -827,13 +819,13 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			}
 		}
 		return true
-	case 'j', NCKEY_DOWN:
+	case 'j', nc.NCKEY_DOWN:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx > 0 {
 			ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
 		}
 		return true
-	case 'k', NCKEY_UP:
+	case 'k', nc.NCKEY_UP:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < len(ci.messages) - 1 {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
@@ -882,7 +874,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if app.modal_active {
 		if key == 27 || key == 'n' {app.modal_active = false; return}
 		if key == 't' {app.modal_revoke = !app.modal_revoke; return}
-		if key == 'y' || key == 10 || key == 13 || key == NCKEY_ENTER {
+		if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
 			tdlib.send(
 				&app.td,
 				tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),

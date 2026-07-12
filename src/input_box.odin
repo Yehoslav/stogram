@@ -221,20 +221,20 @@ input_box_process_key :: proc(box: ^InputBox, key: rune, ch: rune, avail_w: int)
 	if key == 27 {return .Cancelled}
 
 	switch key {
-	case 127, 8, NCKEY_BACKSPACE:
 		input_box_backspace(box)
-	case NCKEY_DEL:
+	case 127, 8, nc.NCKEY_BACKSPACE:
+	case nc.NCKEY_DEL:
 		input_box_delete(box)
-	case NCKEY_LEFT:
+	case nc.NCKEY_LEFT:
 		input_box_move_left(box)
-	case NCKEY_RIGHT:
+	case nc.NCKEY_RIGHT:
 		input_box_move_right(box)
-	case NCKEY_UP:
+	case nc.NCKEY_UP:
 		line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 		if line_idx > 0 {
 			box.cursor_pos = input_display_to_cursor(box.text[:], line_idx - 1, col, text_w)
 		}
-	case NCKEY_DOWN:
+	case nc.NCKEY_DOWN:
 		line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 		box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
 	case:

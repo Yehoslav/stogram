@@ -184,8 +184,6 @@ main :: proc() {
 	strings.builder_init_len_cap(&app.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.prompt_buf, 0, 256)
 
-	params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
-	tdlib.send(&td, params)
 	app.auth_step = .WaitTdlibParams
 
 	app_loop(&app)

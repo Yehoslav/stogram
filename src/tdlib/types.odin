@@ -146,6 +146,7 @@ Update :: enum {
 	ConnectionState,
 	File,
 	User,
+	UserStatus,
 	UnreadMessageCount,
 	ChatFolders,
 	Other,
@@ -184,6 +185,8 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .File
 	case "updateUser":
 		return .User
+	case "updateUserStatus":
+		return .UserStatus
 	case "updateUnreadMessageCount":
 		return .UnreadMessageCount
 	case "updateChatFolders":

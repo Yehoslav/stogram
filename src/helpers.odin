@@ -84,6 +84,7 @@ wrap_text :: proc(text: string, max_w: int) -> [dynamic]string {
 same_group :: proc(a, b: ^MessageInfo) -> bool {
 	GROUP_SECS :: 300
 	if a.sender_id != b.sender_id {return false}
+	if a.forwarded || b.forwarded {return false}
 	diff := a.date - b.date
 	if diff < 0 {diff = -diff}
 	return diff <= GROUP_SECS

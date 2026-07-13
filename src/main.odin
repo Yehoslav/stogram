@@ -26,13 +26,17 @@ Msg :: union {
 }
 
 ChatInfo :: struct {
-	id:            i64,
-	title:         string,
-	order:         i64,
-	messages:      ^[dynamic]MessageInfo,
-	msg_cursor_id: i64, // message ID the cursor is on (0 = unset/newest)
-	msg_scroll:    int, // index into DispRows (display row at viewport bottom, -1 = unset)
-	loaded:        bool,
+	id:                       i64,
+	title:                    string,
+	order:                    i64,
+	user_id:                  i64,
+	messages:                 ^[dynamic]MessageInfo,
+	msg_cursor_id:            i64,
+	msg_scroll:               int,
+	loaded:                   bool,
+	last_read_outbox_msg_id:  i64,
+	last_read_inbox_msg_id:   i64,
+	unread_count:             i64,
 }
 
 MessageInfo :: struct {
@@ -48,11 +52,16 @@ MessageInfo :: struct {
 	file_id:         i32,
 	file_local_path: string,
 	pending:         bool,
+	edited:          bool,
+	forwarded:       bool,
+	forward_from_name: string,
 }
 
 UserInfo :: struct {
 	id:           i64,
 	display_name: string,
+	online:       bool,
+	last_seen:    i64,
 }
 
 ReplyTarget :: struct {
@@ -69,6 +78,10 @@ DisplayRow :: struct {
 	reply:   bool,
 	sticker: int,
 	msg_idx: int,
+	status:  string,
+	edited_mark: string,
+	seen_mark:   string,
+	forwarded: bool,
 }
 
 AuthStep :: enum {
@@ -393,6 +406,28 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		if !cid_ok || !pos_ok do return
 		update_chat_position(app, chat_id, pos_obj)
 
+	case .ChatReadOutbox:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		last_read, _ := tdlib.get_int(obj, "last_read_outbox_message_id")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == chat_id {
+				app.chats[i].last_read_outbox_msg_id = last_read
+				break
+			}
+		}
+
+	case .ChatReadInbox:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		last_read, _ := tdlib.get_int(obj, "last_read_inbox_message_id")
+		unread, _ := tdlib.get_int(obj, "unread_count")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == chat_id {
+				app.chats[i].last_read_inbox_msg_id = last_read
+				app.chats[i].unread_count = unread
+				break
+			}
+		}
+
 	case .ConnectionState:
 		conn_obj, _ := tdlib.get_object(obj, "state")
 		if conn_state, ok := tdlib.parse_connection_state(conn_obj); ok {
@@ -463,6 +498,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				case:
 					ci.messages[i].content = fmt.aprintf("[%s]", ct)
 				}
+				ci.messages[i].edited = true
 				break
 			}
 		}
@@ -521,15 +557,66 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
 		}
 		if dn == "" {dn = fmt.tprintf("User%d", uid)}
+
+		online := false
+		last_seen: i64 = 0
+		if status_obj, ok := tdlib.get_object(user_obj, "status"); ok {
+			st, _ := tdlib.get_type(status_obj)
+			switch st {
+			case "userStatusOnline":
+				online = true
+			case "userStatusOffline":
+				last_seen, _ = tdlib.get_int(status_obj, "was_online")
+			case "userStatusRecently":
+				last_seen = -1
+			}
+		}
+
 		app.users[uid] = UserInfo {
 			id           = uid,
 			display_name = strings.clone(dn),
+			online       = online,
+			last_seen    = last_seen,
 		}
 		log.infof("Cached user %d: %s", uid, dn)
+
+	case .UserStatus:
+		uid, _ := tdlib.get_int(obj, "user_id")
+		if uid == 0 {break}
+		if uid in app.users {
+			status_obj, ok := tdlib.get_object(obj, "status")
+			if !ok {break}
+			user := app.users[uid]
+			st, _ := tdlib.get_type(status_obj)
+			switch st {
+			case "userStatusOnline":
+				user.online = true
+			case "userStatusOffline":
+				user.online = false
+				user.last_seen, _ = tdlib.get_int(status_obj, "was_online")
+			case "userStatusRecently":
+				user.online = false
+				user.last_seen = -1
+			}
+			app.users[uid] = user
+			log.infof("User %d status updated: online=%v", uid, user.online)
+		}
 	}
 
 	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "messages" {
 		load_messages(app, obj)
+	}
+	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "chat" {
+		id, _ := tdlib.get_int(obj, "id")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == id {
+				app.chats[i].last_read_inbox_msg_id, _ = tdlib.get_int(obj, "last_read_inbox_message_id")
+				app.chats[i].last_read_outbox_msg_id, _ = tdlib.get_int(obj, "last_read_outbox_message_id")
+				app.chats[i].unread_count, _ = tdlib.get_int(obj, "unread_count")
+				log.infof("Chat %d read status: in=%d out=%d unread=%d", id, app.chats[i].last_read_inbox_msg_id, app.chats[i].last_read_outbox_msg_id, app.chats[i].unread_count)
+				break
+			}
+		}
 	}
 }
 
@@ -539,10 +626,19 @@ add_chat_from_update :: proc(app: ^App, chat: json.Object) {
 	title, title_ok := tdlib.get_string(chat, "title")
 	if !title_ok do return
 
+	user_id: i64 = 0
+	if type_obj, ok := tdlib.get_object(chat, "type"); ok {
+		type_type, _ := tdlib.get_type(type_obj)
+		if type_type == "chatTypePrivate" {
+			user_id, _ = tdlib.get_int(type_obj, "user_id")
+		}
+	}
+
 	info := ChatInfo {
-		id       = id,
-		title    = strings.clone(title),
-		order    = 0,
+		id      = id,
+		title   = strings.clone(title),
+		order   = 0,
+		user_id = user_id,
 		messages = new([dynamic]MessageInfo),
 	}
 	append(app.chats, info)
@@ -640,19 +736,59 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		reply_to_msg_id, _ = tdlib.get_int(reply_to_obj, "message_id")
 	}
 
+	edit_date, has_edit := tdlib.get_int(msg, "edit_date")
+	edited := has_edit && edit_date > 0
+
+	forwarded := false
+	forward_from_name := ""
+	if fwd_obj, ok := tdlib.get_object(msg, "forward_origin"); ok {
+		fwd_type, _ := tdlib.get_type(fwd_obj)
+		switch fwd_type {
+		case "messageForwardOriginUser":
+			fwd_uid, _ := tdlib.get_int(fwd_obj, "sender_user_id")
+			if fwd_uid > 0 {
+				forwarded = true
+				if fwd_uid in app.users {
+					forward_from_name = app.users[fwd_uid].display_name
+				} else {
+					forward_from_name = fmt.tprintf("User%d", fwd_uid)
+					tdlib.send(&app.td, tdlib.get_user(fwd_uid))
+				}
+			}
+		case "messageForwardOriginChannel":
+			fwd_chat_id, _ := tdlib.get_int(fwd_obj, "chat_id")
+			chat_name := ""
+			for c in app.chats {
+				if c.id == fwd_chat_id {chat_name = c.title; break}
+			}
+			if chat_name == "" {chat_name = fmt.tprintf("Chat%d", fwd_chat_id)}
+			forwarded = true
+			forward_from_name = chat_name
+		case "messageForwardOriginHiddenUser":
+			fwd_name, _ := tdlib.get_string(fwd_obj, "sender_name")
+			if fwd_name != "" {
+				forwarded = true
+				forward_from_name = fwd_name
+			}
+		}
+	}
+
 	info := MessageInfo {
-		id              = id,
-		chat_id         = chat_id,
-		sender_id       = sender_id,
-		content         = content_str,
-		date            = date,
-		outgoing        = outgoing,
-		sender_is_user  = sender_is_user,
-		reply_to_msg_id = reply_to_msg_id,
-		is_sticker      = is_sticker,
-		file_id         = file_id,
-		file_local_path = file_local_path,
-		pending         = id < 0,
+		id                = id,
+		chat_id           = chat_id,
+		sender_id         = sender_id,
+		content           = content_str,
+		date              = date,
+		outgoing          = outgoing,
+		sender_is_user    = sender_is_user,
+		reply_to_msg_id   = reply_to_msg_id,
+		is_sticker        = is_sticker,
+		file_id           = file_id,
+		file_local_path   = file_local_path,
+		pending           = id < 0,
+		edited            = edited,
+		forwarded         = forwarded,
+		forward_from_name = forward_from_name,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
@@ -840,16 +976,34 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx > 0 {
 			ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
+			mark_cursor_seen(app, ci)
 		}
 		return true
 	case 'k', nc.NCKEY_UP:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < len(ci.messages) - 1 {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
+			mark_cursor_seen(app, ci)
 		}
 		return true
 	}
 	return false
+}
+
+mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
+	if ci.msg_cursor_id == 0 {return}
+	msg_idx := -1
+	for i in 0 ..< len(ci.messages) {
+		if ci.messages[i].id == ci.msg_cursor_id {
+			msg_idx = i
+			break
+		}
+	}
+	if msg_idx < 0 {return}
+	msg := ci.messages[msg_idx]
+	if msg.outgoing {return}
+	if ci.last_read_inbox_msg_id > 0 && msg.id <= ci.last_read_inbox_msg_id {return}
+	tdlib.send(&app.td, tdlib.view_messages(app.active_chat, {msg.id}))
 }
 
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
@@ -951,6 +1105,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 	if update_chat_list(app, key) {return}
+	if key == 'r' && ni.modifiers - {.NUMLOCK} == {.CTRL} && app.focus == .Messages && app.active_idx >= 0 {
+		push_notification(app, "Refreshing chat info...")
+		tdlib.send(&app.td, tdlib.get_chat(app.active_chat))
+		return
+	}
 	if update_messages(app, key) {return}
 }
 
@@ -1101,11 +1260,33 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 	scroll_ensure_visible(&sv, app.chat_sel, 1, 0)
 	scroll_begin(&sv, r.h)
 
-	max_w := r.w - 2
+	now := time.to_unix_seconds(time.now())
+	max_w := r.w - 4
 	for i in 0 ..< count {
 		if y := scroll_item(&sv, 1); y >= 0 {
 			ty := r.y + y
 			ti := chats[i].title
+
+			// Online dot for private chats
+			if chats[i].user_id > 0 {
+				if user, ok := app.users[chats[i].user_id]; ok {
+					if user.online {
+						set_fg(app.pl, ONLINE_GREEN)
+						nc.putstr_yx(app.pl, ty, r.x, "●")
+						reset_fg(app.pl)
+					} else if user.last_seen == -1 || (user.last_seen > 0 && now - user.last_seen <= 900) {
+						set_fg(app.pl, ONLINE_YELLOW)
+						nc.putstr_yx(app.pl, ty, r.x, "●")
+						reset_fg(app.pl)
+					} else {
+						nc.putstr_yx(app.pl, ty, r.x, " ")
+					}
+				} else {
+					nc.putstr_yx(app.pl, ty, r.x, " ")
+				}
+			} else {
+				nc.putstr_yx(app.pl, ty, r.x, " ")
+			}
 
 			rune_count := 0
 			for _ in ti {rune_count += 1}
@@ -1120,13 +1301,15 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 				}
 			}
 
+			title_x := r.x + 2
 			if i == app.chat_sel {
 				set_bg(app.pl, SELECT_BG)
-				nc.putstr_yx(app.pl, ty, r.x + 1, fmt.tprintf("%*s", max_w, " "))
-				nc.putstr_yx(app.pl, ty, r.x + 1, ti)
+				nc.putstr_yx(app.pl, ty, title_x, fmt.tprintf("%*s", max_w, " "))
+				nc.putstr_yx(app.pl, ty, title_x, ti)
 				reset_bg(app.pl)
 			} else {
-				nc.putstr_yx(app.pl, ty, 1, ti)
+				base_fg(app.pl, app.focus == .Chats)
+				nc.putstr_yx(app.pl, ty, title_x, ti)
 			}
 		}
 	}
@@ -1138,14 +1321,15 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 
 build_display_rows :: proc(
 	app: ^App,
-	msgs: ^[dynamic]MessageInfo,
-	cursor_idx: int,
+	ci: ^ChatInfo,
 	content_w: int,
 ) -> (
 	disp_rows: #soa[dynamic]DisplayRow,
 ) {
+	msgs := ci.messages
 	count := len(msgs)
 	if count == 0 {return}
+	cursor_idx := get_cursor_idx(ci)
 	MAX_WIN_MSGS :: 300
 	half := MAX_WIN_MSGS / 2
 	from := min(cursor_idx + half, count - 1)
@@ -1155,16 +1339,32 @@ build_display_rows :: proc(
 		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
 		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
 
+		// Forwarded header — always breaks group
+		if msg.forwarded {
+			is_first = true
+		}
+
+
 		if is_first {
-			who := get_sender_name(app, msg)
+			// Status badge for header
+			header_text: string
+			if msg.forwarded {
+				header_text = fmt.tprintf("↻  %s", msg.forward_from_name)
+			} else {
+				who := get_sender_name(app, msg)
+				header_text = fmt.tprintf("○  %s %s", format_time(msg.date), who)
+			}
+
+
 			append(
 				&disp_rows,
 				DisplayRow {
-					text = fmt.tprintf("○  %s %s", format_time(msg.date), who),
-					curs = false,
-					head = true,
-					mine = msg.outgoing,
-					msg_idx = int(midx),
+					text      = header_text,
+					curs      = false,
+					head      = true,
+					mine      = msg.outgoing,
+					forwarded = msg.forwarded,
+					msg_idx   = int(midx),
 				},
 			)
 		}
@@ -1216,7 +1416,8 @@ build_display_rows :: proc(
 		} else {
 			txt := msg.content
 			if txt == "" {txt = "[non-text message]"}
-			wrapped := wrap_text(txt, content_w)
+
+			wrapped := wrap_text(txt, content_w - 2)
 
 			for wi := 0; wi < len(wrapped); wi += 1 {
 				prefix: string
@@ -1225,12 +1426,33 @@ build_display_rows :: proc(
 				} else {
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
+
+				// Compute per-message status marks
+				edited_mark := ""
+				seen_mark := ""
+				if wi == 0 {
+					if msg.edited {edited_mark = "✎"}
+					if msg.outgoing {
+						if msg.id <= ci.last_read_outbox_msg_id {
+							seen_mark = "●"
+						} else {
+							seen_mark = "○"
+						}
+					} else {
+						if ci.last_read_inbox_msg_id > 0 && msg.id > ci.last_read_inbox_msg_id {
+							seen_mark = "+"
+						}
+					}
+				}
+
 				append(
 					&disp_rows,
 					DisplayRow {
 						text = fmt.tprintf("%s%s", prefix, wrapped[wi]),
 						curs = midx == cursor_idx,
 						mine = msg.outgoing,
+						edited_mark = edited_mark,
+						seen_mark   = seen_mark,
 						msg_idx = int(midx),
 					},
 				)
@@ -1295,7 +1517,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
 
-	disp_rows := build_display_rows(app, msgs, get_cursor_idx(ci), content_w)
+	disp_rows := build_display_rows(app, ci, content_w)
 	if len(disp_rows) == 0 {return}
 
 	sv: ScrollView
@@ -1361,6 +1583,8 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				} else {
 					set_fg(app.pl, IN_REPLY)
 				}
+			} else if row.forwarded {
+				set_fg(app.pl, FORWARD_TEXT)
 			} else if row.head {
 				if row.mine {
 					set_fg(app.pl, OUT_NAME)
@@ -1388,6 +1612,33 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				reset_bg(app.pl)
 			} else {
 				nc.putstr_yx(app.pl, ty, msg_x, clipped)
+			}
+
+			// Draw status marks in dedicated right columns
+			if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
+				edit_x := msg_x + avail_w - 2
+				seen_x := msg_x + avail_w - 1
+				if row.curs {
+					set_bg(app.pl, CURSOR_BG)
+				}
+				if len(row.edited_mark) > 0 {
+					set_fg(app.pl, EDITED_TEXT)
+					nc.putstr_yx(app.pl, ty, edit_x, row.edited_mark)
+				}
+				if len(row.seen_mark) > 0 {
+					if row.seen_mark == "●" {
+						set_fg(app.pl, UNREAD_DOT)
+					} else if row.seen_mark == "○" {
+						set_fg(app.pl, STATUS_READ)
+					} else {
+						set_fg(app.pl, UNREAD_DOT)
+					}
+					nc.putstr_yx(app.pl, ty, seen_x, row.seen_mark)
+				}
+				if row.curs {
+					reset_bg(app.pl)
+				}
+				reset_fg(app.pl)
 			}
 
 			if row.sticker == 1 {
@@ -1447,16 +1698,48 @@ draw_chat_info :: proc(app: ^App, r: Rect) {
 	}
 	reset_fg(app.pl)
 
+	if app.active_idx < 0 {return}
+	ci := &app.chats[app.active_idx]
+	mid := r.y + r.h / 2
+
+	// ── top half: chat info ──
 	set_fg(app.pl, PURPLE)
 	nc.putstr_yx(app.pl, r.y, r.x + 2, "Chat Info")
 	reset_fg(app.pl)
 
-	if app.active_idx < 0 {return}
-	ci := &app.chats[app.active_idx]
-
 	set_fg(app.pl, GRAY)
 	nc.putstr_yx(app.pl, r.y + 2, r.x + 2, fmt.tprintf("ID: %d", ci.id))
+	nc.putstr_yx(app.pl, r.y + 3, r.x + 2, fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id))
+	nc.putstr_yx(app.pl, r.y + 4, r.x + 2, fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id))
+	nc.putstr_yx(app.pl, r.y + 5, r.x + 2, fmt.tprintf("unread:      %d", ci.unread_count))
 	reset_fg(app.pl)
+
+	// ── horizontal separator ──
+	set_fg(app.pl, GRAY_DARK)
+	for x in r.x + 1 ..< r.x + r.w {
+		nc.putstr_yx(app.pl, mid, x, "─")
+	}
+	reset_fg(app.pl)
+
+	// ── bottom half: message under cursor ──
+	set_fg(app.pl, PURPLE)
+	nc.putstr_yx(app.pl, mid + 1, r.x + 2, "Cursor Message")
+	reset_fg(app.pl)
+
+	cursor_idx := get_cursor_idx(ci)
+	if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+		msg := &ci.messages[cursor_idx]
+		set_fg(app.pl, GRAY)
+		nc.putstr_yx(app.pl, mid + 3, r.x + 2, fmt.tprintf("ID:      %d", msg.id))
+		nc.putstr_yx(app.pl, mid + 4, r.x + 2, fmt.tprintf("date:    %d", msg.date))
+		nc.putstr_yx(app.pl, mid + 5, r.x + 2, fmt.tprintf("sender:  %d", msg.sender_id))
+		nc.putstr_yx(app.pl, mid + 6, r.x + 2, fmt.tprintf("outgoing: %v", msg.outgoing))
+		nc.putstr_yx(app.pl, mid + 7, r.x + 2, fmt.tprintf("edited:   %v", msg.edited))
+		nc.putstr_yx(app.pl, mid + 8, r.x + 2, fmt.tprintf("forwarded:%v", msg.forwarded))
+		nc.putstr_yx(app.pl, mid + 9, r.x + 2, fmt.tprintf("reply_to: %d", msg.reply_to_msg_id))
+		nc.putstr_yx(app.pl, mid + 10, r.x + 2, fmt.tprintf("pending:  %v", msg.pending))
+		reset_fg(app.pl)
+	}
 }
 
 @(private)

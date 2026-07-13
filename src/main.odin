@@ -140,6 +140,7 @@ App :: struct {
 	modal_revoke:        bool,
 	show_chat_info:      bool,
 	notifications: [dynamic]Notification,
+	splash_shown: bool,
 }
 
 main :: proc() {
@@ -1194,6 +1195,18 @@ draw :: proc(app: ^App) {
 		draw_auth(app, rows, cols)
 		return
 	}
+
+	if len(app.chats) > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
+	show_splash := len(app.chats) == 0 || app.active_idx < 0 || !app.chats[app.active_idx].loaded
+	// Splash screen while chats are loading
+	if !app.splash_shown && show_splash {
+		set_fg(app.pl, CYAN)
+		nc.putstr_yx(app.pl, rows / 2 - 1, cols / 2 - 15, "Loading chats and messages...")
+		reset_fg(app.pl)
+		draw_notifications(app, cols)
+		return
+	}
+	app.splash_shown = true
 
 	lo: LayoutBuilder
 	layout_begin(&lo, .Horizontal, Rect{0, 1, cols, rows - 1})

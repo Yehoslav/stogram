@@ -34,6 +34,18 @@ get_int :: proc(obj: json.Object, key: string) -> (i64, bool) {
 	return 0, false
 }
 
+get_double :: proc(obj: json.Object, key: string) -> (f64, bool) {
+	val, found := obj[key]
+	if !found {return 0, false}
+	#partial switch v in val {
+	case json.Float:
+		return f64(v), true
+	case json.Integer:
+		return f64(v), true
+	}
+	return 0, false
+}
+
 get_bool :: proc(obj: json.Object, key: string) -> (bool, bool) {
 	val, found := obj[key]
 	if !found {return false, false}

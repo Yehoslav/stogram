@@ -39,6 +39,41 @@ ChatInfo :: struct {
 	unread_count:             i64,
 }
 
+MediaType :: enum {
+	Text,
+	Photo,
+	Video,
+	VideoNote,
+	Audio,
+	VoiceNote,
+	Document,
+	Animation,
+	Location,
+	Contact,
+	Poll,
+	Dice,
+	Game,
+	Sticker,
+	Other,
+}
+
+destroy_message :: proc(msg: ^MessageInfo) {
+	delete(msg.content)
+	delete(msg.file_local_path)
+	delete(msg.caption)
+	delete(msg.forward_from_name)
+}
+
+destroy_chat :: proc(chat: ^ChatInfo) {
+	delete(chat.title)
+	if chat.messages != nil {
+		for &m in chat.messages {
+			destroy_message(&m)
+		}
+		delete(chat.messages^)
+	}
+}
+
 MessageInfo :: struct {
 	id:              i64,
 	chat_id:         i64,
@@ -48,9 +83,10 @@ MessageInfo :: struct {
 	outgoing:        bool,
 	sender_is_user:  bool,
 	reply_to_msg_id: i64,
-	is_sticker:      bool,
+	media_type:      MediaType,
 	file_id:         i32,
 	file_local_path: string,
+	caption:         string,
 	pending:         bool,
 	edited:          bool,
 	forwarded:       bool,
@@ -109,6 +145,12 @@ FrameLayout :: struct {
 	chat_info: Rect,
 }
 
+ModalType :: enum {
+	None,
+	Delete,
+	Download,
+}
+
 App :: struct {
 	ncs:                 ^nc.Notcurses,
 	pl:                  ^nc.Plane,
@@ -134,6 +176,7 @@ App :: struct {
 	editor_chat_id:      i64,
 	editor_initial_text: string,
 	editor_name:         string,
+	modal_type:          ModalType,
 	modal_active:        bool,
 	modal_chat_id:       i64,
 	modal_msg_id:        i64,
@@ -464,6 +507,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		error_msg, _ := tdlib.get_error_message(obj)
 		for i in 0 ..< len(ci.messages) {
 			if ci.messages[i].id == old_id {
+				destroy_message(&ci.messages[i])
 				ordered_remove(ci.messages, i)
 				if ci.msg_cursor_id == old_id {
 					ci.msg_cursor_id = 0
@@ -486,16 +530,23 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if ci.messages[i].id == msg_id {
 				content_obj, ok := tdlib.get_object(obj, "new_content")
 				if !ok {break}
-				ct, _ := tdlib.get_type(content_obj)
-				switch ct {
-				case "messageText":
-					if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
-						if text, ok := tdlib.get_string(text_obj, "text"); ok {
-							ci.messages[i].content = strings.clone(text)
-						}
-					}
-				case:
-					ci.messages[i].content = fmt.aprintf("[%s]", ct)
+				parsed := parse_message_content(content_obj)
+				delete(ci.messages[i].content)
+				ci.messages[i].content = strings.clone(parsed.content_str)
+				ci.messages[i].media_type = parsed.media_type
+				if parsed.file_id != 0 {
+					ci.messages[i].file_id = parsed.file_id
+				}
+				if parsed.file_local_path != "" {
+					delete(ci.messages[i].file_local_path)
+					ci.messages[i].file_local_path = strings.clone(parsed.file_local_path)
+				}
+				if parsed.caption != "" {
+					delete(ci.messages[i].caption)
+					ci.messages[i].caption = strings.clone(parsed.caption)
+				}
+				if parsed.file_local_path == "" && parsed.file_id != 0 {
+					tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
 				}
 				ci.messages[i].edited = true
 				break
@@ -513,6 +564,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				deleted := false
 				for j := len(ci.messages) - 1; j >= 0; j -= 1 {
 					if ci.messages[j].id == msg_id {
+						destroy_message(&ci.messages[j])
 						ordered_remove(ci.messages, j)
 						if ci.msg_cursor_id == msg_id {
 							ci.msg_cursor_id = 0
@@ -536,7 +588,8 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					ci := &app.chats[app.active_idx]
 					for i in 0 ..< len(ci.messages) {
 						if ci.messages[i].file_id == i32(fid) {
-							ci.messages[i].file_local_path = path
+							delete(ci.messages[i].file_local_path)
+							ci.messages[i].file_local_path = strings.clone(path)
 							break
 						}
 					}
@@ -663,6 +716,207 @@ update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
 	sort_chats(app.chats)
 }
 
+extract_file_from_obj :: proc(obj: json.Object, sub_key: string) -> (file_id: i32, path: string) {
+	target: json.Object
+	if len(sub_key) > 0 {
+		sub, ok := tdlib.get_object(obj, sub_key)
+		if !ok {return}
+		target = sub
+	} else {
+		target = obj
+	}
+	if fid, _ := tdlib.get_int(target, "id"); fid != 0 {
+		file_id = i32(fid)
+	}
+	if loc, ok := tdlib.get_object(target, "local"); ok {
+		path, _ = tdlib.get_string(loc, "path")
+	}
+	return
+}
+
+extract_caption :: proc(content_obj: json.Object) -> string {
+	if cap_obj, ok := tdlib.get_object(content_obj, "caption"); ok {
+		if t, ok := tdlib.get_string(cap_obj, "text"); ok && t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+ParsedContent :: struct {
+	content_str:    string,
+	media_type:     MediaType,
+	file_id:        i32,
+	file_local_path: string,
+	caption:        string,
+}
+
+parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
+	result: ParsedContent
+	ct, _ := tdlib.get_type(content_obj)
+	switch ct {
+	case "messageText":
+		if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
+			if text, ok := tdlib.get_string(text_obj, "text"); ok {
+				result.content_str = text
+			}
+		}
+	case "messageSticker":
+		result.media_type = .Sticker
+		if sticker_obj, ok := tdlib.get_object(content_obj, "sticker"); ok {
+			if emoji, ok := tdlib.get_string(sticker_obj, "emoji"); ok {
+				result.content_str = emoji
+			} else {
+				result.content_str = "🖼️"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(sticker_obj, "sticker")
+		}
+	case "messagePhoto":
+		result.media_type = .Photo
+		if photo_obj, ok := tdlib.get_object(content_obj, "photo"); ok {
+			if sizes_arr, ok := tdlib.get_array(photo_obj, "sizes"); ok {
+				for i := len(sizes_arr) - 1; i >= 0; i -= 1 {
+					if sz, ok := sizes_arr[i].(json.Object); ok {
+						if sz_file, ok := tdlib.get_object(sz, "photo"); ok {
+							result.file_id, result.file_local_path = extract_file_from_obj(sz_file, "")
+							if result.file_id != 0 {break}
+						}
+					}
+				}
+			}
+		}
+		result.caption = extract_caption(content_obj)
+		result.content_str = "[Photo]"
+		if result.caption != "" {result.content_str = fmt.tprintf("[Photo] %s", result.caption)}
+	case "messageVideo":
+		result.media_type = .Video
+		if video_obj, ok := tdlib.get_object(content_obj, "video"); ok {
+			if dur, _ := tdlib.get_int(video_obj, "duration"); dur > 0 {
+				mins := dur / 60
+				secs := dur % 60
+				result.content_str = fmt.tprintf("[Video %d:%02d]", mins, secs)
+			} else {
+				result.content_str = "[Video]"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(video_obj, "video")
+		}
+		result.caption = extract_caption(content_obj)
+		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+	case "messageVideoNote":
+		result.media_type = .VideoNote
+		if vn_obj, ok := tdlib.get_object(content_obj, "video_note"); ok {
+			if dur, _ := tdlib.get_int(vn_obj, "duration"); dur > 0 {
+				mins := dur / 60
+				secs := dur % 60
+				result.content_str = fmt.tprintf("[Video Note %d:%02d]", mins, secs)
+			} else {
+				result.content_str = "[Video Note]"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "video")
+		}
+	case "messageAudio":
+		result.media_type = .Audio
+		if audio_obj, ok := tdlib.get_object(content_obj, "audio"); ok {
+			title, _ := tdlib.get_string(audio_obj, "title")
+			performer, _ := tdlib.get_string(audio_obj, "performer")
+			if title != "" && performer != "" {
+				result.content_str = fmt.tprintf("[Audio: %s — %s]", performer, title)
+			} else if title != "" {
+				result.content_str = fmt.tprintf("[Audio: %s]", title)
+			} else {
+				result.content_str = "[Audio]"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(audio_obj, "audio")
+		}
+		result.caption = extract_caption(content_obj)
+		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+	case "messageVoiceNote":
+		result.media_type = .VoiceNote
+		if vn_obj, ok := tdlib.get_object(content_obj, "voice_note"); ok {
+			if dur, _ := tdlib.get_int(vn_obj, "duration"); dur > 0 {
+				mins := dur / 60
+				secs := dur % 60
+				result.content_str = fmt.tprintf("[Voice %d:%02d]", mins, secs)
+			} else {
+				result.content_str = "[Voice]"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "voice")
+		}
+		result.caption = extract_caption(content_obj)
+		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+	case "messageDocument":
+		result.media_type = .Document
+		if doc_obj, ok := tdlib.get_object(content_obj, "document"); ok {
+			if fn, ok := tdlib.get_string(doc_obj, "file_name"); ok && fn != "" {
+				result.content_str = fmt.tprintf("[Document: %s]", fn)
+			} else {
+				result.content_str = "[Document]"
+			}
+			result.file_id, result.file_local_path = extract_file_from_obj(doc_obj, "document")
+		}
+		result.caption = extract_caption(content_obj)
+		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+	case "messageAnimation":
+		result.media_type = .Animation
+		if anim_obj, ok := tdlib.get_object(content_obj, "animation"); ok {
+			result.content_str = "[GIF]"
+			result.file_id, result.file_local_path = extract_file_from_obj(anim_obj, "animation")
+		}
+		result.caption = extract_caption(content_obj)
+		if result.caption != "" {result.content_str = fmt.tprintf("[GIF] %s", result.caption)}
+	case "messageLocation":
+		result.media_type = .Location
+		if loc_obj, ok := tdlib.get_object(content_obj, "location"); ok {
+			lat, _ := tdlib.get_double(loc_obj, "latitude")
+			lng, _ := tdlib.get_double(loc_obj, "longitude")
+			result.content_str = fmt.tprintf("[📍 %.4f, %.4f]", lat, lng)
+		}
+	case "messageContact":
+		result.media_type = .Contact
+		if contact_obj, ok := tdlib.get_object(content_obj, "contact"); ok {
+			first, _ := tdlib.get_string(contact_obj, "first_name")
+			last, _ := tdlib.get_string(contact_obj, "last_name")
+			name := first
+			if last != "" {name = fmt.tprintf("%s %s", first, last)}
+			result.content_str = fmt.tprintf("[Contact: %s]", name)
+		}
+	case "messagePoll":
+		result.media_type = .Poll
+		if poll_obj, ok := tdlib.get_object(content_obj, "poll"); ok {
+			if q_obj, ok := tdlib.get_object(poll_obj, "question"); ok {
+				if q, ok := tdlib.get_string(q_obj, "text"); ok && q != "" {
+					result.content_str = fmt.tprintf("[Poll: %s]", q)
+				} else {
+					result.content_str = "[Poll]"
+				}
+			} else {
+				result.content_str = "[Poll]"
+			}
+		}
+	case "messageDice":
+		result.media_type = .Dice
+		if emoji, ok := tdlib.get_string(content_obj, "emoji"); ok {
+			if val, _ := tdlib.get_int(content_obj, "value"); val > 0 {
+				result.content_str = fmt.tprintf("%s %d", emoji, val)
+			} else {
+				result.content_str = emoji
+			}
+		}
+	case "messageGame":
+		result.media_type = .Game
+		if game_obj, ok := tdlib.get_object(content_obj, "game"); ok {
+			if title, ok := tdlib.get_string(game_obj, "title"); ok && title != "" {
+				result.content_str = fmt.tprintf("[Game: %s]", title)
+			} else {
+				result.content_str = "[Game]"
+			}
+		}
+	case:
+		result.content_str = fmt.aprintf("[%s]", ct)
+	}
+	return result
+}
+
 add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false) {
 	chat_id, _ := tdlib.get_int(msg, "chat_id")
 	if chat_id != app.active_chat || app.active_idx < 0 do return
@@ -692,41 +946,11 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		}
 	}
 
-	content_str := ""
-	file_id: i32 = 0
-	file_local_path := ""
-	is_sticker := false
+	parsed: ParsedContent
 	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
-		ct, _ := tdlib.get_type(content_obj)
-		switch ct {
-		case "messageText":
-			if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
-				if text, ok := tdlib.get_string(text_obj, "text"); ok {
-					content_str = text
-				}
-			}
-		case "messageSticker":
-			is_sticker = true
-			if sticker_obj, ok := tdlib.get_object(content_obj, "sticker"); ok {
-				if emoji, ok := tdlib.get_string(sticker_obj, "emoji"); ok {
-					content_str = emoji
-				} else {
-					content_str = "🖼️"
-				}
-				if file_obj, ok := tdlib.get_object(sticker_obj, "sticker"); ok {
-					fid, _ := tdlib.get_int(file_obj, "id")
-					file_id = i32(fid)
-					if local_obj, ok := tdlib.get_object(file_obj, "local"); ok {
-						path, _ := tdlib.get_string(local_obj, "path")
-						file_local_path = path
-					}
-				}
-				if file_local_path == "" && file_id != 0 {
-					tdlib.send(&app.td, tdlib.download_file(file_id))
-				}
-			}
-		case:
-			content_str = fmt.aprintf("[%s]", ct)
+		parsed = parse_message_content(content_obj)
+		if parsed.file_local_path == "" && parsed.file_id != 0 {
+			tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
 		}
 	}
 
@@ -776,18 +1000,19 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		id                = id,
 		chat_id           = chat_id,
 		sender_id         = sender_id,
-		content           = content_str,
+		content           = strings.clone(parsed.content_str),
 		date              = date,
 		outgoing          = outgoing,
 		sender_is_user    = sender_is_user,
 		reply_to_msg_id   = reply_to_msg_id,
-		is_sticker        = is_sticker,
-		file_id           = file_id,
-		file_local_path   = file_local_path,
+		media_type        = parsed.media_type,
+		file_id           = parsed.file_id,
+		file_local_path   = strings.clone(parsed.file_local_path),
+		caption           = strings.clone(parsed.caption),
 		pending           = id < 0,
 		edited            = edited,
 		forwarded         = forwarded,
-		forward_from_name = forward_from_name,
+		forward_from_name = strings.clone(forward_from_name),
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
@@ -867,6 +1092,35 @@ launch_editor :: proc(app: ^App) {
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
 	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
+}
+
+launch_media :: proc(app: ^App, msg: ^MessageInfo) {
+	if msg.file_local_path == "" {
+		push_notification(app, "File not downloaded yet")
+		return
+	}
+	if !os.exists(msg.file_local_path) {
+		push_notification(app, "File not found on disk")
+		return
+	}
+	args: [dynamic]string
+	defer delete(args)
+	#partial switch msg.media_type {
+	case .Photo, .Sticker:
+		append(&args, "nsxiv")
+	case .Video, .VideoNote, .Audio, .VoiceNote, .Animation:
+		append(&args, "mpv", "--loop-file")
+	case .Document:
+		append(&args, "xdg-open")
+	case:
+		push_notification(app, "Cannot open this media type")
+		return
+	}
+	append(&args, msg.file_local_path)
+	_, err := os.process_start(os.Process_Desc{command = args[:]})
+	if err != nil {
+		push_notification(app, fmt.tprintf("Failed to open media: %s", os.error_string(err)))
+	}
 }
 
 update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
@@ -985,6 +1239,22 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			mark_cursor_seen(app, ci)
 		}
 		return true
+	case nc.NCKEY_ENTER, 10, 13:
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			msg := &ci.messages[cursor_idx]
+			if msg.media_type != .Text && msg.media_type != .Other {
+				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+					app.modal_active = true
+					app.modal_type = .Download
+					app.modal_chat_id = app.active_chat
+					app.modal_msg_id = msg.id
+				} else {
+					launch_media(app, msg)
+				}
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -1033,6 +1303,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 				app.modal_active = true
+				app.modal_type = .Delete
 				app.modal_chat_id = app.active_chat
 				app.modal_msg_id = ci.messages[cursor_idx].id
 				app.modal_revoke = true
@@ -1043,26 +1314,48 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	if app.modal_active {
 		if key == 27 || key == 'n' {app.modal_active = false; return}
-		if key == 't' {app.modal_revoke = !app.modal_revoke; return}
+		if app.modal_type == .Delete && key == 't' {app.modal_revoke = !app.modal_revoke; return}
 		if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
-			tdlib.send(
-				&app.td,
-				tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),
-			)
-			app.modal_active = false
-			if app.active_chat == app.modal_chat_id && app.active_idx >= 0 {
-				ci := &app.chats[app.active_idx]
-				for i in 0 ..< len(ci.messages) {
-					if ci.messages[i].id == app.modal_msg_id {
-						ordered_remove(ci.messages, i)
-						if ci.msg_cursor_id == app.modal_msg_id {
-							ci.msg_cursor_id = 0
+			#partial switch app.modal_type {
+			case .Delete:
+				tdlib.send(
+					&app.td,
+					tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),
+				)
+				app.modal_active = false
+				if app.active_chat == app.modal_chat_id && app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for i in 0 ..< len(ci.messages) {
+						if ci.messages[i].id == app.modal_msg_id {
+							destroy_message(&ci.messages[i])
+							ordered_remove(ci.messages, i)
+							if ci.msg_cursor_id == app.modal_msg_id {
+								ci.msg_cursor_id = 0
+							}
+							break
 						}
-						break
 					}
 				}
+				push_notification(app, "Message deleted")
+			case .Download:
+				if app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for i in 0 ..< len(ci.messages) {
+						if ci.messages[i].id == app.modal_msg_id {
+							msg := &ci.messages[i]
+							if msg.file_id != 0 {
+								tdlib.send(&app.td, tdlib.download_file(msg.file_id))
+								push_notification(app, "Downloading...")
+							}
+							break
+						}
+					}
+				}
+				app.modal_active = false
+			case:
+				app.modal_active = false
 			}
-			push_notification(app, "Message deleted")
+			return
 		}
 		return
 	}
@@ -1142,7 +1435,12 @@ draw_auth :: proc(app: ^App, rows: int, cols: int) {
 draw_modal :: proc(app: ^App, rows: int, cols: int) {
 	if !app.modal_active {return}
 	W :: 36
-	H :: 7
+	H: int
+	if app.modal_type == .Download {
+		H = 6
+	} else {
+		H = 7
+	}
 	x := cols / 2 - W / 2
 	y := rows / 2 - H / 2
 
@@ -1161,19 +1459,36 @@ draw_modal :: proc(app: ^App, rows: int, cols: int) {
 	}
 	reset_fg(app.pl)
 
-	set_fg(app.pl, CYAN)
-	nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
-	reset_fg(app.pl)
+	#partial switch app.modal_type {
+	case .Delete:
+		set_fg(app.pl, CYAN)
+		nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
+		reset_fg(app.pl)
 
-	check := " "
-	if app.modal_revoke {check = "✓"}
-	set_fg(app.pl, GRAY_LIGHT)
-	nc.putstr_yx(app.pl, y + 3, x + 2, fmt.tprintf("[%s] Delete for everyone", check))
-	reset_fg(app.pl)
+		check := " "
+		if app.modal_revoke {check = "✓"}
+		set_fg(app.pl, GRAY_LIGHT)
+		nc.putstr_yx(app.pl, y + 3, x + 2, fmt.tprintf("[%s] Delete for everyone", check))
+		reset_fg(app.pl)
 
-	set_fg(app.pl, GRAY_DIM)
-	nc.putstr_yx(app.pl, y + 5, x + 2, "y=yes  n=no  t=toggle")
-	reset_fg(app.pl)
+		set_fg(app.pl, GRAY_DIM)
+		nc.putstr_yx(app.pl, y + 5, x + 2, "y=yes  n=no  t=toggle")
+		reset_fg(app.pl)
+	case .Download:
+		set_fg(app.pl, CYAN)
+		nc.putstr_yx(app.pl, y + 1, x + 2, "Download this file?")
+		reset_fg(app.pl)
+
+		set_fg(app.pl, GRAY_LIGHT)
+		nc.putstr_yx(app.pl, y + 3, x + 2, "[y] Download   [n] Cancel")
+		reset_fg(app.pl)
+
+		set_fg(app.pl, GRAY_DIM)
+		nc.putstr_yx(app.pl, y + 4, x + 2, "y=yes  n=no")
+		reset_fg(app.pl)
+	case:
+		{}
+	}
 	reset_bg(app.pl)
 }
 
@@ -1403,7 +1718,7 @@ build_display_rows :: proc(
 			)
 		}
 
-		if msg.is_sticker {
+		if msg.media_type == .Sticker {
 			emoji := msg.content
 			if emoji == "" {emoji = "🖼️"}
 			for ri in 1 ..= NCSTICKER_ROWS {
@@ -1427,6 +1742,11 @@ build_display_rows :: proc(
 		} else {
 			txt := msg.content
 			if txt == "" {txt = "[non-text message]"}
+			if msg.media_type != .Text && msg.media_type != .Other {
+				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+					txt = fmt.tprintf("⬇ %s", txt)
+				}
+			}
 
 			wrapped := wrap_text(txt, content_w - 2)
 

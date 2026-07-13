@@ -186,6 +186,25 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Sticker rendering via ncvisual + ffmpeg (WebP), with pixel-aware fallback (`NCBLIT_PIXEL` or `NCBLIT_DEFAULT`)
 - External editor: press `E` in Messages pane → spawns `$TERMINAL -e $EDITOR` with temp file, shows "Waiting for editor...", polls with `os.process_wait(proc, 0)`, reads back content into input buffer on completion
 - Build flag: `-ignore-unknown-attributes` for odin dev-2026-06 compatibility
+- `ModalType` enum (`.Delete`, `.Download`) for generalized modal dialogs
+- Download status indicator: `⬇` prefix for media files not yet downloaded on disk
+- Download confirmation modal: Enter on not-yet-downloaded media shows "Download this file?" dialog (y/n)
+- Download trigger: confirming modal sends `download_file` to TDLib, push notification "Downloading..."
+- `ParsedContent` struct + `parse_message_content` proc: unified content parsing for both `add_message_from_json` and `updateMessageContent`
+- `MediaType` enum covering all message types (Text, Photo, Video, Audio, etc.)
+- `launch_media` proc: spawns nsxiv/mpv/xdg-open based on media type
+- `extract_file_from_obj` with empty sub_key for direct file objects
+- `get_double` helper for JSON float extraction
+- All media types parsed: photo, video, video note, audio, voice note, document, animation, location, contact, poll, dice, game
+- `ViewMessages` request for marking messages as seen
+- Status columns in message display: rightmost = seen mark (◆/✓), penultimate = edit mark (✎)
+- Online dot for private chats, per-chat online indicator in chat list
+- Forwarded message headers (`↻ Forwarded from Name`), break groups
+- `Ctrl+R` refreshes chat info (getChat), shows notification
+- Splash screen "Loading chats and messages..." until first chat loaded
+- Removed unconditional `setTdlibParameters` from startup
+- `updateMessageContent` handler now uses `parse_message_content` instead of catch-all
+- Memory management: `destroy_message`/`destroy_chat` procs, cloned all string fields (`content`, `file_local_path`, `caption`, `forward_from_name`) in `add_message_from_json`, free-before-overwrite in `updateMessageContent` and file download handler, `destroy_message` before every `ordered_remove`
 
 ### In Progress
 - (none)

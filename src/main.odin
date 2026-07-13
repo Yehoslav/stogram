@@ -7,6 +7,7 @@ import "core:log"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "core:mem"
 
 import nc "notcurses"
 import "tdlib"
@@ -30,7 +31,7 @@ ChatInfo :: struct {
 	title:                    string,
 	order:                    i64,
 	user_id:                  i64,
-	messages:                 ^[dynamic]MessageInfo,
+	messages:                 [dynamic]MessageInfo,
 	msg_cursor_id:            i64,
 	msg_scroll:               int,
 	loaded:                   bool,
@@ -70,7 +71,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		for &m in chat.messages {
 			destroy_message(&m)
 		}
-		delete(chat.messages^)
+		delete(chat.messages)
 	}
 }
 
@@ -163,13 +164,13 @@ App :: struct {
 	info_buf:            strings.Builder,
 	status_buf:          strings.Builder,
 	phone:               string,
-	chats:               ^[dynamic]ChatInfo,
+	chats:               [dynamic]ChatInfo,
 	chat_sel:            int,
 	chat_scroll:         int,
 	active_idx:          int,
 	active_chat:         i64,
 	users:               map[i64]UserInfo,
-	sticker_planes:      ^[dynamic]rawptr,
+	sticker_planes:      [dynamic]rawptr,
 	editor_waiting:      bool,
 	editor_proc:         os.Process,
 	editor_path:         string,
@@ -195,6 +196,22 @@ main :: proc() {
 	context.logger = _logger
 	defer if log_err == nil do log.destroy_file_logger(context.logger)
 
+	when ODIN_DEBUG {
+		track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track,	context.allocator)
+		context.allocator =	mem.tracking_allocator(&track)
+
+		defer {
+			if len(track.allocation_map) > 0 {
+				log.infof("=== %v	allocations	not	freed: ===\n", len(track.allocation_map))
+				for	_, entry in	track.allocation_map {
+					log.infof("- %v bytes	@ %v\n", entry.size, entry.location)
+				}
+			}
+			mem.tracking_allocator_destroy(&track)
+		}
+	}
+
 	ncs, ok := nc.init()
 	if !ok {
 		fmt.eprintln("ERROR: failed to initialize notcurses")
@@ -217,16 +234,31 @@ main :: proc() {
 		td             = td,
 		auth_step      = .Init,
 		focus          = .Auth,
-		chats          = new([dynamic]ChatInfo),
+		chats          = make([dynamic]ChatInfo),
 		active_idx     = -1,
 		users          = make(map[i64]UserInfo),
-		sticker_planes = new([dynamic]rawptr),
+		sticker_planes = make([dynamic]rawptr),
 	}
 	input_box_init(&app.input_box)
-
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
 	strings.builder_init_len_cap(&app.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.prompt_buf, 0, 256)
+
+	defer {
+		for &chat in &app.chats do destroy_chat(&chat)
+		delete(app.chats)
+		for p in app.sticker_planes {
+			nc.plane_destroy(cast(^nc.Plane)p)
+		}
+		delete(app.sticker_planes)
+		for _, user in app.users do delete(user.display_name)
+		delete(app.users)
+		strings.builder_destroy(&app.status_buf)
+		strings.builder_destroy(&app.info_buf)
+		strings.builder_destroy(&app.prompt_buf)
+		delete(app.input_box.text)
+	}
+
 
 	app.auth_step = .WaitTdlibParams
 
@@ -307,6 +339,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 			}
 			if end_idx > start_idx {
 				sb: strings.Builder
+				defer strings.builder_destroy(&sb)
 				for i := start_idx + MARKER_LEN; i < end_idx; i += 1 {
 					r := key_buf[i]
 					if r == nc.NCKEY_ENTER {
@@ -508,7 +541,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		for i in 0 ..< len(ci.messages) {
 			if ci.messages[i].id == old_id {
 				destroy_message(&ci.messages[i])
-				ordered_remove(ci.messages, i)
+				ordered_remove(&ci.messages, i)
 				if ci.msg_cursor_id == old_id {
 					ci.msg_cursor_id = 0
 				}
@@ -565,7 +598,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				for j := len(ci.messages) - 1; j >= 0; j -= 1 {
 					if ci.messages[j].id == msg_id {
 						destroy_message(&ci.messages[j])
-						ordered_remove(ci.messages, j)
+						ordered_remove(&ci.messages, j)
 						if ci.msg_cursor_id == msg_id {
 							ci.msg_cursor_id = 0
 						}
@@ -691,9 +724,9 @@ add_chat_from_update :: proc(app: ^App, chat: json.Object) {
 		title   = strings.clone(title),
 		order   = 0,
 		user_id = user_id,
-		messages = new([dynamic]MessageInfo),
+		messages = make([dynamic]MessageInfo),
 	}
-	append(app.chats, info)
+	append(&app.chats, info)
 }
 
 update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
@@ -713,7 +746,7 @@ update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
 		}
 	}
 
-	sort_chats(app.chats)
+	sort_chats(&app.chats)
 }
 
 extract_file_from_obj :: proc(obj: json.Object, sub_key: string) -> (file_id: i32, path: string) {
@@ -1018,9 +1051,9 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, prepend: bool = false
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
 	}
 	if prepend {
-		inject_at(ci.messages, 0, info)
+		inject_at(&ci.messages, 0, info)
 	} else {
-		append(ci.messages, info)
+		append(&ci.messages, info)
 	}
 }
 
@@ -1034,7 +1067,7 @@ load_messages :: proc(app: ^App, obj: json.Object) {
 	msgs_arr, arr_ok := tdlib.get_array(obj, "messages")
 	if !arr_ok do return
 
-	clear(ci.messages)
+	clear(&ci.messages)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
 		if !obj_ok do continue
@@ -1328,7 +1361,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 					for i in 0 ..< len(ci.messages) {
 						if ci.messages[i].id == app.modal_msg_id {
 							destroy_message(&ci.messages[i])
-							ordered_remove(ci.messages, i)
+							ordered_remove(&ci.messages, i)
 							if ci.msg_cursor_id == app.modal_msg_id {
 								ci.msg_cursor_id = 0
 							}
@@ -1686,7 +1719,7 @@ build_display_rows :: proc(
 				&disp_rows,
 				DisplayRow {
 					text      = header_text,
-					curs      = false,
+					curs      = midx == cursor_idx,
 					head      = true,
 					mine      = msg.outgoing,
 					forwarded = msg.forwarded,
@@ -1710,7 +1743,7 @@ build_display_rows :: proc(
 				&disp_rows,
 				DisplayRow {
 					text = fmt.tprintf("│  ↳%s: %s", reply_who, reply_snippet),
-					curs = false,
+					curs = midx == cursor_idx,
 					mine = msg.outgoing,
 					reply = true,
 					msg_idx = int(midx),
@@ -1797,7 +1830,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	for p in app.sticker_planes {
 		nc.plane_destroy(cast(^nc.Plane)p)
 	}
-	clear(app.sticker_planes)
+	clear(&app.sticker_planes)
 
 	msg_x := r.x
 	avail_w := r.w
@@ -1849,6 +1882,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	if content_w < 1 {content_w = 1}
 
 	disp_rows := build_display_rows(app, ci, content_w)
+	defer delete(disp_rows)
 	if len(disp_rows) == 0 {return}
 
 	sv: ScrollView
@@ -1891,7 +1925,8 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	DrawStickerJob :: struct {
 		y, midx: int,
 	}
-	StickerJobs: [dynamic]DrawStickerJob
+	sticker_jobs := make([dynamic]DrawStickerJob)
+	defer delete(sticker_jobs)
 	for ri in 0 ..< len(disp_rows) {
 		if y := scroll_item(&sv, 1); y >= 0 {
 			row := disp_rows[ri]
@@ -1908,6 +1943,9 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				n += 1
 			}
 
+			if row.curs {
+				set_bg(app.pl, CURSOR_BG)
+			}
 			if row.reply {
 				if row.mine {
 					set_fg(app.pl, OUT_REPLY)
@@ -1937,21 +1975,14 @@ draw_messages :: proc(app: ^App, r: Rect) {
 			}
 
 			if row.curs {
-				set_bg(app.pl, CURSOR_BG)
 				nc.putstr_yx(app.pl, ty, msg_x, fmt.tprintf("%*s", avail_w, " "))
-				nc.putstr_yx(app.pl, ty, msg_x, clipped)
-				reset_bg(app.pl)
-			} else {
-				nc.putstr_yx(app.pl, ty, msg_x, clipped)
 			}
+			nc.putstr_yx(app.pl, ty, msg_x, clipped)
 
 			// Draw status marks in dedicated right columns
 			if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
 				edit_x := msg_x + avail_w - 2
 				seen_x := msg_x + avail_w - 1
-				if row.curs {
-					set_bg(app.pl, CURSOR_BG)
-				}
 				if len(row.edited_mark) > 0 {
 					set_fg(app.pl, EDITED_TEXT)
 					nc.putstr_yx(app.pl, ty, edit_x, row.edited_mark)
@@ -1966,14 +1997,14 @@ draw_messages :: proc(app: ^App, r: Rect) {
 					}
 					nc.putstr_yx(app.pl, ty, seen_x, row.seen_mark)
 				}
-				if row.curs {
-					reset_bg(app.pl)
-				}
 				reset_fg(app.pl)
+			}
+			if row.curs {
+				reset_bg(app.pl)
 			}
 
 			if row.sticker == 1 {
-				append(&StickerJobs, DrawStickerJob{ty, row.msg_idx})
+				append(&sticker_jobs, DrawStickerJob{ty, row.msg_idx})
 			}
 		}
 	}
@@ -1981,7 +2012,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	// Render stickers
 	has_pixel := nc.can_pixel(app.ncs)
 
-	for job in StickerJobs {
+	for job in sticker_jobs {
 		if job.y + 1 + NCSTICKER_ROWS > r.y + r.h {continue}
 		msg := &msgs[job.midx]
 		if msg.file_local_path == "" {continue}
@@ -2015,7 +2046,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				}
 			}
 			nc.visual_blit(app.ncs, v, &vopts)
-			append(app.sticker_planes, rawptr(child))
+			append(&app.sticker_planes, rawptr(child))
 		}
 		nc.visual_destroy(v)
 	}

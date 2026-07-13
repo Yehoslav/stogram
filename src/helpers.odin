@@ -20,8 +20,9 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	}
 }
 
-wrap_text :: proc(text: string, max_w: int) -> [dynamic]string {
-	lines: [dynamic]string
+wrap_text :: proc(text: string, max_w: int, allocator:=context.temp_allocator) -> [dynamic]string {
+	context.allocator = allocator
+	lines := make([dynamic]string)
 	if max_w < 1 {append(&lines, text); return lines}
 
 	rest := text
@@ -112,7 +113,7 @@ get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
 	return 0
 }
 
-find_msg_by_id :: proc(msgs: ^[dynamic]MessageInfo, id: i64) -> ^MessageInfo {
+find_msg_by_id :: proc(msgs: [dynamic]MessageInfo, id: i64) -> ^MessageInfo {
 	for i in 0 ..< len(msgs) {
 		if msgs[i].id == id {return &msgs[i]}
 	}

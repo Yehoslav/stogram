@@ -24,6 +24,7 @@ send :: proc(cl: ^Client, req: any) {
 		log.errorf("tdlib send marshal: %v", err)
 		return
 	}
+	defer delete(data)
 	c_str := strings.clone_to_cstring(string(data))
 	_client_send(cl.handle, c_str)
 	delete(c_str)
@@ -35,7 +36,9 @@ receive :: proc(cl: ^Client, timeout_secs: f64) -> (json.Value, bool) {
 		return nil, false
 	}
 	data := string(c_str)
-	val, err := json.parse(transmute([]u8)data)
+	val: json.Value
+	err: json.Error
+	val, err = json.parse(transmute([]u8)data, allocator=context.temp_allocator)
 	if err != nil {
 		log.errorf("tdlib receive parse: %v", err)
 		return nil, false
@@ -49,15 +52,18 @@ execute :: proc(cl: ^Client, req: any) -> (json.Value, bool) {
 		log.errorf("tdlib execute marshal: %v", marshal_err)
 		return nil, false
 	}
+	defer delete(data)
 	req_cstr := strings.clone_to_cstring(string(data))
 	defer delete(req_cstr)
 	c_str := _client_execute(cl.handle, req_cstr)
 	if c_str == nil {
 		return nil, false
 	}
-	val, parse_err := json.parse(transmute([]u8)string(c_str))
-	if parse_err != nil {
-		log.errorf("tdlib execute parse: %v", parse_err)
+	val: json.Value
+	err: json.Error
+	val, err = json.parse(transmute([]u8)string(c_str), allocator=context.temp_allocator)
+	if err != nil {
+		log.errorf("tdlib execute parse: %v", err)
 		return nil, false
 	}
 	return val, true

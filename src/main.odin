@@ -90,9 +90,10 @@ FocusPane :: enum {
 }
 
 FrameLayout :: struct {
-	body:     Rect,
-	chats:    Rect,
-	messages: Rect,
+	body:      Rect,
+	chats:     Rect,
+	messages:  Rect,
+	chat_info: Rect,
 }
 
 App :: struct {
@@ -124,6 +125,7 @@ App :: struct {
 	modal_chat_id:       i64,
 	modal_msg_id:        i64,
 	modal_revoke:        bool,
+	show_chat_info:      bool,
 	notifications: [dynamic]Notification,
 }
 
@@ -816,6 +818,9 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'E':
 		launch_editor(app)
 		return true
+	case 'I':
+		app.show_chat_info = !app.show_chat_info
+		return true
 	case 'y':
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
@@ -1033,16 +1038,22 @@ draw :: proc(app: ^App) {
 		return
 	}
 
-	lo: Layout
+	lo: LayoutBuilder
 	layout_begin(&lo, .Horizontal, Rect{0, 1, cols, rows - 1})
-	layout_add(&lo, LayoutFixed{25})
-	layout_add(&lo, LayoutFill{})
+	layout_pane(&lo, "chats", 25)
+	layout_pane(&lo, "messages", -1)
+	if app.show_chat_info {
+		layout_pane(&lo, "chat_info", 30)
+	}
 	layout_solve(&lo)
 
 	app.fl.body = Rect{0, 1, cols, rows - 1}
-	app.fl.chats = layout_next(&lo)
-	app.fl.messages = layout_next(&lo)
-	layout_check(&lo)
+	app.fl.chats = layout_get(&lo, "chats")
+	app.fl.messages = layout_get(&lo, "messages")
+	if app.show_chat_info {
+		app.fl.chat_info = layout_get(&lo, "chat_info")
+	}
+	layout_destroy(&lo)
 
 	draw_chat_list(app, app.fl.chats)
 	if app.active_idx >= 0 {
@@ -1051,6 +1062,9 @@ draw :: proc(app: ^App) {
 		set_fg(app.pl, GRAY_DIM)
 		nc.putstr_yx(app.pl, app.fl.messages.y + app.fl.messages.h / 2, app.fl.messages.x + 4, "Select a chat")
 		reset_fg(app.pl)
+	}
+	if app.show_chat_info {
+		draw_chat_info(app, app.fl.chat_info)
 	}
 
 	draw_notifications(app, cols)
@@ -1423,6 +1437,26 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		}
 		nc.visual_destroy(v)
 	}
+}
+
+draw_chat_info :: proc(app: ^App, r: Rect) {
+	// separator along left edge
+	set_fg(app.pl, GRAY_DARK)
+	for y in r.y ..< r.y + r.h {
+		nc.putstr_yx(app.pl, y, r.x, "│")
+	}
+	reset_fg(app.pl)
+
+	set_fg(app.pl, PURPLE)
+	nc.putstr_yx(app.pl, r.y, r.x + 2, "Chat Info")
+	reset_fg(app.pl)
+
+	if app.active_idx < 0 {return}
+	ci := &app.chats[app.active_idx]
+
+	set_fg(app.pl, GRAY)
+	nc.putstr_yx(app.pl, r.y + 2, r.x + 2, fmt.tprintf("ID: %d", ci.id))
+	reset_fg(app.pl)
 }
 
 @(private)

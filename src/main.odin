@@ -8,6 +8,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "core:mem"
+import "core:slice"
 
 import nc "notcurses"
 import "tdlib"
@@ -39,6 +40,7 @@ ChatInfo :: struct {
 	last_read_inbox_msg_id:   i64,
 	unread_count:             i64,
 	loaded_all:               bool,
+	history_generation:       u64,
 }
 
 MediaType :: enum {
@@ -97,7 +99,28 @@ MessageInfo :: struct {
 }
 
 Placeholder :: struct {
-	older_id: i64,  // oldest loaded message ID above the gap
+	older_id: i64,  // anchor message at the loaded side of the gap
+	position: enum {
+		End,
+		Start,
+	}
+}
+
+HistoryMode :: enum {
+	Initial,
+	Older,
+	Newer,
+	AroundReply,
+	ReplyPrefetch,
+}
+
+HistoryRequest :: struct {
+	token:       string,
+	chat_id:     i64,
+	mode:        HistoryMode,
+	boundary_id: i64,
+	target_id:   i64,
+	generation:  u64,
 }
 
 UserInfo :: struct {
@@ -176,7 +199,7 @@ App :: struct {
 	active_idx:          int,
 	active_chat:         i64,
 	users:               map[i64]UserInfo,
-	sticker_planes:      [dynamic]rawptr,
+	sticker_planes:      [dynamic]^nc.Plane,
 	editor_waiting:      bool,
 	editor_proc:         os.Process,
 	editor_path:         string,
@@ -191,9 +214,10 @@ App :: struct {
 	show_chat_info:      bool,
 	notifications: [dynamic]Notification,
 	splash_shown: bool,
-	loading_history: bool,
-	loading_from_id: i64,
+	next_history_token: u64,
+	pending_history: map[string]HistoryRequest,
 }
+
 
 main :: proc() {
 	log_file, log_err := os.open("stogram.log", {.Write, .Create, .Trunc})
@@ -237,15 +261,16 @@ main :: proc() {
 	plane := nc.stdplane(ncs)
 
 	app := App {
-		ncs            = ncs,
-		pl             = plane,
-		td             = td,
-		auth_step      = .Init,
-		focus          = .Auth,
-		chats          = make([dynamic]ChatInfo),
-		active_idx     = -1,
-		users          = make(map[i64]UserInfo),
-		sticker_planes = make([dynamic]rawptr),
+		ncs             = ncs,
+		pl              = plane,
+		td              = td,
+		auth_step       = .Init,
+		focus           = .Auth,
+		chats           = make([dynamic]ChatInfo),
+		active_idx      = -1,
+		users           = make(map[i64]UserInfo),
+		pending_history = make(map[string]HistoryRequest),
+		sticker_planes  = make([dynamic]^nc.Plane),
 	}
 	input_box_init(&app.input_box)
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
@@ -253,14 +278,17 @@ main :: proc() {
 	strings.builder_init_len_cap(&app.prompt_buf, 0, 256)
 
 	defer {
+		stop_session()
 		for &chat in &app.chats do destroy_chat(&chat)
 		delete(app.chats)
 		for p in app.sticker_planes {
-			nc.plane_destroy(cast(^nc.Plane)p)
+			nc.plane_destroy(p)
 		}
 		delete(app.sticker_planes)
 		for _, user in app.users do delete(user.display_name)
 		delete(app.users)
+		for token, _ in app.pending_history do delete(token)
+		delete(app.pending_history)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.info_buf)
 		strings.builder_destroy(&app.prompt_buf)
@@ -269,6 +297,7 @@ main :: proc() {
 
 
 	app.auth_step = .WaitTdlibParams
+	start_session()
 
 	app_loop(&app)
 }
@@ -355,7 +384,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 					}
 					strings.write_rune(&sb, r)
 				}
-				paste_text := strings.to_string(sb)
+				paste_text := strings.clone(strings.to_string(sb), allocator=context.temp_allocator)
 
 				// Remove paste key events from msgs
 				rem_start := key_start + start_idx
@@ -459,6 +488,26 @@ handle_editor_done :: proc(app: ^App) {
 }
 
 handle_update :: proc(app: ^App, obj: json.Object) {
+	capture_frame(app, obj)
+	// History results are correlated through TDLib's application-defined @extra.
+	// This must happen before generic update/error handling because several history
+	// requests can be in flight at once.
+	if token, ok := tdlib.get_string(obj, "@extra"); ok {
+		if request, pending := app.pending_history[token]; pending {
+			_, _ = delete_key(&app.pending_history, token)
+			delete(request.token)
+			if tdlib.is_error(obj) {
+				code, _ := tdlib.get_error_code(obj)
+				message, _ := tdlib.get_error_message(obj)
+				push_notification(app, fmt.tprintf("History request failed (%d): %s", code, message))
+				log.errorf("History request failed %d: %s", code, message)
+				return
+			}
+			load_messages(app, obj, request)
+			return
+		}
+	}
+
 	if tdlib.is_error(obj) {
 		code, _ := tdlib.get_error_code(obj)
 		msg, msg_ok := tdlib.get_error_message(obj)
@@ -481,7 +530,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 	case .NewChat:
 		chat_obj, ok := tdlib.get_object(obj, "chat")
 		if !ok do return
-		add_chat_from_update(app, chat_obj)
+		add_chat_from_json(app, chat_obj)
 
 	case .ChatPosition:
 		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
@@ -574,6 +623,8 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				parsed := parse_message_content(content_obj)
 				delete(ci.messages[i].content)
 				ci.messages[i].content = strings.clone(parsed.content_str)
+
+
 				ci.messages[i].media_type = parsed.media_type
 				if parsed.file_id != 0 {
 					ci.messages[i].file_id = parsed.file_id
@@ -696,9 +747,6 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		}
 	}
 
-	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "messages" {
-		load_messages(app, obj)
-	}
 	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "chat" {
 		id, _ := tdlib.get_int(obj, "id")
 		for i in 0 ..< len(app.chats) {
@@ -713,7 +761,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 	}
 }
 
-add_chat_from_update :: proc(app: ^App, chat: json.Object) {
+add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 	id, id_ok := tdlib.get_int(chat, "id")
 	if !id_ok do return
 	title, title_ok := tdlib.get_string(chat, "title")
@@ -960,21 +1008,75 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 
 InsertMode :: enum { Append, Prepend, Sorted }
 
-add_message_from_json :: proc(app: ^App, msg: json.Object, mode: InsertMode = .Append) -> (msg_idx: int) {
-	msg_idx = -1
-	chat_id, _ := tdlib.get_int(msg, "chat_id")
+send_history_request :: proc(
+	app: ^App,
+	chat_id: i64,
+	limit: i32,
+	from_message_id: i64,
+	offset: i32,
+	mode: HistoryMode,
+	boundary_id: i64 = 0, 
+	target_id: i64 = 0,
+) {
+	app.next_history_token += 1
+	token := fmt.aprintf("history-%d", app.next_history_token)
 	ci := find_chat_by_id(app.chats, chat_id)
-	if ci == nil do return
+	if ci == nil {
+		delete(token)
+		return
+	}
+	app.pending_history[token] = HistoryRequest {
+		token       = token,
+		chat_id     = chat_id,
+		mode        = mode,
+		boundary_id = boundary_id,
+		target_id   = target_id,
+		generation  = ci.history_generation,
+	}
+	log.infof(
+		"History request token=%s chat=%d mode=%v limit=%d from=%d offset=%d",
+		token,
+		chat_id,
+		mode,
+		limit,
+		from_message_id,
+		offset,
+	)
+	tdlib.send(
+		&app.td,
+		tdlib.get_chat_history(chat_id, limit, from_message_id, offset, token),
+	)
+}
 
-	id, id_ok := tdlib.get_int(msg, "id")
+history_request_pending :: proc(
+	app: ^App,
+	chat_id: i64,
+	mode: HistoryMode,
+	boundary_id: i64 = 0,
+) -> bool {
+	for _, request in app.pending_history {
+		if request.chat_id == chat_id && request.mode == mode && request.boundary_id == boundary_id {
+			return true
+		}
+	}
+	return false
+}
+
+// parse_message_info extracts all fields from a TDLib message JSON object
+// and returns a MessageInfo. It does NOT insert into any ChatInfo.
+// Side effects: may trigger file downloads or user lookups via app.td.
+parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo, ok: bool) {
+	chat_id, _ := tdlib.get_int(msg_obj, "chat_id")
+
+	id, id_ok := tdlib.get_int(msg_obj, "id")
 	if !id_ok do return
 
-	date, _ := tdlib.get_int(msg, "date")
-	outgoing, _ := tdlib.get_bool(msg, "is_outgoing")
+	date, _ := tdlib.get_int(msg_obj, "date")
+	outgoing, _ := tdlib.get_bool(msg_obj, "is_outgoing")
 
 	sender_id: i64 = 0
 	sender_is_user := false
-	if sid_obj, ok := tdlib.get_object(msg, "sender_id"); ok {
+	if sid_obj, ok := tdlib.get_object(msg_obj, "sender_id"); ok {
 		sid, _ := tdlib.get_int(sid_obj, "user_id")
 		if sid != 0 {
 			sender_id = sid
@@ -987,25 +1089,24 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, mode: InsertMode = .A
 	}
 
 	parsed: ParsedContent
-	if content_obj, ok := tdlib.get_object(msg, "content"); ok {
+	if content_obj, ok := tdlib.get_object(msg_obj, "content"); ok {
 		parsed = parse_message_content(content_obj)
-		// TODO: Check the file size, only download if less than 5MB
 		if parsed.file_local_path == "" && parsed.file_id != 0 {
 			tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
 		}
 	}
 
 	reply_to_msg_id: i64 = 0
-	if reply_to_obj, ok := tdlib.get_object(msg, "reply_to"); ok {
+	if reply_to_obj, ok := tdlib.get_object(msg_obj, "reply_to"); ok {
 		reply_to_msg_id, _ = tdlib.get_int(reply_to_obj, "message_id")
 	}
 
-	edit_date, has_edit := tdlib.get_int(msg, "edit_date")
+	edit_date, has_edit := tdlib.get_int(msg_obj, "edit_date")
 	edited := has_edit && edit_date > 0
 
 	forwarded := false
 	forward_from_name := ""
-	if fwd_obj, ok := tdlib.get_object(msg, "forward_origin"); ok {
+	if fwd_obj, ok := tdlib.get_object(msg_obj, "forward_origin"); ok {
 		fwd_type, _ := tdlib.get_type(fwd_obj)
 		switch fwd_type {
 		case "messageForwardOriginUser":
@@ -1039,14 +1140,14 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, mode: InsertMode = .A
 
 	info := MessageInfo {
 		id                = id,
+		date              = date,
 		chat_id           = chat_id,
 		sender_id         = sender_id,
-		content           = strings.clone(parsed.content_str),
-		date              = date,
-		outgoing          = outgoing,
 		sender_is_user    = sender_is_user,
-		reply_to_msg_id   = reply_to_msg_id,
+		content           = strings.clone(parsed.content_str),
 		media_type        = parsed.media_type,
+		outgoing          = outgoing,
+		reply_to_msg_id   = reply_to_msg_id,
 		file_id           = parsed.file_id,
 		file_local_path   = strings.clone(parsed.file_local_path),
 		caption           = strings.clone(parsed.caption),
@@ -1058,72 +1159,82 @@ add_message_from_json :: proc(app: ^App, msg: json.Object, mode: InsertMode = .A
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
 	}
+	return info, true
+}
 
+add_message_from_json :: proc(app: ^App, msg_obj: json.Object, mode: InsertMode = .Append) -> (msg: MessageInfo, msg_idx: int, ok: bool) {
+	chat_id, _ := tdlib.get_int(msg_obj, "chat_id")
+	ci := find_chat_by_id(app.chats, chat_id)
+	if ci == nil do return
+
+	id, id_ok := tdlib.get_int(msg_obj, "id")
+	if !id_ok do return
 
 	for &existing, i in ci.messages {
 		if existing.id == id {
-			destroy_message(&existing)
-			ci.messages[i] = info
-			return i
+			return existing, i, true
 		}
 	}
 
+	info, info_ok := parse_message_info(app, msg_obj)
+	if !info_ok do return
 
 	#partial switch mode {
 	case .Prepend:
 		inject_at(&ci.messages, 0, info)
-		return 0
+		return info, 0, true
 	case .Sorted:
 		for i in 0 ..< len(ci.messages) {
 			if info.id > ci.messages[i].id {
 				inject_at(&ci.messages, i, info)
-				return i
+				return info, i, true
 			}
 		}
 	}
 	append(&ci.messages, info)
-	return len(ci.messages)-1
+	return info, len(ci.messages)-1, true
 }
 
-load_messages :: proc(app: ^App, obj: json.Object) {
+load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) {
 	msg_type, _ := tdlib.get_type(obj)
 	if msg_type != "messages" do return
 
-	if app.active_idx < 0 do return
-	push_notification(app, "Received new messages")
+	chat_id, chat_ok := tdlib.get_int(obj, "chat_id")
+	if !chat_ok {chat_id = request.chat_id}
+	ci := find_chat_by_id(app.chats, chat_id)
+	if ci == nil do return
+	if request.generation != ci.history_generation do return
 
-	ci := &app.chats[app.active_idx]
 	msgs_arr, arr_ok := tdlib.get_array(obj, "messages")
 	if !arr_ok do return
+	log.infof(
+		"History response token=%s chat=%d mode=%v messages=%d existing=%d",
+		request.token, chat_id, request.mode, len(msgs_arr), len(ci.messages),
+	)
 
-	old_len := len(ci.messages)
-	min_new_idx := -1
-	max_new_idx := -1
+	// Parse TDLib JSON into MessageInfo values for merge_messages.
+	new_msgs := make([dynamic]MessageInfo, context.temp_allocator)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
-		assert(obj_ok)
-		new_idx := add_message_from_json(app, msg_obj, .Append if app.loading_history else .Sorted ) /*TODO: telegram returns the some data about the request, we could use it to know where we started the request and its purpose*/
-		if new_idx >= 0 {
-			if min_new_idx < 0 || new_idx < min_new_idx {min_new_idx = new_idx}
-			if max_new_idx < 0 || new_idx > max_new_idx {max_new_idx = new_idx}
+		if !obj_ok do continue
+		msg, msg_ok := parse_message_info(app, msg_obj)
+		if msg_ok {
+			append(&new_msgs, msg)
 		}
 	}
+	log.infof("History merge token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
 
-	loading_history := app.loading_history
-	// Determine if this was a history/reply append load
-	if app.loading_history {
-		app.loading_history = false
-		app.loading_from_id = 0
-		// Pagination: check if history is exhausted
-		if len(msgs_arr) < 50 {
-			ci.loaded_all = true
-		}
+	if ci.id == 664908913 {
+		log.info("Debug conditional!")
 	}
 
-	// Preload reply targets for newly loaded messages only
+	merge_messages(ci, new_msgs[:], request.mode, request.boundary_id, request.target_id)
+	// ci.msg_scroll = -1
+
+	// Preload reply targets for newly loaded messages.
 	reply_ids: map[i64]struct{}
-	for i := 0; i < len(msgs_arr); i += 1 {
-		if msg_obj, obj_ok := msgs_arr[i].(json.Object); obj_ok {
+	for msg_val in msgs_arr {
+		if msg_obj, obj_ok := msg_val.(json.Object); obj_ok {
 			if reply_to_obj, ok := tdlib.get_object(msg_obj, "reply_to"); ok {
 				if rid, ok := tdlib.get_int(reply_to_obj, "message_id"); ok && rid != 0 {
 					found := false
@@ -1136,60 +1247,11 @@ load_messages :: proc(app: ^App, obj: json.Object) {
 		}
 	}
 	for rid in reply_ids {
-		tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat, 21, rid, -10))
+		// TODO: Don't save the entire messages, but only the sender information and the content
+		//   this is to avoid chain loading too many messages!
+		send_history_request(app, app.active_chat, 11, rid, -5, .ReplyPrefetch, target_id = rid)
 	}
 	delete(reply_ids)
-
-	// If sorted load returned no messages, remove the triggering placeholder (gap filled)
-	if min_new_idx < 0 && app.loading_from_id != 0 {
-		for i := len(ci.messages) - 1; i >= 0; i -= 1 {
-			if ph, ok := ci.messages[i].placeholder.?; ok && ph.older_id == app.loading_from_id {
-				ordered_remove(&ci.messages, i)
-				break
-			}
-		}
-	}
-
-	// After sorted insertion: remove filled placeholders, create new ones at edges
-	if min_new_idx >= 0 {
-		// Remove any placeholders inside the newly loaded range
-		for i := max_new_idx; i >= min_new_idx; i -= 1 {
-			if ci.messages[i].placeholder != nil {
-				ordered_remove(&ci.messages, i)
-				if i < min_new_idx {min_new_idx -= 1}
-				if i <= max_new_idx {max_new_idx -= 1}
-			}
-		}
-		// Create placeholder below (gap between new block and block below)
-		if max_new_idx + 1 < len(ci.messages) && ci.messages[max_new_idx + 1].placeholder == nil {
-			oldest_in_new := ci.messages[max_new_idx].id
-			inject_at(&ci.messages, max_new_idx + 1, MessageInfo{
-				id = oldest_in_new,
-				placeholder = Placeholder{older_id = oldest_in_new},
-			})
-		} else {
-			oldest_in_new := ci.messages[max_new_idx].id
-			append(&ci.messages, MessageInfo{
-				id = oldest_in_new,
-				placeholder = Placeholder{older_id = oldest_in_new},
-			})
-		}
-	}
-
-	if len(ci.messages) > 0 {
-		if !loading_history {
-			ci.msg_cursor_id = ci.messages[0].id
-		}
-	} else {
-		ci.msg_cursor_id = 0
-	}
-	ci.msg_scroll = -1
-	ci.loaded = true
-
-	if len(ci.messages) == 2 && max_new_idx == 0 {
-		tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat, 50, ci.messages[max_new_idx].id, -1))
-			// (chat_id: i64, limit: i32 = 50, from_message_id: i64 = 0, offset: i32 = 0)
-	}
 }
 
 NCSTICKER_ROWS :: 5
@@ -1373,15 +1435,9 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	case 'k', nc.NCKEY_UP:
 		cursor_idx := get_cursor_idx(ci)
-
 		if cursor_idx < len(ci.messages) - 1 {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
 			mark_cursor_seen(app, ci)
-		} else if !app.loading_history && !ci.loaded_all && len(ci.messages) > 0 {
-			oldest := ci.messages[len(ci.messages) - 1]
-			app.loading_history = true
-			app.loading_from_id = oldest.id
-			tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat, 50, oldest.id))
 		}
 		return true
 	case 'g':
@@ -1401,9 +1457,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 						break
 					}
 				}
-				if !found && !app.loading_history {
-					app.loading_history = true
-					tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat, 21, msg.reply_to_msg_id, -10))
+				if !found && !history_request_pending(app, ci.id, .AroundReply, msg.reply_to_msg_id) {
+					send_history_request(app, ci.id, 21, msg.reply_to_msg_id, -10, .AroundReply, target_id = msg.reply_to_msg_id)
 				}
 			}
 		}
@@ -1414,10 +1469,18 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			msg := &ci.messages[cursor_idx]
 			if ph, ok := msg.placeholder.?; ok {
 				// Load messages below the placeholder
-				if !app.loading_history {
-					app.loading_history = true
-					app.loading_from_id = ph.older_id
-					tdlib.send(&app.td, tdlib.get_chat_history(app.active_chat, 50, ph.older_id))
+				if !history_request_pending(app, ci.id, .Newer if ph.position == .Start else .Older, ph.older_id) {
+					mode : HistoryMode
+					offset : i32
+					count  : i32 = 50
+					if ph.position == .Start {
+						mode = .Newer
+						offset = 2 - count
+					} else {
+						mode = .Older
+						offset = -1
+					}
+					send_history_request(app, ci.id, count, ph.older_id, offset, mode, msg.id, ph.older_id)
 				}
 				return true
 			}
@@ -1580,6 +1643,15 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		tdlib.send(&app.td, tdlib.get_chat(app.active_chat))
 		return
 	}
+	if key == 'S' && ni.modifiers - {.NUMLOCK} == {.SHIFT} && app.active_idx >= 0 {
+		if capture_snapshot(app) {
+			chat_name := app.chats[app.active_idx].title
+			push_notification(app, fmt.tprintf("Snapshot saved for %s", chat_name))
+		} else {
+			push_notification(app, "Failed to save snapshot")
+		}
+		return
+	}
 	if update_messages(app, key) {return}
 }
 
@@ -1593,7 +1665,7 @@ preview_chat :: proc(app: ^App, idx: int) {
 	if ci.loaded do return
 
 	tdlib.send(&app.td, tdlib.get_chat(ci.id))
-	tdlib.send(&app.td, tdlib.get_chat_history(ci.id))
+	send_history_request(app, ci.id, 50, 0, 0, .Initial)
 }
 
 draw_auth :: proc(app: ^App, rows: int, cols: int) {
@@ -1843,8 +1915,10 @@ build_display_rows :: proc(
 
 		// Render placeholder as a gap marker
 		if ph, ok := msg.placeholder.?; ok {
+			label := "older"
+			if ph.position == .Start {label = "newer"}
 			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("╌╌ %d .. older ╌╌", ph.older_id),
+				text    = fmt.tprintf("╌╌ %d .. %s ╌╌", ph.older_id, label),
 				curs    = midx == cursor_idx,
 				msg_idx = int(midx),
 			})
@@ -1983,7 +2057,7 @@ build_display_rows :: proc(
 
 draw_messages :: proc(app: ^App, r: Rect) {
 	for p in app.sticker_planes {
-		nc.plane_destroy(cast(^nc.Plane)p)
+		nc.plane_destroy(p)
 	}
 	clear(&app.sticker_planes)
 
@@ -2201,7 +2275,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				}
 			}
 			nc.visual_blit(app.ncs, v, &vopts)
-			append(&app.sticker_planes, rawptr(child))
+			append(&app.sticker_planes, child)
 		}
 		nc.visual_destroy(v)
 	}

@@ -169,3 +169,16 @@ format_time :: proc(unix_ts: i64) -> string {
 	tm := libc.localtime(&ts)
 	return fmt.tprintf("%02d:%02d", tm.tm_hour, tm.tm_min)
 }
+
+print_message_infos :: proc (label: string, msgs: []MessageInfo) {
+	fmt.printfln(label)
+	for m, i in msgs {
+		if ph, ph_ok := m.placeholder.?; ph_ok {
+			fmt.printf("%v PH(%v, %v)", i, m.id, ph.position)
+		} else {
+			fmt.printf("%v MSG(%v)", i, m.id)
+		}
+		fmt.println()
+	}
+}
+

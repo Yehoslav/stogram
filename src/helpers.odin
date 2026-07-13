@@ -106,9 +106,11 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 }
 
 get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
-	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {return 0}
-	for i in 0 ..< len(ci.messages) {
-		if ci.messages[i].id == ci.msg_cursor_id {return i}
+	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {
+		return 0
+	}
+	for msg, i in ci.messages {
+		if msg.id == ci.msg_cursor_id do return i
 	}
 	return 0
 }
@@ -119,6 +121,15 @@ find_msg_by_id :: proc(msgs: [dynamic]MessageInfo, id: i64) -> ^MessageInfo {
 	}
 	return nil
 }
+
+find_chat_by_id :: proc(chats: [dynamic]ChatInfo, id: i64) -> ^ChatInfo {
+	for i in 0 ..< len(chats) {
+		if chats[i].id == id {return &chats[i]}
+	}
+	return nil
+}
+
+
 
 // TODO: Check the logs to see if clamping the strings is needed.
 update_sb :: proc(sb: ^strings.Builder, fmt_str: string, args: ..any, loc := #caller_location) {

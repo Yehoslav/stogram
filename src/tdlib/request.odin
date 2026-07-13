@@ -186,12 +186,12 @@ open_chat :: proc(chat_id: i64) -> OpenChat {
 	return OpenChat{type_ = "openChat", chat_id = chat_id}
 }
 
-get_chat_history :: proc(chat_id: i64, limit: i32 = 50) -> GetChatHistory {
+get_chat_history :: proc(chat_id: i64, limit: i32 = 50, from_message_id: i64 = 0, offset: i32 = 0) -> GetChatHistory {
 	return GetChatHistory {
 		type_ = "getChatHistory",
 		chat_id = chat_id,
-		from_message_id = 0,
-		offset = 0,
+		from_message_id = from_message_id,
+		offset = offset,
 		limit = limit,
 		only_local = false,
 	}

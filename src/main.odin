@@ -1011,7 +1011,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	ch := rune(ni.eff_text[0])
 	if ch == 0 {ch = key}
 
-	if key == 'q' || key == 'Q' {
+	if key == 'q' && !app.input_box.is_typing {
 		if app.editor_waiting {
 			_ = os.process_kill(app.editor_proc)
 			app.editor_waiting = false

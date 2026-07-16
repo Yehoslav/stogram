@@ -1249,6 +1249,12 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	log.infof("History merge token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
 
 	merge_messages(ci, new_msgs[:], request.mode, request.boundary_id, request.target_id)
+	if request.mode == .Initial {
+		msg := slice.last(ci.messages[:])
+		ph, ph_ok := msg.placeholder.?
+		assert(ph_ok)
+		send_history_request(app, ci.id, 50, ph.older_id, -1, .Older, msg.id, ph.older_id)
+	}
 
 	// Fill reply_to fields for messages whose targets are already loaded,
 	// and fetch single messages for targets that aren't loaded yet.

@@ -66,6 +66,8 @@ destroy_message :: proc(msg: ^MessageInfo) {
 	delete(msg.file_local_path)
 	delete(msg.caption)
 	delete(msg.forward_from_name)
+	delete(msg.reply_to_content)
+	delete(msg.reply_to_sender)
 }
 
 destroy_chat :: proc(chat: ^ChatInfo) {
@@ -95,6 +97,8 @@ MessageInfo :: struct {
 	edited:          bool,
 	forwarded:       bool,
 	forward_from_name: string,
+	reply_to_content: string,
+	reply_to_sender:  string,
 	placeholder: Maybe(Placeholder),
 }
 
@@ -216,6 +220,7 @@ App :: struct {
 	splash_shown: bool,
 	next_history_token: u64,
 	pending_history: map[string]HistoryRequest,
+	pending_single_replies: map[string]struct{chat_id: i64, referring_msg_id: i64},
 }
 
 
@@ -270,6 +275,7 @@ main :: proc() {
 		active_idx      = -1,
 		users           = make(map[i64]UserInfo),
 		pending_history = make(map[string]HistoryRequest),
+		pending_single_replies = make(map[string]struct{chat_id: i64, referring_msg_id: i64}),
 		sticker_planes  = make([dynamic]^nc.Plane),
 	}
 	input_box_init(&app.input_box)
@@ -289,6 +295,8 @@ main :: proc() {
 		delete(app.users)
 		for token, _ in app.pending_history do delete(token)
 		delete(app.pending_history)
+		for token, _ in app.pending_single_replies do delete(token)
+		delete(app.pending_single_replies)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.info_buf)
 		strings.builder_destroy(&app.prompt_buf)
@@ -504,6 +512,22 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				return
 			}
 			load_messages(app, obj, request)
+			return
+		}
+		if info, pending := app.pending_single_replies[token]; pending {
+			_, _ = delete_key(&app.pending_single_replies, token)
+			log.infof("%v", obj)
+			if tdlib.is_error(obj) {return}
+			if target, ok := parse_message_info(app, obj); ok {
+				ci := find_chat_by_id(app.chats, info.chat_id)
+				if ci == nil {return}
+				if ref := find_msg_by_id(ci.messages, info.referring_msg_id); ref != nil && ref.reply_to_content == "" {
+					delete(ref.reply_to_sender)
+					ref.reply_to_sender = strings.clone(get_sender_name(app, &target))
+					delete(ref.reply_to_content)
+					ref.reply_to_content = strings.clone(target.content)
+				}
+			}
 			return
 		}
 	}
@@ -1224,32 +1248,35 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	}
 	log.infof("History merge token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
 
-	if ci.id == 664908913 {
-		log.info("Debug conditional!")
-	}
-
 	merge_messages(ci, new_msgs[:], request.mode, request.boundary_id, request.target_id)
-	// ci.msg_scroll = -1
 
-	// Preload reply targets for newly loaded messages.
-	reply_ids: map[i64]struct{}
+	// Fill reply_to fields for messages whose targets are already loaded,
+	// and fetch single messages for targets that aren't loaded yet.
+	reply_ids: map[i64]i64
 	for msg_val in msgs_arr {
-		if msg_obj, obj_ok := msg_val.(json.Object); obj_ok {
-			if reply_to_obj, ok := tdlib.get_object(msg_obj, "reply_to"); ok {
-				if rid, ok := tdlib.get_int(reply_to_obj, "message_id"); ok && rid != 0 {
-					found := false
-					for m in ci.messages {
-						if m.id == rid {found = true; break}
-					}
-					if !found {reply_ids[rid] = {}}
-				}
+		msg_obj := msg_val.(json.Object) or_continue
+		msg_id, id_ok := tdlib.get_int(msg_obj, "id")
+		assert(msg_id != 0)
+		reply_to_obj := tdlib.get_object(msg_obj, "reply_to") or_continue
+		rid := tdlib.get_int(reply_to_obj, "message_id") or_continue
+		if rid == 0 do continue
+		if rmsg := find_msg_by_id(ci.messages, rid); rmsg != nil {
+			// Target already loaded — fill in the referring message's reply fields.
+			if ref := find_msg_by_id(ci.messages, msg_id); ref != nil && ref.reply_to_content == "" {
+				delete(ref.reply_to_sender)
+				ref.reply_to_sender = strings.clone(get_sender_name(app, rmsg))
+				delete(ref.reply_to_content)
+				ref.reply_to_content = strings.clone(rmsg.content)
 			}
+		} else {
+			reply_ids[rid] = msg_id
 		}
 	}
-	for rid in reply_ids {
-		// TODO: Don't save the entire messages, but only the sender information and the content
-		//   this is to avoid chain loading too many messages!
-		send_history_request(app, app.active_chat, 11, rid, -5, .ReplyPrefetch, target_id = rid)
+	for rid, msg_id in reply_ids {
+		app.next_history_token += 1
+		token := fmt.aprintf("reply-%d", app.next_history_token)
+		app.pending_single_replies[token] = {chat_id = ci.id, referring_msg_id = msg_id}
+		tdlib.send(&app.td, tdlib.get_message(ci.id, rid, token))
 	}
 	delete(reply_ids)
 }
@@ -1918,7 +1945,7 @@ build_display_rows :: proc(
 			label := "older"
 			if ph.position == .Start {label = "newer"}
 			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("╌╌ %d .. %s ╌╌", ph.older_id, label),
+				text    = fmt.tprintf("╌╌ load %s messages ╌╌", label),
 				curs    = midx == cursor_idx,
 				msg_idx = int(midx),
 			})
@@ -1960,12 +1987,17 @@ build_display_rows :: proc(
 		if msg.reply_to_msg_id != 0 {
 			reply_who := "Unknown"
 			reply_snippet := ""
-			if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
+			// Try embedded reply info first (single-message fetch), then
+			// fall back to searching the loaded messages array.
+			if msg.reply_to_content != "" {
+				reply_who = msg.reply_to_sender
+				reply_snippet = msg.reply_to_content
+			} else if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
 				reply_who = get_sender_name(app, rmsg)
 				reply_snippet = rmsg.content
-				if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
-					reply_snippet = reply_snippet[:nl]
-				}
+			}
+			if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
+				reply_snippet = reply_snippet[:nl]
 			}
 			if reply_snippet == "" {reply_snippet = "Unknown message"}
 			append(

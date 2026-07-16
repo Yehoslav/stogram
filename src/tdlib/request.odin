@@ -309,3 +309,19 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 		force_read = force_read,
 	}
 }
+
+GetMessage :: struct {
+	type_:     string `json:"@type"`,
+	extra:     string `json:"@extra"`,
+	chat_id:   i64 `json:"chat_id"`,
+	message_id: i64 `json:"message_id"`,
+}
+
+get_message :: proc(chat_id: i64, message_id: i64, extra: string = "") -> GetMessage {
+	return GetMessage {
+		type_ = "getMessage",
+		extra = extra,
+		chat_id = chat_id,
+		message_id = message_id,
+	}
+}

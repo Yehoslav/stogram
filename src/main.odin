@@ -1249,11 +1249,11 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	log.infof("History merge token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
 
 	merge_messages(ci, new_msgs[:], request.mode, request.boundary_id, request.target_id)
-	if request.mode == .Initial {
+	if request.mode == .Initial && len(ci.messages) > 0 {
 		msg := slice.last(ci.messages[:])
 		ph, ph_ok := msg.placeholder.?
-		assert(ph_ok)
-		send_history_request(app, ci.id, 50, ph.older_id, -1, .Older, msg.id, ph.older_id)
+		log.assert(ph_ok, "The placeholder should've been set by merge_messages")
+		send_history_request(app, ci.id, 50, ph.older_id, 0, .Older, msg.id, ph.older_id)
 	}
 
 	// Fill reply_to fields for messages whose targets are already loaded,

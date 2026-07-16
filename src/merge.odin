@@ -3,6 +3,30 @@ package main
 import "core:log"
 import "core:slice"
 
+has_contiguous_subarray :: proc(sup, sub: []MessageInfo) -> bool {
+    if len(sub) == 0 {
+        return true
+    }
+    if len(sub) > len(sup) {
+        return false
+    }
+
+    // Try every starting position where sub could fit
+    for start := 0; start <= len(sup) - len(sub); start += 1 {
+        matched := true
+        for j := 0; j < len(sub); j += 1 {
+            if sup[start + j].id != sub[j].id {
+                matched = false
+                break
+            }
+        }
+        if matched {
+            return true
+        }
+    }
+    return false
+}
+
 // merge_messages is the core message insertion and boundary logic.
 // It takes already-parsed MessageInfo values (no JSON, no TDLib, no App).
 // The caller must clone content strings if ownership is needed.
@@ -20,6 +44,10 @@ merge_messages :: proc(
 	boundary_id: i64, // The id of the placeholder that caused the load
 	target_id: i64, // TODO: the id of the message to focus after load
 ) {
+
+	// INFO: check if the new_messages are already fully contained in the old ones
+	if has_contiguous_subarray(ci.messages[:], new_messages[:]) do return
+
 	cursor_id := ci.msg_cursor_id
 	for msg in ci.messages {
 		if msg.id == cursor_id {
@@ -29,6 +57,8 @@ merge_messages :: proc(
 			break
 		}
 	}
+
+	original_ci := new_clone(ci^)
 
 	// Insert all new messages first, then remove only the placeholders
 	// that sit within the span of newly inserted messages.
@@ -69,7 +99,7 @@ merge_messages :: proc(
 			ci.loaded_all = true
 		case .AroundReply, .ReplyPrefetch:
 			log.error("It doesn't make sense to get 0 messages arround a reply!")
-			assert(false)
+			log.assert(false)
 		}
 
 	} else {
@@ -100,8 +130,18 @@ merge_messages :: proc(
 			}
 		}
 
-		if !crossed_lower do assert(!max_existed, "If a lower bound isn't crossed but the top bound of new messages has encountered an existing message than a placeholder wasn't properly set or it was deleted")
-		if !crossed_upper do assert(!min_existed, "If a upper bound isn't crossed but the bottom bound of new messages has encountered an existing message than a placeholder wasn't properly set or it was deleted")
+		if !crossed_lower && max_existed {
+			capture_merge_assert(ci, original_ci, new_messages, mode, boundary_id, target_id,
+				crossed_lower, crossed_upper, min_idx, max_idx,
+				lo_msg_id, hi_msg_id, min_existed, max_existed, "lower")
+			log.assert(false, "If a lower bound isn't crossed but the top bound of new messages has encountered an existing message than a placeholder wasn't properly set or it was deleted")
+		}
+		if !crossed_upper && min_existed {
+			capture_merge_assert(ci, original_ci, new_messages, mode, boundary_id, target_id,
+				crossed_lower, crossed_upper, min_idx, max_idx,
+				lo_msg_id, hi_msg_id, min_existed, max_existed, "upper")
+			log.assert(false, "If a upper bound isn't crossed but the bottom bound of new messages has encountered an existing message than a placeholder wasn't properly set or it was deleted")
+		}
 
 		switch mode {
 		case .Initial:

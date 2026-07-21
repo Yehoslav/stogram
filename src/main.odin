@@ -27,6 +27,8 @@ Msg :: union {
 	PasteMsg,
 }
 
+MAX_VIEWPORT_SIZE :: 500
+
 ChatInfo :: struct {
 	id:                       i64,
 	title:                    string,
@@ -39,7 +41,8 @@ ChatInfo :: struct {
 	last_read_outbox_msg_id:  i64,
 	last_read_inbox_msg_id:   i64,
 	unread_count:             i64,
-	loaded_all:               bool,
+	top_loaded:               bool,
+	bot_loaded:               bool,
 	history_generation:       u64,
 }
 
@@ -99,15 +102,6 @@ MessageInfo :: struct {
 	forward_from_name: string,
 	reply_to_content: string,
 	reply_to_sender:  string,
-	placeholder: Maybe(Placeholder),
-}
-
-Placeholder :: struct {
-	older_id: i64,  // anchor message at the loaded side of the gap
-	position: enum {
-		End,
-		Start,
-	}
 }
 
 HistoryMode :: enum {
@@ -122,9 +116,9 @@ HistoryRequest :: struct {
 	token:       string,
 	chat_id:     i64,
 	mode:        HistoryMode,
-	boundary_id: i64,
 	target_id:   i64,
 	generation:  u64,
+	only_local:  bool,
 }
 
 UserInfo :: struct {
@@ -593,7 +587,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	case .NewMessage:
 		msg_obj, ok := tdlib.get_object(obj, "message")
-		if ok {add_message_from_json(app, msg_obj, .Prepend)}
+		if ok {add_message_from_json(app, msg_obj)}
 
 	case .MessageSendSucceeded:
 		if app.active_idx < 0 {break}
@@ -1030,7 +1024,6 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 	return result
 }
 
-InsertMode :: enum { Append, Prepend, Sorted }
 
 send_history_request :: proc(
 	app: ^App,
@@ -1039,8 +1032,8 @@ send_history_request :: proc(
 	from_message_id: i64,
 	offset: i32,
 	mode: HistoryMode,
-	boundary_id: i64 = 0, 
 	target_id: i64 = 0,
+	only_local: bool = false,
 ) {
 	app.next_history_token += 1
 	token := fmt.aprintf("history-%d", app.next_history_token)
@@ -1053,22 +1046,23 @@ send_history_request :: proc(
 		token       = token,
 		chat_id     = chat_id,
 		mode        = mode,
-		boundary_id = boundary_id,
 		target_id   = target_id,
 		generation  = ci.history_generation,
+		only_local  = only_local,
 	}
 	log.infof(
-		"History request token=%s chat=%d mode=%v limit=%d from=%d offset=%d",
+		"History request token=%s chat=%d mode=%v limit=%d from=%d offset=%d local=%v",
 		token,
 		chat_id,
 		mode,
 		limit,
 		from_message_id,
 		offset,
+		only_local,
 	)
 	tdlib.send(
 		&app.td,
-		tdlib.get_chat_history(chat_id, limit, from_message_id, offset, token),
+		tdlib.get_chat_history(chat_id, limit, from_message_id, offset, token, only_local),
 	)
 }
 
@@ -1076,10 +1070,9 @@ history_request_pending :: proc(
 	app: ^App,
 	chat_id: i64,
 	mode: HistoryMode,
-	boundary_id: i64 = 0,
 ) -> bool {
 	for _, request in app.pending_history {
-		if request.chat_id == chat_id && request.mode == mode && request.boundary_id == boundary_id {
+		if request.chat_id == chat_id && request.mode == mode {
 			return true
 		}
 	}
@@ -1186,7 +1179,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 	return info, true
 }
 
-add_message_from_json :: proc(app: ^App, msg_obj: json.Object, mode: InsertMode = .Append) -> (msg: MessageInfo, msg_idx: int, ok: bool) {
+add_message_from_json :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo, msg_idx: int, ok: bool) {
 	chat_id, _ := tdlib.get_int(msg_obj, "chat_id")
 	ci := find_chat_by_id(app.chats, chat_id)
 	if ci == nil do return
@@ -1194,29 +1187,17 @@ add_message_from_json :: proc(app: ^App, msg_obj: json.Object, mode: InsertMode 
 	id, id_ok := tdlib.get_int(msg_obj, "id")
 	if !id_ok do return
 
-	for &existing, i in ci.messages {
-		if existing.id == id {
-			return existing, i, true
-		}
-	}
+	// Dedup: skip if already in viewport
+	if has_msg(ci.messages[:], id) { return }
+
+	// Only add to active chat's viewport if we're at the bottom
+	if ci.id != app.active_chat || !ci.bot_loaded { return }
 
 	info, info_ok := parse_message_info(app, msg_obj)
 	if !info_ok do return
 
-	#partial switch mode {
-	case .Prepend:
-		inject_at(&ci.messages, 0, info)
-		return info, 0, true
-	case .Sorted:
-		for i in 0 ..< len(ci.messages) {
-			if info.id > ci.messages[i].id {
-				inject_at(&ci.messages, i, info)
-				return info, i, true
-			}
-		}
-	}
-	append(&ci.messages, info)
-	return info, len(ci.messages)-1, true
+	viewport_prepend(ci, []MessageInfo{info})
+	return info, 0, true
 }
 
 load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) {
@@ -1236,7 +1217,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		request.token, chat_id, request.mode, len(msgs_arr), len(ci.messages),
 	)
 
-	// Parse TDLib JSON into MessageInfo values for merge_messages.
+	// Parse TDLib JSON into MessageInfo values.
 	new_msgs := make([dynamic]MessageInfo, context.temp_allocator)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
@@ -1246,14 +1227,43 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			append(&new_msgs, msg)
 		}
 	}
-	log.infof("History merge token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
+	log.infof("History viewport token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
 
-	merge_messages(ci, new_msgs[:], request.mode, request.boundary_id, request.target_id)
-	if request.mode == .Initial && len(ci.messages) > 0 {
-		msg := slice.last(ci.messages[:])
-		ph, ph_ok := msg.placeholder.?
-		log.assert(ph_ok, "The placeholder should've been set by merge_messages")
-		send_history_request(app, ci.id, 50, ph.older_id, 0, .Older, msg.id, ph.older_id)
+	switch request.mode {
+	case .Initial:
+		viewport_replace(ci, new_msgs[:])
+		if len(new_msgs) == 0 && request.only_local {
+			// Local cache empty — retry from network
+			log.infof("History local-only empty, retrying from network chat=%d", chat_id)
+			send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = false)
+		} else if len(new_msgs) < 50 && request.only_local {
+			// Partial local result — fetch more from network
+			log.infof("History local-only partial (%d < 50), fetching more chat=%d", len(new_msgs), chat_id)
+			send_history_request(app, ci.id, 50 - i32(len(new_msgs)), 0, 0, .Initial, only_local = false)
+		} else if len(new_msgs) < 50 {
+			// Network returned fewer than limit — we have everything
+			ci.bot_loaded = true
+		} else {
+			// Full page — chain an older load
+			ci.bot_loaded = true
+			oldest := slice.last(ci.messages[:])
+			send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
+		}
+	case .Older:
+		viewport_append(ci, new_msgs[:])
+		if len(new_msgs) == 0 && !request.only_local && !history_request_pending(app, ci.id, .Older) {
+			ci.top_loaded = true
+		}
+	case .Newer:
+		viewport_prepend(ci, new_msgs[:])
+		if len(new_msgs) == 0 && !request.only_local && !history_request_pending(app, ci.id, .Newer) {
+			ci.bot_loaded = true
+		}
+	case .AroundReply, .ReplyPrefetch:
+		viewport_replace(ci, new_msgs[:])
+		if request.target_id != 0 {
+			ci.msg_cursor_id = request.target_id
+		}
 	}
 
 	// Fill reply_to fields for messages whose targets are already loaded,
@@ -1285,6 +1295,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		tdlib.send(&app.td, tdlib.get_message(ci.id, rid, token))
 	}
 	delete(reply_ids)
+	ci.loaded = true
 }
 
 NCSTICKER_ROWS :: 5
@@ -1471,16 +1482,17 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		if cursor_idx < len(ci.messages) - 1 {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
 			mark_cursor_seen(app, ci)
+			// Scroll toward older — load more if near bottom of viewport
+			if cursor_idx + 1 == len(ci.messages) - 1 && !ci.top_loaded && !history_request_pending(app, ci.id, .Older) {
+				send_history_request(app, ci.id, 50, ci.messages[len(ci.messages)-1].id, 0, .Older)
+			}
 		}
 		return true
 	case 'g':
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
-			if ph, ok := msg.placeholder.?; ok {
-				// Jump to the message at the older edge of the placeholder
-				ci.msg_cursor_id = ph.older_id
-			} else if msg.reply_to_msg_id != 0 {
+			if msg.reply_to_msg_id != 0 {
 				// Jump to replied-to message
 				found := false
 				for m in ci.messages {
@@ -1490,33 +1502,25 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 						break
 					}
 				}
-				if !found && !history_request_pending(app, ci.id, .AroundReply, msg.reply_to_msg_id) {
+				if !found && !history_request_pending(app, ci.id, .AroundReply) {
 					send_history_request(app, ci.id, 21, msg.reply_to_msg_id, -10, .AroundReply, target_id = msg.reply_to_msg_id)
 				}
 			}
+		}
+		return true
+	case 'G':
+		if len(ci.messages) > 0 {
+			ci.msg_cursor_id = ci.messages[0].id
+		}
+		if !ci.bot_loaded && !history_request_pending(app, ci.id, .Initial) {
+			send_history_request(app, ci.id, 50, 0, 0, .Initial)
+			push_notification(app, "Loading newest messages...")
 		}
 		return true
 	case nc.NCKEY_ENTER, 10, 13:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
-			if ph, ok := msg.placeholder.?; ok {
-				// Load messages below the placeholder
-				if !history_request_pending(app, ci.id, .Newer if ph.position == .Start else .Older, ph.older_id) {
-					mode : HistoryMode
-					offset : i32
-					count  : i32 = 50
-					if ph.position == .Start {
-						mode = .Newer
-						offset = 2 - count
-					} else {
-						mode = .Older
-						offset = -1
-					}
-					send_history_request(app, ci.id, count, ph.older_id, offset, mode, msg.id, ph.older_id)
-				}
-				return true
-			}
 			if msg.media_type != .Text && msg.media_type != .Other {
 				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
 					app.modal_active = true
@@ -1698,7 +1702,7 @@ preview_chat :: proc(app: ^App, idx: int) {
 	if ci.loaded do return
 
 	tdlib.send(&app.td, tdlib.get_chat(ci.id))
-	send_history_request(app, ci.id, 50, 0, 0, .Initial)
+	send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
 }
 
 draw_auth :: proc(app: ^App, rows: int, cols: int) {
@@ -1943,20 +1947,9 @@ build_display_rows :: proc(
 	half := MAX_WIN_MSGS / 2
 	from := min(cursor_idx + half, count - 1)
 	to := max(cursor_idx - half, 0)
+
 	for midx := from; midx >= to; midx -= 1 {
 		msg := &msgs[midx]
-
-		// Render placeholder as a gap marker
-		if ph, ok := msg.placeholder.?; ok {
-			label := "older"
-			if ph.position == .Start {label = "newer"}
-			append(&disp_rows, DisplayRow{
-				text    = fmt.tprintf("╌╌ load %s messages ╌╌", label),
-				curs    = midx == cursor_idx,
-				msg_idx = int(midx),
-			})
-			continue
-		}
 
 		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
 		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
@@ -2090,6 +2083,7 @@ build_display_rows :: proc(
 			}
 		}
 	}
+
 	return
 }
 
@@ -2237,7 +2231,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 					set_fg(app.pl, STATUS_GRAY)
 				}
 			}
-			if msgs[row.msg_idx].pending {
+			if row.msg_idx >= 0 && msgs[row.msg_idx].pending {
 				set_fg(app.pl, GRAY_DIM)
 			}
 
@@ -2270,7 +2264,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 				reset_bg(app.pl)
 			}
 
-			if row.sticker == 1 {
+			if row.sticker == 1 && row.msg_idx >= 0 {
 				append(&sticker_jobs, DrawStickerJob{ty, row.msg_idx})
 			}
 		}

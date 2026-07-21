@@ -99,7 +99,6 @@ capture_frame :: proc(app: ^App, event: json.Object) {
 	if has_req {
 		req_obj := make(json.Object)
 		req_obj["mode"] = json.String(history_mode_string(request.mode))
-		req_obj["boundary_id"] = json.Integer(request.boundary_id)
 		req_obj["target_id"] = json.Integer(request.target_id)
 		frame_obj["request"] = req_obj
 	}
@@ -141,104 +140,26 @@ build_chat_state :: proc(ci: ^ChatInfo) -> json.Object {
 
 	msgs := make(json.Array, len(ci.messages))
 	for msg, i in ci.messages {
-		if ph, ok := msg.placeholder.?; ok {
-			ph_obj := make(json.Object)
-			ph_obj["type"] = json.String("placeholder")
-			ph_obj["older_id"] = json.Integer(ph.older_id)
-			pos := "End" if ph.position == .End else "Start"
-			ph_obj["position"] = json.String(pos)
-			msgs[i] = ph_obj
-		} else {
-			msg_obj := make(json.Object)
-			msg_obj["type"] = json.String("message")
-			msg_obj["id"] = json.Integer(msg.id)
-			msg_obj["date"] = json.Integer(msg.date)
-			msg_obj["sender_id"] = json.Integer(msg.sender_id)
-			msg_obj["outgoing"] = json.Boolean(msg.outgoing)
-			msg_obj["content"] = json.String(msg.content)
-			msg_obj["reply_to_msg_id"] = json.Integer(msg.reply_to_msg_id)
-			msg_obj["edited"] = json.Boolean(msg.edited)
-			msg_obj["forwarded"] = json.Boolean(msg.forwarded)
-			msgs[i] = msg_obj
-		}
+		msg_obj := make(json.Object)
+		msg_obj["type"] = json.String("message")
+		msg_obj["id"] = json.Integer(msg.id)
+		msg_obj["date"] = json.Integer(msg.date)
+		msg_obj["sender_id"] = json.Integer(msg.sender_id)
+		msg_obj["outgoing"] = json.Boolean(msg.outgoing)
+		msg_obj["content"] = json.String(msg.content)
+		msg_obj["reply_to_msg_id"] = json.Integer(msg.reply_to_msg_id)
+		msg_obj["edited"] = json.Boolean(msg.edited)
+		msg_obj["forwarded"] = json.Boolean(msg.forwarded)
+		msgs[i] = msg_obj
 	}
 	obj["messages"] = msgs
 	obj["msg_cursor_id"] = json.Integer(ci.msg_cursor_id)
 	obj["msg_scroll"] = json.Integer(ci.msg_scroll)
-	obj["loaded_all"] = json.Boolean(ci.loaded_all)
+	obj["top_loaded"] = json.Boolean(ci.top_loaded)
+	obj["bot_loaded"] = json.Boolean(ci.bot_loaded)
 	return obj
 }
 
-capture_merge_assert :: proc(
-	ci: ^ChatInfo,
-	original_ci: ^ChatInfo,
-	new_messages: []MessageInfo,
-	mode: HistoryMode,
-	boundary_id, target_id: i64,
-	crossed_lower, crossed_upper: bool,
-	min_idx, max_idx: int,
-	lo_msg_id, hi_msg_id: i64,
-	min_existed, max_existed: bool,
-	assert_condition: string,
-) {
-	_ = os.make_directory(".captured")
-
-	now := time.now()
-	obj := make(json.Object)
-	obj["captured_at"] = json.String(rfc3339(now))
-	obj["assert_condition"] = json.String(assert_condition)
-	obj["mode"] = json.String(history_mode_string(mode))
-	obj["boundary_id"] = json.Integer(boundary_id)
-	obj["target_id"] = json.Integer(target_id)
-	obj["crossed_lower"] = json.Boolean(crossed_lower)
-	obj["crossed_upper"] = json.Boolean(crossed_upper)
-	obj["min_idx"] = json.Integer(min_idx)
-	obj["max_idx"] = json.Integer(max_idx)
-	obj["lo_msg_id"] = json.Integer(lo_msg_id)
-	obj["hi_msg_id"] = json.Integer(hi_msg_id)
-	obj["min_existed"] = json.Boolean(min_existed)
-	obj["max_existed"] = json.Boolean(max_existed)
-
-	new_arr := make(json.Array, len(new_messages))
-	for msg, i in new_messages {
-		if ph, ok := msg.placeholder.?; ok {
-			ph_obj := make(json.Object)
-			ph_obj["type"] = json.String("placeholder")
-			ph_obj["older_id"] = json.Integer(ph.older_id)
-			pos := "End" if ph.position == .End else "Start"
-			ph_obj["position"] = json.String(pos)
-			new_arr[i] = ph_obj
-		} else {
-			msg_obj := make(json.Object)
-			msg_obj["type"] = json.String("message")
-			msg_obj["id"] = json.Integer(msg.id)
-			msg_obj["date"] = json.Integer(msg.date)
-			msg_obj["sender_id"] = json.Integer(msg.sender_id)
-			msg_obj["outgoing"] = json.Boolean(msg.outgoing)
-			msg_obj["content"] = json.String(msg.content)
-			msg_obj["reply_to_msg_id"] = json.Integer(msg.reply_to_msg_id)
-			msg_obj["edited"] = json.Boolean(msg.edited)
-			msg_obj["forwarded"] = json.Boolean(msg.forwarded)
-			new_arr[i] = msg_obj
-		}
-	}
-	obj["new_messages"] = new_arr
-	obj["state"] = build_chat_state(ci)
-	obj["original_state"] = build_chat_state(original_ci)
-
-	if data, err := json.marshal(obj); err == nil {
-		defer delete(data)
-		y, m, d := time.date(now)
-		h, mi, s := time.clock(now)
-		filename := fmt.aprintf(
-			".captured/assert-fail-%s-%04d%02d%02d-%02d%02d%02d.json",
-			assert_condition, y, m, d, h, mi, s,
-			allocator=context.temp_allocator,
-		)
-		_ = os.write_entire_file(filename, data)
-		log.infof("capture: merge assert saved to %s", filename)
-	}
-}
 
 history_mode_string :: proc(mode: HistoryMode) -> string {
 	switch mode {

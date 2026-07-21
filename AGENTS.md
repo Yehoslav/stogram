@@ -205,6 +205,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Removed unconditional `setTdlibParameters` from startup
 - `updateMessageContent` handler now uses `parse_message_content` instead of catch-all
 - Memory management: `destroy_message`/`destroy_chat` procs, cloned all string fields (`content`, `file_local_path`, `caption`, `forward_from_name`) in `add_message_from_json`, free-before-overwrite in `updateMessageContent` and file download handler, `destroy_message` before every `ordered_remove`
+- **Viewport model** (replaced greedy accumulation): `ci.messages` is a capped sliding window (`MAX_VIEWPORT_SIZE=500`). Messages are evicted from the opposite end when scrolling. `top_loaded`/`bot_loaded` flags track history boundaries. Boundary indicators ("load newer/older messages") rendered at viewport edges. Scroll-triggered loading fires `.Older`/`.Newer` requests when cursor reaches viewport boundaries.
 
 ### In Progress
 - (none)

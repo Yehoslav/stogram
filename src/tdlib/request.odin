@@ -193,6 +193,7 @@ get_chat_history :: proc(
 	from_message_id: i64 = 0,
 	offset: i32 = 0,
 	extra: string = "",
+	only_local: bool = false,
 ) -> GetChatHistory {
 	return GetChatHistory {
 		type_ = "getChatHistory",
@@ -201,7 +202,7 @@ get_chat_history :: proc(
 		from_message_id = from_message_id,
 		offset = offset,
 		limit = limit,
-		only_local = false,
+		only_local = only_local,
 	}
 }
 

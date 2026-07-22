@@ -69,17 +69,12 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 	return true
 }
 
-draw_modal :: proc(app: ^App, rows: int, cols: int) {
+draw_modal :: proc(app: ^App, r: Rect) {
 	if !app.modal.active {return}
-	W :: 36
-	H: int
-	if app.modal.type == .Download {
-		H = 6
-	} else {
-		H = 7
-	}
-	x := cols / 2 - W / 2
-	y := rows / 2 - H / 2
+	W := r.w
+	H := r.h
+	x := r.x
+	y := r.y
 
 	set_bg(app.pl, GRAY_DARKER)
 	for dy in 0 ..< H {

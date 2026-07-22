@@ -5,10 +5,23 @@
 ```
 src/
   main.odin          — Entry point, app loop, auth flow, UI drawing
+  layout.odin        — Enum-indexed layout builder with Fixed/Fill/Measured sizes, floating nodes
   input_box.odin     — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
+  messages.odin      — Message display: display rows, draw_messages, input_box_measure callback
+  chat_list.odin     — Chat list pane: update, draw, preview
+  chat_data.odin     — Chat/message lifecycle: add, destroy, history loading
+  content_parse.odin — ParsedContent + parse_message_content for JSON message extraction
+  update_dispatch.odin — TDLib handle_update dispatch
+  modal.odin         — Modal dialog: ModalType, Modal, handle_modal_key, draw_modal
+  subprocess.odin    — External process spawning: editor, media player
+  auth.odin          — Auth flow: update_auth, draw_auth
+  notify.odin        — Notifications: push, draw, expiry
+  style.odin         — Color type and color constants
+  helpers.odin       — sort_chats, wrap_text, same_group, etc.
+  capture.odin       — Session recording
   notcurses/
     bindings.odin    — Raw C FFI to libnotcurses
-    lib.odin         — Idiomatic Odin wrappers
+    lib.odin         — Idiomatic wrappers
   tdlib/
     bindings.odin    — Raw C FFI to libtdjson
     client.odin      — Client struct (create/send/receive/destroy)
@@ -157,7 +170,19 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 
 ## Relevant Files
 - `/src/main.odin` — Entry point, auth flow, UI drawing loop, logger setup, API credentials
+- `/src/layout.odin` — Enum-indexed layout builder: Pane_ID, Fixed/Fill/Measured sizes, floating nodes
+- `/src/messages.odin` — Message display, display rows, input_box_measure callback
 - `/src/input_box.odin` — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
+- `/src/chat_list.odin` — Chat list pane: update, draw, preview
+- `/src/chat_data.odin` — Chat/message lifecycle: add, destroy, history loading
+- `/src/content_parse.odin` — ParsedContent + parse_message_content
+- `/src/update_dispatch.odin` — TDLib handle_update dispatch
+- `/src/modal.odin` — Modal dialog: ModalType, Modal, handle_modal_key, draw_modal
+- `/src/subprocess.odin` — External process spawning: editor, media player
+- `/src/auth.odin` — Auth flow: update_auth, draw_auth
+- `/src/notify.odin` — Notifications: push, draw, expiry
+- `/src/style.odin` — Color type and color constants
+- `/src/helpers.odin` — sort_chats, wrap_text, same_group, etc.
 - `/src/notcurses/bindings.odin` — Raw C FFI to libnotcurses
 - `/src/notcurses/lib.odin` — Idiomatic wrappers, `EventType` enum, empty-string guards
 - `/src/tdlib/bindings.odin` — Raw C FFI to libtdjson
@@ -206,6 +231,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `updateMessageContent` handler now uses `parse_message_content` instead of catch-all
 - Memory management: `destroy_message`/`destroy_chat` procs, cloned all string fields (`content`, `file_local_path`, `caption`, `forward_from_name`) in `add_message_from_json`, free-before-overwrite in `updateMessageContent` and file download handler, `destroy_message` before every `ordered_remove`
 - **Viewport model** (replaced greedy accumulation): `ci.messages` is a capped sliding window (`MAX_VIEWPORT_SIZE=500`). Messages are evicted from the opposite end when scrolling. `top_loaded`/`bot_loaded` flags track history boundaries. Boundary indicators ("load newer/older messages") rendered at viewport edges. Scroll-triggered loading fires `.Older`/`.Newer` requests when cursor reaches viewport boundaries.
+- **Layout system refactor**: replaced `FrameLayout` (4 hardcoded fields + string-keyed map) with enum-indexed `LayoutBuilder` (`Pane_ID` enum, `Fixed`/`Fill`/`Measured` size kinds, `Floating_Node` for overlays). Messages pane split into 3 sub-panes (`Msg_Header`, `Msg_Content`, `Msg_Input`). ChatInfo split into 2 sub-panes (`Chat_Info_Top`, `Chat_Info_Bottom`). Modal uses centered floating node. `draw_messages` takes 3 rects instead of 1. `input_box_measure` callback for dynamic sizing. Builder persists on `app.layout` — no alloc/free per frame.
 
 ### In Progress
 - (none)

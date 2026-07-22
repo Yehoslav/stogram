@@ -4,139 +4,253 @@ Rect :: struct {
 	x, y, w, h: int,
 }
 
-LayoutAxis :: enum {
+Axis :: enum {
 	Horizontal,
 	Vertical,
 }
 
-LayoutNodeId :: distinct int
-
-LayoutNodeKind :: enum {
-	Pane,
-	Group,
+Pane_ID :: enum {
+	Root,
+	Chats,
+	Messages,
+	Msg_Header,
+	Msg_Content,
+	Msg_Input,
+	Chat_Info,
+	Chat_Info_Top,
+	Chat_Info_Bottom,
+	Modal,
+	Notification,
+	Auth_Prompt,
+	Auth_Input,
+	Auth_Info,
 }
 
-LayoutNode :: struct {
-	id:       string,
-	kind:     LayoutNodeKind,
-	size:     int,
-	axis:     LayoutAxis,
-	children: [dynamic]LayoutNodeId,
+Size_Kind :: enum {
+	Fixed,
+	Fill,
+	Measured,
 }
+
+Pane_Size :: struct {
+	kind:    Size_Kind,
+	fixed:   int,
+	measure: proc(data: any) -> int,
+	data:    any,
+}
+
+fixed :: proc(n: int) -> Pane_Size {
+	return {kind = .Fixed, fixed = n}
+}
+
+fill :: proc() -> Pane_Size {
+	return {kind = .Fill}
+}
+
+measure :: proc(f: proc(data: any) -> int, data: any) -> Pane_Size {
+	return {kind = .Measured, measure = f, data = data}
+}
+
+Anchor :: enum {
+	Center,
+	Top_Right,
+	Top_Left,
+	Bottom_Left,
+}
+
+Layout_Node :: struct {
+	id:              Pane_ID,
+	is_group:        bool,
+	group_axis:      Axis,
+	size:            Pane_Size,
+	parent:          int,
+	first_child:     int,
+	next_sibling:    int,
+}
+
+Floating_Node :: struct {
+	id:                 Pane_ID,
+	anchor:             Anchor,
+	w, h:               int,
+	offset_x, offset_y: int,
+}
+
+MAX_NODES    :: 32
+MAX_FLOATING :: 16
+MAX_DEPTH    :: 8
 
 LayoutBuilder :: struct {
-	nodes:       [dynamic]LayoutNode,
-	group_stack: [dynamic]LayoutNodeId,
-	root:        LayoutNodeId,
-	container:   Rect,
-	rects:       map[string]Rect,
+	nodes:          [MAX_NODES]Layout_Node,
+	node_count:     int,
+	floating:       [MAX_FLOATING]Floating_Node,
+	floating_count: int,
+	stack:          [MAX_DEPTH]int,
+	stack_top:      int,
+	root_rect:      Rect,
+	resolved:       [Pane_ID]Rect,
 }
 
-layout_begin :: proc(b: ^LayoutBuilder, axis: LayoutAxis, container: Rect) {
-	b.container = container
-	b.nodes = make([dynamic]LayoutNode, 0, 16)
-	b.group_stack = make([dynamic]LayoutNodeId, 0, 8)
-	b.rects = make(map[string]Rect)
+layout_begin :: proc(lo: ^LayoutBuilder, rect: Rect) {
+	lo.node_count = 0
+	lo.floating_count = 0
+	lo.stack_top = 0
+	lo.root_rect = rect
 
-	root_id := LayoutNodeId(0)
-	append(
-		&b.nodes,
-		LayoutNode{kind = .Group, axis = axis, children = make([dynamic]LayoutNodeId, 0, 8)},
-	)
-	b.root = root_id
-	append(&b.group_stack, root_id)
-}
-
-layout_pane :: proc(b: ^LayoutBuilder, id: string, size: int) -> LayoutNodeId {
-	assert(len(b.group_stack) > 0, "layout_pane called outside a group")
-
-	node_id := LayoutNodeId(len(b.nodes))
-	append(&b.nodes, LayoutNode{id = id, kind = .Pane, size = size})
-
-	parent_idx := b.group_stack[len(b.group_stack) - 1]
-	append(&b.nodes[parent_idx].children, node_id)
-
-	return node_id
-}
-
-layout_group_begin :: proc(b: ^LayoutBuilder, axis: LayoutAxis) -> LayoutNodeId {
-	assert(len(b.group_stack) > 0, "layout_group_begin called outside a group")
-
-	node_id := LayoutNodeId(len(b.nodes))
-	append(
-		&b.nodes,
-		LayoutNode{kind = .Group, axis = axis, children = make([dynamic]LayoutNodeId, 0, 8)},
-	)
-
-	parent_idx := b.group_stack[len(b.group_stack) - 1]
-	append(&b.nodes[parent_idx].children, node_id)
-
-	append(&b.group_stack, node_id)
-	return node_id
-}
-
-layout_group_end :: proc(b: ^LayoutBuilder) {
-	assert(len(b.group_stack) > 1, "layout_group_end called on root group")
-	pop(&b.group_stack)
-}
-
-layout_solve :: proc(b: ^LayoutBuilder) {
-	layout_solve_node(b, b.root, b.container)
-}
-
-layout_solve_node :: proc(b: ^LayoutBuilder, node_id: LayoutNodeId, rect: Rect) {
-	node := &b.nodes[node_id]
-
-	if node.kind == .Pane {
-		if len(node.id) > 0 {
-			b.rects[node.id] = rect
-		}
-		return
+	idx := lo.node_count
+	lo.nodes[idx] = Layout_Node{
+		id = .Root, is_group = true, group_axis = .Horizontal,
+		parent = -1, first_child = -1, next_sibling = -1,
 	}
+	lo.node_count += 1
+	lo.stack[lo.stack_top] = idx
+	lo.stack_top += 1
+}
 
-	total_fixed := 0
-	fill_count := 0
-	for child_id in node.children {
-		child := &b.nodes[child_id]
-		if child.size >= 0 {
-			total_fixed += child.size
+@(private)
+push_node :: proc(lo: ^LayoutBuilder, id: Pane_ID, is_group: bool, axis: Axis, size: Pane_Size) -> int {
+	idx := lo.node_count
+	lo.nodes[idx] = Layout_Node{
+		id = id, is_group = is_group, group_axis = axis, size = size,
+		parent = -1, first_child = -1, next_sibling = -1,
+	}
+	lo.node_count += 1
+
+	if lo.stack_top > 0 {
+		parent_idx := lo.stack[lo.stack_top - 1]
+		lo.nodes[idx].parent = parent_idx
+		p := &lo.nodes[parent_idx]
+		if p.first_child == -1 {
+			p.first_child = idx
 		} else {
-			fill_count += 1
+			sib := p.first_child
+			for lo.nodes[sib].next_sibling != -1 {
+				sib = lo.nodes[sib].next_sibling
+			}
+			lo.nodes[sib].next_sibling = idx
 		}
 	}
+	return idx
+}
 
-	available := node.axis == .Horizontal ? rect.w : rect.h
-	fill_size := fill_count > 0 ? (available - total_fixed) / fill_count : 0
+layout_group_begin :: proc(lo: ^LayoutBuilder, id: Pane_ID, axis: Axis, size: Pane_Size) {
+	push_node(lo, id, true, axis, size)
+	lo.stack[lo.stack_top] = lo.node_count - 1
+	lo.stack_top += 1
+}
 
-	pos := 0
-	for child_id in node.children {
-		child := &b.nodes[child_id]
-		child_size := child.size >= 0 ? child.size : fill_size
+layout_group_end :: proc(lo: ^LayoutBuilder) {
+	lo.stack_top -= 1
+}
+
+layout_pane :: proc(lo: ^LayoutBuilder, id: Pane_ID, size: Pane_Size) {
+	push_node(lo, id, false, .Horizontal, size)
+}
+
+layout_floating :: proc(
+	lo: ^LayoutBuilder, id: Pane_ID, anchor: Anchor,
+	w, h: int, offset_x := 0, offset_y := 0,
+) {
+	lo.floating[lo.floating_count] = Floating_Node{
+		id, anchor, w, h, offset_x, offset_y,
+	}
+	lo.floating_count += 1
+}
+
+layout_solve :: proc(lo: ^LayoutBuilder) {
+	root := lo.nodes[0]
+	lo.resolved[root.id] = lo.root_rect
+	if root.is_group {
+		solve_children(lo, 0, lo.root_rect)
+	}
+	solve_floating(lo)
+}
+
+@(private)
+solve_children :: proc(lo: ^LayoutBuilder, group_idx: int, r: Rect) {
+	node := &lo.nodes[group_idx]
+	axis := node.group_axis
+	total := axis == .Horizontal ? r.w : r.h
+
+	used := 0
+	fill_count := 0
+	child := node.first_child
+	for child != -1 {
+		c := &lo.nodes[child]
+		switch c.size.kind {
+		case .Fixed:    used += c.size.fixed
+		case .Measured: used += c.size.measure(c.size.data)
+		case .Fill:     fill_count += 1
+		}
+		child = c.next_sibling
+	}
+
+	remaining := max(total - used, 0)
+	fill_size := fill_count > 0 ? remaining / fill_count : 0
+	extra := fill_count > 0 ? remaining % fill_count : 0
+
+	cursor := axis == .Horizontal ? r.x : r.y
+	child = node.first_child
+	fill_seen := 0
+	for child != -1 {
+		c := &lo.nodes[child]
+		size: int
+		switch c.size.kind {
+		case .Fixed:    size = c.size.fixed
+		case .Measured: size = c.size.measure(c.size.data)
+		case .Fill:
+			size = fill_size
+			if fill_seen < extra { size += 1 }
+			fill_seen += 1
+		}
 
 		child_rect: Rect
-		if node.axis == .Horizontal {
-			child_rect = {rect.x + pos, rect.y, child_size, rect.h}
+		if axis == .Horizontal {
+			child_rect = {cursor, r.y, size, r.h}
 		} else {
-			child_rect = {rect.x, rect.y + pos, rect.w, child_size}
+			child_rect = {r.x, cursor, r.w, size}
 		}
 
-		layout_solve_node(b, child_id, child_rect)
-		pos += child_size
+		lo.resolved[c.id] = child_rect
+		if c.is_group {
+			solve_children(lo, child, child_rect)
+		}
+
+		cursor += size
+		child = c.next_sibling
 	}
 }
 
-layout_get :: proc(b: ^LayoutBuilder, id: string) -> Rect {
-	if r, ok := b.rects[id]; ok {
-		return r
+@(private)
+solve_floating :: proc(lo: ^LayoutBuilder) {
+	for i in 0 ..< lo.floating_count {
+		f := lo.floating[i]
+		r: Rect
+		switch f.anchor {
+		case .Center:
+			r = {
+				lo.root_rect.x + lo.root_rect.w / 2 - f.w / 2,
+				lo.root_rect.y + lo.root_rect.h / 2 - f.h / 2,
+				f.w, f.h,
+			}
+		case .Top_Right:
+			r = {
+				lo.root_rect.x + lo.root_rect.w - f.w - f.offset_x,
+				lo.root_rect.y + 1 + f.offset_y,
+				f.w, f.h,
+			}
+		case .Top_Left:
+			r = {lo.root_rect.x + f.offset_x, lo.root_rect.y + f.offset_y, f.w, f.h}
+		case .Bottom_Left:
+			r = {
+				lo.root_rect.x + f.offset_x,
+				lo.root_rect.y + lo.root_rect.h - f.h - f.offset_y,
+				f.w, f.h,
+			}
+		}
+		lo.resolved[f.id] = r
 	}
-	return Rect{}
 }
 
-layout_destroy :: proc(b: ^LayoutBuilder) {
-	for node in b.nodes {
-		delete(node.children)
-	}
-	delete(b.nodes)
-	delete(b.group_stack)
-	delete(b.rects)
+layout_get :: proc(lo: ^LayoutBuilder, id: Pane_ID) -> Rect {
+	return lo.resolved[id]
 }

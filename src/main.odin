@@ -42,21 +42,15 @@ FocusPane :: enum {
 	Messages,
 }
 
-FrameLayout :: struct {
-	body:      Rect,
-	chats:     Rect,
-	messages:  Rect,
-	chat_info: Rect,
-}
-
 App :: struct {
 	ncs:                    ^nc.Notcurses,
 	pl:                     ^nc.Plane,
 	td:                     tdlib.Client,
 	auth:                   Auth,
 	focus:                  FocusPane,
-	fl:                     FrameLayout,
+	layout:                 LayoutBuilder,
 	input_box:              InputBox,
+	input_box_width:        int,
 	status_buf:             strings.Builder,
 	chats:                  [dynamic]ChatInfo,
 	chat_sel:               int,
@@ -287,7 +281,7 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	case PasteMsg:
 		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 			input_box_add_text(&app.input_box, m.text)
-			input_box_ensure_cursor_visible(&app.input_box, app.fl.messages.w - INPUT_PREFIX_WIDTH)
+			input_box_ensure_cursor_visible(&app.input_box, layout_get(&app.layout, .Msg_Input).w - INPUT_PREFIX_WIDTH)
 		}
 	}
 }
@@ -336,7 +330,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	if update_auth(app, ni) {return}
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
-		avail_w := app.fl.messages.w
+		avail_w := layout_get(&app.layout, .Msg_Input).w
 		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
@@ -409,87 +403,118 @@ draw :: proc(app: ^App) {
 	nc.putstr_yx(app.pl, 0, cols - 20, strings.to_string(app.status_buf))
 	reset_fg(app.pl)
 
+	body := Rect{0, 1, cols, rows - 1}
+	layout_begin(&app.layout, body)
+
 	if app.focus == .Auth {
-		app.fl.body = Rect{0, 1, cols, rows - 1}
+		layout_solve(&app.layout)
 		draw_auth(app, rows, cols)
-		return
+	} else {
+		layout_pane(&app.layout, .Chats, fixed(25))
+
+		layout_group_begin(&app.layout, .Messages, .Vertical, fill())
+			layout_pane(&app.layout, .Msg_Header, fixed(1))
+			layout_pane(&app.layout, .Msg_Content, fill())
+			layout_pane(&app.layout, .Msg_Input, measure(input_box_measure, app))
+		layout_group_end(&app.layout)
+
+		if app.show_chat_info {
+			layout_group_begin(&app.layout, .Chat_Info, .Vertical, fixed(30))
+				layout_pane(&app.layout, .Chat_Info_Top, fill())
+				layout_pane(&app.layout, .Chat_Info_Bottom, fill())
+			layout_group_end(&app.layout)
+		}
+
+		layout_solve(&app.layout)
+
+		draw_chat_list(app, layout_get(&app.layout, .Chats))
+
+		draw_messages(
+			app,
+			layout_get(&app.layout, .Msg_Header),
+			layout_get(&app.layout, .Msg_Content),
+			layout_get(&app.layout, .Msg_Input),
+		)
+
+		if app.show_chat_info {
+			draw_chat_info(
+				app,
+				layout_get(&app.layout, .Chat_Info_Top),
+				layout_get(&app.layout, .Chat_Info_Bottom),
+			)
+		}
 	}
 
-	lo: LayoutBuilder
-	layout_begin(&lo, .Horizontal, Rect{0, 1, cols, rows - 1})
-		layout_pane(&lo, "chats", 25)
-		layout_pane(&lo, "messages", -1)
-		if app.show_chat_info do layout_pane(&lo, "chat_info", 30)
-	layout_solve(&lo)
-		draw_chat_list(app, layout_get(&lo, "chats"))
-		app.fl.messages = layout_get(&lo, "messages")
-		draw_messages(app, app.fl.messages)
-		if app.show_chat_info do draw_chat_info(app, layout_get(&lo, "chat_info"))
-	layout_destroy(&lo)
+	if app.modal.active {
+		layout_floating(&app.layout, .Modal, .Center, 36, modal_height(app.modal.type))
+		layout_solve(&app.layout)
+		draw_modal(app, layout_get(&app.layout, .Modal))
+	}
 
 	draw_notifications(app, cols)
-	draw_modal(app, rows, cols)
-
 }
 
-draw_chat_info :: proc(app: ^App, r: Rect) {
-	// separator along left edge
+modal_height :: proc(t: ModalType) -> int {
+	#partial switch t {
+	case .Download: return 6
+	case .Delete:   return 7
+	case:           return 0
+	}
+}
+
+draw_chat_info :: proc(app: ^App, top: Rect, bottom: Rect) {
+	// separator along left edge of entire pane
 	set_fg(app.pl, GRAY_DARK)
-	for y in r.y ..< r.y + r.h {
-		nc.putstr_yx(app.pl, y, r.x, "│")
+	for y in top.y ..< top.y + top.h {
+		nc.putstr_yx(app.pl, y, top.x, "│")
+	}
+	for y in bottom.y ..< bottom.y + bottom.h {
+		nc.putstr_yx(app.pl, y, bottom.x, "│")
 	}
 	reset_fg(app.pl)
 
 	if app.active_idx < 0 {return}
 	ci := &app.chats[app.active_idx]
-	mid := r.y + r.h / 2
 
 	// ── top half: chat info ──
 	set_fg(app.pl, PURPLE)
-	nc.putstr_yx(app.pl, r.y, r.x + 2, "Chat Info")
+	nc.putstr_yx(app.pl, top.y, top.x + 2, "Chat Info")
 	reset_fg(app.pl)
 
 	set_fg(app.pl, GRAY)
-	nc.putstr_yx(app.pl, r.y + 2, r.x + 2, fmt.tprintf("ID: %d", ci.id))
+	nc.putstr_yx(app.pl, top.y + 2, top.x + 2, fmt.tprintf("ID: %d", ci.id))
 	nc.putstr_yx(
 		app.pl,
-		r.y + 3,
-		r.x + 2,
+		top.y + 3,
+		top.x + 2,
 		fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
 	)
 	nc.putstr_yx(
 		app.pl,
-		r.y + 4,
-		r.x + 2,
+		top.y + 4,
+		top.x + 2,
 		fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
 	)
-	nc.putstr_yx(app.pl, r.y + 5, r.x + 2, fmt.tprintf("unread:      %d", ci.unread_count))
-	reset_fg(app.pl)
-
-	// ── horizontal separator ──
-	set_fg(app.pl, GRAY_DARK)
-	for x in r.x + 1 ..< r.x + r.w {
-		nc.putstr_yx(app.pl, mid, x, "─")
-	}
+	nc.putstr_yx(app.pl, top.y + 5, top.x + 2, fmt.tprintf("unread:      %d", ci.unread_count))
 	reset_fg(app.pl)
 
 	// ── bottom half: message under cursor ──
 	set_fg(app.pl, PURPLE)
-	nc.putstr_yx(app.pl, mid + 1, r.x + 2, "Cursor Message")
+	nc.putstr_yx(app.pl, bottom.y + 1, bottom.x + 2, "Cursor Message")
 	reset_fg(app.pl)
 
 	cursor_idx := get_cursor_idx(ci)
 	if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 		msg := &ci.messages[cursor_idx]
 		set_fg(app.pl, GRAY)
-		nc.putstr_yx(app.pl, mid + 3, r.x + 2, fmt.tprintf("ID:      %d", msg.id))
-		nc.putstr_yx(app.pl, mid + 4, r.x + 2, fmt.tprintf("date:    %d", msg.date))
-		nc.putstr_yx(app.pl, mid + 5, r.x + 2, fmt.tprintf("sender:  %d", msg.sender_id))
-		nc.putstr_yx(app.pl, mid + 6, r.x + 2, fmt.tprintf("outgoing: %v", msg.outgoing))
-		nc.putstr_yx(app.pl, mid + 7, r.x + 2, fmt.tprintf("edited:   %v", msg.edited))
-		nc.putstr_yx(app.pl, mid + 8, r.x + 2, fmt.tprintf("forwarded:%v", msg.forwarded))
-		nc.putstr_yx(app.pl, mid + 9, r.x + 2, fmt.tprintf("reply_to: %d", msg.reply_to_msg_id))
-		nc.putstr_yx(app.pl, mid + 10, r.x + 2, fmt.tprintf("pending:  %v", msg.pending))
+		nc.putstr_yx(app.pl, bottom.y + 3, bottom.x + 2, fmt.tprintf("ID:      %d", msg.id))
+		nc.putstr_yx(app.pl, bottom.y + 4, bottom.x + 2, fmt.tprintf("date:    %d", msg.date))
+		nc.putstr_yx(app.pl, bottom.y + 5, bottom.x + 2, fmt.tprintf("sender:  %d", msg.sender_id))
+		nc.putstr_yx(app.pl, bottom.y + 6, bottom.x + 2, fmt.tprintf("outgoing: %v", msg.outgoing))
+		nc.putstr_yx(app.pl, bottom.y + 7, bottom.x + 2, fmt.tprintf("edited:   %v", msg.edited))
+		nc.putstr_yx(app.pl, bottom.y + 8, bottom.x + 2, fmt.tprintf("forwarded:%v", msg.forwarded))
+		nc.putstr_yx(app.pl, bottom.y + 9, bottom.x + 2, fmt.tprintf("reply_to: %d", msg.reply_to_msg_id))
+		nc.putstr_yx(app.pl, bottom.y + 10, bottom.x + 2, fmt.tprintf("pending:  %v", msg.pending))
 		reset_fg(app.pl)
 	}
 }

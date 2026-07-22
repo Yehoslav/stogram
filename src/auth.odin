@@ -119,7 +119,7 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if app.focus != .Auth {return false}
 	#partial switch app.auth.step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
-		if input_box_process_key(&app.input_box, ni, app.fl.body.w) == .Submitted {
+		if input_box_process_key(&app.input_box, ni, layout_get(&app.layout, .Root).w) == .Submitted {
 			submit_input(app)
 		}
 		return true

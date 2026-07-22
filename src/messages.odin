@@ -24,6 +24,11 @@ DisplayRow :: struct {
 
 NCSTICKER_ROWS :: 5
 
+input_box_measure :: proc(data: any) -> int {
+	app := data.(^App)
+	return input_box_height(&app.input_box, app.input_box_width, app.editor.waiting)
+}
+
 mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
 	if ci.msg_cursor_id == 0 {return}
 	msg_idx := -1
@@ -340,7 +345,10 @@ build_display_rows :: proc(
 	return
 }
 
-draw_messages :: proc(app: ^App, r: Rect) {
+draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
+	r := content_r
+	app.input_box_width = r.w
+
 	if app.active_idx < 0 {
 		set_fg(app.pl, GRAY_DIM)
 		nc.putstr_yx(
@@ -360,21 +368,18 @@ draw_messages :: proc(app: ^App, r: Rect) {
 
 	msg_x := r.x
 	avail_w := r.w
-	msg_rows := r.h - 1
+	msg_rows := r.h
 	if avail_w < 10 do return
-
-	ib_h := input_box_height(&app.input_box, avail_w, app.editor.waiting)
-	if ib_h > 0 do msg_rows -= ib_h
 
 	set_fg(app.pl, GRAY)
 	if app.focus == .Messages {
-		nc.putstr_yx(app.pl, r.y, msg_x, "Messages ◀")
+		nc.putstr_yx(app.pl, header_r.y, header_r.x, "Messages ◀")
 		set_fg(app.pl, CYAN)
 	} else {
-		nc.putstr_yx(app.pl, r.y, msg_x, "Messages")
+		nc.putstr_yx(app.pl, header_r.y, header_r.x, "Messages")
 	}
-	for x in msg_x + 20 ..< r.x + r.w {
-		nc.putstr_yx(app.pl, r.y, x, "─")
+	for x in header_r.x + 20 ..< header_r.x + header_r.w {
+		nc.putstr_yx(app.pl, header_r.y, x, "─")
 	}
 	reset_fg(app.pl)
 
@@ -388,8 +393,8 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		return
 	}
 
-	// draw input box component at bottom
-	if ib_h > 0 {
+	// draw input box component
+	if input_r.h > 0 {
 		chat_name := "Unknown"
 		for c in app.chats {
 			if c.id == app.editor.chat_id {chat_name = c.title; break}
@@ -397,8 +402,8 @@ draw_messages :: proc(app: ^App, r: Rect) {
 		input_box_draw(
 			&app.input_box,
 			app.pl,
-			Rect{msg_x, r.y + r.h - ib_h, avail_w, ib_h},
-			avail_w,
+			input_r,
+			input_r.w,
 			app.editor.waiting,
 			chat_name,
 		)
@@ -456,7 +461,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	for ri in 0 ..< len(disp_rows) {
 		if y := scroll_item(&sv, 1); y >= 0 {
 			row := disp_rows[ri]
-			ty := y + r.y + 1
+			ty := y + r.y
 			txt := row.text
 
 			n := 0

@@ -4,43 +4,56 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
+
+Subprocess :: struct {
+	waiting: bool,
+	process: os.Process,
+	chat_id: i64,
+}
+
+Editor :: struct {
+	using subprocess: Subprocess,
+	initial_text:     string,
+	path:             string,
+	name:             string,
+}
 cleanup_editor :: proc(app: ^App) {
-	delete(app.editor_initial_text)
-	app.editor_initial_text = ""
-	delete(app.editor_name)
-	app.editor_name = ""
-	_ = os.remove(app.editor_path)
-	app.editor_path = ""
-	app.editor_chat_id = 0
+	delete(app.editor.initial_text)
+	app.editor.initial_text = ""
+	delete(app.editor.name)
+	app.editor.name = ""
+	_ = os.remove(app.editor.path)
+	app.editor.path = ""
+	app.editor.chat_id = 0
 }
 
 handle_editor_done :: proc(app: ^App) {
-	state, w_err := os.process_wait(app.editor_proc, 0)
+	state, w_err := os.process_wait(app.editor.process, 0)
 	if w_err != nil || !state.exited {return}
-	app.editor_waiting = false
+	app.editor.waiting = false
 	defer cleanup_editor(app)
 
 	if !state.success {
 		push_notification(
 			app,
-			fmt.tprintf("'%s' failed (exit code %d)", app.editor_name, state.exit_code),
+			fmt.tprintf("'%s' failed (exit code %d)", app.editor.name, state.exit_code),
 		)
 		return
 	}
 
-	data, r_err := os.read_entire_file(app.editor_path, context.temp_allocator)
+	data, r_err := os.read_entire_file(app.editor.path, context.temp_allocator)
 	chat_name := "Unknown"
 	for c in app.chats {
-		if c.id == app.editor_chat_id {
+		if c.id == app.editor.chat_id {
 			chat_name = c.title
 			break
 		}
 	}
-	same_chat := app.active_chat == app.editor_chat_id
+	same_chat := app.active_chat == app.editor.chat_id
 	if r_err == nil && len(data) > 0 {
 		content := strings.trim_space(string(data))
 		if len(content) > 0 {
-			if content == app.editor_initial_text {
+			if content == app.editor.initial_text {
 				push_notification(
 					app,
 					fmt.tprintf("Editor didn't modify the file for %s", chat_name),
@@ -74,12 +87,12 @@ handle_editor_done :: proc(app: ^App) {
 }
 
 launch_editor :: proc(app: ^App) {
-	if app.editor_waiting {return}
+	if app.editor.waiting {return}
 	pid := os.get_pid()
-	app.editor_path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
+	app.editor.path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
 	text := input_box_text(&app.input_box)
 	if len(text) > 0 {
-		f, err := os.open(app.editor_path, {.Write, .Create}, os.Permissions_Default_File)
+		f, err := os.open(app.editor.path, {.Write, .Create}, os.Permissions_Default_File)
 		if err == nil {
 			_, _ = os.write(f, transmute([]byte)text)
 			_ = os.close(f)
@@ -90,23 +103,23 @@ launch_editor :: proc(app: ^App) {
 	editor_cmd := os.get_env("EDITOR", context.temp_allocator)
 	if editor_cmd == "" {editor_cmd = "vi"}
 	p, err := os.process_start(
-		os.Process_Desc{command = {term, "-e", editor_cmd, app.editor_path}},
+		os.Process_Desc{command = {term, "-e", editor_cmd, app.editor.path}},
 	)
 	if err != nil {
 		push_notification(app, fmt.tprintf("Failed to launch editor: %s", os.error_string(err)))
-		_ = os.remove(app.editor_path)
-		app.editor_path = ""
+		_ = os.remove(app.editor.path)
+		app.editor.path = ""
 		return
 	}
-	app.editor_initial_text = strings.clone(text)
-	app.editor_name = strings.clone(editor_cmd)
-	app.editor_chat_id = app.active_chat
+	app.editor.initial_text = strings.clone(text)
+	app.editor.name = strings.clone(editor_cmd)
+	app.editor.chat_id = app.active_chat
 	chat_name := "Unknown"
 	for c in app.chats {
 		if c.id == app.active_chat {chat_name = c.title; break}
 	}
-	app.editor_proc = p
-	app.editor_waiting = true
+	app.editor.process = p
+	app.editor.waiting = true
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
 	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)

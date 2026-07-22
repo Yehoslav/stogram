@@ -29,23 +29,6 @@ Msg :: union {
 
 MAX_VIEWPORT_SIZE :: 500
 
-HistoryMode :: enum {
-	Initial,
-	Older,
-	Newer,
-	AroundReply,
-	ReplyPrefetch,
-}
-
-HistoryRequest :: struct {
-	token:      string,
-	chat_id:    i64,
-	mode:       HistoryMode,
-	target_id:  i64,
-	generation: u64,
-	only_local: bool,
-}
-
 UserInfo :: struct {
 	id:           i64,
 	display_name: string,
@@ -80,19 +63,6 @@ Modal :: struct {
 	revoke:  bool,
 }
 
-Subprocess :: struct {
-	waiting: bool,
-	process: os.Process,
-	chat_id: i64,
-}
-
-Editor :: struct {
-	using subprocess: Subprocess,
-	initial_text: string,
-	path: string,
-	name: string,
-}
-
 App :: struct {
 	ncs:                    ^nc.Notcurses,
 	pl:                     ^nc.Plane,
@@ -109,12 +79,7 @@ App :: struct {
 	active_chat:            i64,
 	users:                  map[i64]UserInfo,
 	sticker_planes:         [dynamic]^nc.Plane,
-	editor_waiting:         bool,
-	editor_proc:            os.Process,
-	editor_path:            string,
-	editor_chat_id:         i64,
-	editor_initial_text:    string,
-	editor_name:            string,
+	editor:                 Editor,
 	modal:                  Modal,
 	show_chat_info:         bool,
 	notifications:          [dynamic]Notification,
@@ -321,7 +286,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 		}
 	}
 
-	if app.editor_waiting {
+	if app.editor.waiting {
 		append(msgs, Msg(EditorPoll{}))
 	}
 }
@@ -349,9 +314,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ch == 0 {ch = key}
 
 	if key == 'q' && !app.input_box.is_typing {
-		if app.editor_waiting {
-			_ = os.process_kill(app.editor_proc)
-			app.editor_waiting = false
+		if app.editor.waiting {
+			_ = os.process_kill(app.editor.process)
+			app.editor.waiting = false
 			cleanup_editor(app)
 		}
 		tdlib.send(app.td, tdlib.close())
@@ -368,7 +333,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		if app.focus == .Messages &&
 		   app.active_idx >= 0 &&
 		   !app.input_box.is_typing &&
-		   !app.editor_waiting {
+		   !app.editor.waiting {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {

@@ -48,7 +48,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		app.focus = .Chats
 		return true
 	case 'r':
-		if app.editor_waiting {return true}
+		if app.editor.waiting {return true}
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
@@ -63,12 +63,12 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		input_box_clear(&app.input_box)
 		return true
 	case 'i':
-		if app.editor_waiting {return true}
+		if app.editor.waiting {return true}
 		app.input_box.is_typing = true
 		input_box_clear(&app.input_box)
 		return true
 	case 'e':
-		if app.editor_waiting {return true}
+		if app.editor.waiting {return true}
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
@@ -351,7 +351,7 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	msg_rows := r.h - 1
 	if avail_w < 10 do return
 
-	ib_h := input_box_height(&app.input_box, avail_w, app.editor_waiting)
+	ib_h := input_box_height(&app.input_box, avail_w, app.editor.waiting)
 	if ib_h > 0 do msg_rows -= ib_h
 
 	set_fg(app.pl, GRAY)
@@ -380,14 +380,14 @@ draw_messages :: proc(app: ^App, r: Rect) {
 	if ib_h > 0 {
 		chat_name := "Unknown"
 		for c in app.chats {
-			if c.id == app.editor_chat_id {chat_name = c.title; break}
+			if c.id == app.editor.chat_id {chat_name = c.title; break}
 		}
 		input_box_draw(
 			&app.input_box,
 			app.pl,
 			Rect{msg_x, r.y + r.h - ib_h, avail_w, ib_h},
 			avail_w,
-			app.editor_waiting,
+			app.editor.waiting,
 			chat_name,
 		)
 	}

@@ -8,6 +8,23 @@ import "core:strings"
 
 import "tdlib"
 
+HistoryMode :: enum {
+	Initial,
+	Older,
+	Newer,
+	AroundReply,
+	ReplyPrefetch,
+}
+
+HistoryRequest :: struct {
+	token:      string,
+	chat_id:    i64,
+	mode:       HistoryMode,
+	target_id:  i64,
+	generation: u64,
+	only_local: bool,
+}
+
 ChatInfo :: struct {
 	id:                      i64,
 	title:                   string,

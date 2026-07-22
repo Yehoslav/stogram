@@ -27,62 +27,6 @@ Msg :: union {
 
 MAX_VIEWPORT_SIZE :: 500
 
-ChatInfo :: struct {
-	id:                       i64,
-	title:                    string,
-	order:                    i64,
-	user_id:                  i64,
-	messages:                 [dynamic]MessageInfo,
-	msg_cursor_id:            i64,
-	msg_scroll:               int,
-	loaded:                   bool,
-	last_read_outbox_msg_id:  i64,
-	last_read_inbox_msg_id:   i64,
-	unread_count:             i64,
-	top_loaded:               bool,
-	bot_loaded:               bool,
-	history_generation:       u64,
-}
-
-MediaType :: enum {
-	Text,
-	Photo,
-	Video,
-	VideoNote,
-	Audio,
-	VoiceNote,
-	Document,
-	Animation,
-	Location,
-	Contact,
-	Poll,
-	Dice,
-	Game,
-	Sticker,
-	Other,
-}
-
-MessageInfo :: struct {
-	id:              i64,
-	chat_id:         i64,
-	sender_id:       i64,
-	content:         string,
-	date:            i64,
-	outgoing:        bool,
-	sender_is_user:  bool,
-	reply_to_msg_id: i64,
-	media_type:      MediaType,
-	file_id:         i32,
-	file_local_path: string,
-	caption:         string,
-	pending:         bool,
-	edited:          bool,
-	forwarded:       bool,
-	forward_from_name: string,
-	reply_to_content: string,
-	reply_to_sender:  string,
-}
-
 HistoryMode :: enum {
 	Initial,
 	Older,
@@ -105,24 +49,6 @@ UserInfo :: struct {
 	display_name: string,
 	online:       bool,
 	last_seen:    i64,
-}
-
-ReplyTarget :: struct {
-	msg_id:  i64,
-	sender:  string,
-	snippet: string,
-}
-
-AuthStep :: enum {
-	Init,
-	WaitTdlibParams,
-	EnterPhone,
-	WaitCode,
-	EnterCode,
-	WaitPassword,
-	EnterPassword,
-	Ready,
-	Closing,
 }
 
 FocusPane :: enum {
@@ -220,7 +146,7 @@ main :: proc() {
 	tdlib.set_log_verbosity(3)
 
 	td := tdlib.create()
-	defer tdlib.destroy(&td)
+	defer tdlib.destroy(td)
 
 	plane := nc.stdplane(ncs)
 
@@ -288,13 +214,13 @@ app_loop :: proc(app: ^App) {
 }
 
 poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
-	val, ok := tdlib.receive(&app.td, 0)
+	val, ok := tdlib.receive(app.td, 0)
 	if ok {
 		if obj, obj_ok := val.(json.Object); obj_ok {
 			append(msgs, Msg(TDLibEvent{obj}))
 		}
 		for {
-			val, ok := tdlib.receive(&app.td, 0)
+			val, ok := tdlib.receive(app.td, 0)
 			if !ok {break}
 			if obj, obj_ok := val.(json.Object); obj_ok {
 				append(msgs, Msg(TDLibEvent{obj}))
@@ -397,7 +323,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.editor_waiting = false
 			cleanup_editor(app)
 		}
-		tdlib.send(&app.td, tdlib.close())
+		tdlib.send(app.td, tdlib.close())
 		app.auth_step = .Closing
 		return
 	}
@@ -429,7 +355,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			#partial switch app.modal_type {
 			case .Delete:
 				tdlib.send(
-					&app.td,
+					app.td,
 					tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),
 				)
 				app.modal_active = false
@@ -454,7 +380,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 						if ci.messages[i].id == app.modal_msg_id {
 							msg := &ci.messages[i]
 							if msg.file_id != 0 {
-								tdlib.send(&app.td, tdlib.download_file(msg.file_id))
+								tdlib.send(app.td, tdlib.download_file(msg.file_id))
 								push_notification(app, "Downloading...")
 							}
 							break
@@ -479,12 +405,12 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			if len(text) > 0 {
 				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(
-						&app.td,
+						app.td,
 						tdlib.edit_message_text(app.active_chat, app.input_box.editing_msg_id, text),
 					)
 				} else if app.input_box.reply_target.msg_id != 0 {
 					tdlib.send(
-						&app.td,
+						app.td,
 						tdlib.send_message_with_reply(
 							app.active_chat,
 							text,
@@ -492,7 +418,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 						),
 					)
 				} else {
-					tdlib.send(&app.td, tdlib.send_message(app.active_chat, text))
+					tdlib.send(app.td, tdlib.send_message(app.active_chat, text))
 				}
 			}
 			input_box_clear(&app.input_box)
@@ -509,7 +435,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if update_chat_list(app, key) {return}
 	if key == 'r' && ni.modifiers - {.NUMLOCK} == {.CTRL} && app.focus == .Messages && app.active_idx >= 0 {
 		push_notification(app, "Refreshing chat info...")
-		tdlib.send(&app.td, tdlib.get_chat(app.active_chat))
+		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
 		return
 	}
 	if key == 'S' && ni.modifiers - {.NUMLOCK} == {.SHIFT} && app.active_idx >= 0 {

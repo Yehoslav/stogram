@@ -8,6 +8,18 @@ import "core:strings"
 import nc "notcurses"
 import "tdlib"
 
+AuthStep :: enum {
+	Init,
+	WaitTdlibParams,
+	EnterPhone,
+	WaitCode,
+	EnterCode,
+	WaitPassword,
+	EnterPassword,
+	Ready,
+	Closing,
+}
+
 handle_auth_state :: proc(app: ^App, state: json.Object) {
 	auth_state, ok := tdlib.parse_auth_state(state)
 	if !ok {
@@ -21,7 +33,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	#partial switch auth_state {
 	case .WaitTdlibParameters:
 		params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
-		tdlib.send(&app.td, params)
+		tdlib.send(app.td, params)
 
 	case .WaitPhoneNumber:
 		app.auth_step = .EnterPhone
@@ -58,7 +70,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		write_sb(&app.info_buf, "Ready")
 
 		req := tdlib.get_chats(50)
-		tdlib.send(&app.td, req)
+		tdlib.send(app.td, req)
 
 	case .Closed:
 		app.auth_step = .Closing
@@ -77,20 +89,20 @@ submit_input :: proc(app: ^App) {
 		update_sb(&app.info_buf, "Phone: %s", text)
 		write_sb(&app.status_buf, "Requesting code...")
 		req := tdlib.set_authentication_phone_number(text)
-		tdlib.send(&app.td, req)
+		tdlib.send(app.td, req)
 
 	case .EnterCode:
 		app.auth_step = .WaitPassword
 		strings.builder_reset(&app.prompt_buf)
 		write_sb(&app.status_buf, "Checking code...")
 		req := tdlib.check_authentication_code(text)
-		tdlib.send(&app.td, req)
+		tdlib.send(app.td, req)
 
 	case .EnterPassword:
 		strings.builder_reset(&app.prompt_buf)
 		write_sb(&app.status_buf, "Checking password...")
 		req := tdlib.check_authentication_password(text)
-		tdlib.send(&app.td, req)
+		tdlib.send(app.td, req)
 	}
 
 	input_box_clear(&app.input_box)

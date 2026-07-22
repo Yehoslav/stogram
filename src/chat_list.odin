@@ -16,7 +16,7 @@ preview_chat :: proc(app: ^App, idx: int) {
 	update_sb(&app.status_buf, "Chat: %s", ci.title)
 	if ci.loaded do return
 
-	tdlib.send(&app.td, tdlib.get_chat(ci.id))
+	tdlib.send(app.td, tdlib.get_chat(ci.id))
 	send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
 }
 
@@ -42,7 +42,7 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 			if app.active_idx != app.chat_sel {
 				preview_chat(app, app.chat_sel)
 			}
-			tdlib.send(&app.td, tdlib.open_chat(sel.id))
+			tdlib.send(app.td, tdlib.open_chat(sel.id))
 			update_sb(&app.status_buf, "Chat: %s", sel.title)
 			app.focus = .Messages
 		}

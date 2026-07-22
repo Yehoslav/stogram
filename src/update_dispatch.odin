@@ -174,7 +174,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					ci.messages[i].caption = strings.clone(parsed.caption)
 				}
 				if parsed.file_local_path == "" && parsed.file_id != 0 {
-					tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
+					tdlib.send(app.td, tdlib.download_file(parsed.file_id))
 				}
 				ci.messages[i].edited = true
 				break

@@ -5,20 +5,18 @@ import "core:encoding/json"
 import "core:log"
 import "core:strings"
 
-Client :: struct {
-	handle: rawptr,
-}
+Client :: distinct rawptr
 
 create :: proc() -> Client {
 	handle := _client_create()
-	return Client{handle = handle}
+	return Client(handle)
 }
 
-destroy :: proc(cl: ^Client) {
-	_client_destroy(cl.handle)
+destroy :: proc(cl: Client) {
+	_client_destroy(cl)
 }
 
-send :: proc(cl: ^Client, req: any) {
+send :: proc(cl: Client, req: any) {
 	data, err := json.marshal(req)
 	if err != nil {
 		log.errorf("tdlib send marshal: %v", err)
@@ -26,12 +24,12 @@ send :: proc(cl: ^Client, req: any) {
 	}
 	defer delete(data)
 	c_str := strings.clone_to_cstring(string(data))
-	_client_send(cl.handle, c_str)
+	_client_send(cl, c_str)
 	delete(c_str)
 }
 
-receive :: proc(cl: ^Client, timeout_secs: f64) -> (json.Value, bool) {
-	c_str := _client_receive(cl.handle, c.double(timeout_secs))
+receive :: proc(cl: Client, timeout_secs: f64) -> (json.Value, bool) {
+	c_str := _client_receive(cl, c.double(timeout_secs))
 	if c_str == nil {
 		return nil, false
 	}
@@ -46,7 +44,7 @@ receive :: proc(cl: ^Client, timeout_secs: f64) -> (json.Value, bool) {
 	return val, true
 }
 
-execute :: proc(cl: ^Client, req: any) -> (json.Value, bool) {
+execute :: proc(cl: Client, req: any) -> (json.Value, bool) {
 	data, marshal_err := json.marshal(req)
 	if marshal_err != nil {
 		log.errorf("tdlib execute marshal: %v", marshal_err)
@@ -55,7 +53,7 @@ execute :: proc(cl: ^Client, req: any) -> (json.Value, bool) {
 	defer delete(data)
 	req_cstr := strings.clone_to_cstring(string(data))
 	defer delete(req_cstr)
-	c_str := _client_execute(cl.handle, req_cstr)
+	c_str := _client_execute(cl, req_cstr)
 	if c_str == nil {
 		return nil, false
 	}

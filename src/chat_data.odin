@@ -8,6 +8,62 @@ import "core:strings"
 
 import "tdlib"
 
+ChatInfo :: struct {
+	id:                       i64,
+	title:                    string,
+	order:                    i64,
+	user_id:                  i64,
+	messages:                 [dynamic]MessageInfo,
+	msg_cursor_id:            i64,
+	msg_scroll:               int,
+	loaded:                   bool,
+	last_read_outbox_msg_id:  i64,
+	last_read_inbox_msg_id:   i64,
+	unread_count:             i64,
+	top_loaded:               bool,
+	bot_loaded:               bool,
+	history_generation:       u64,
+}
+
+MediaType :: enum {
+	Text,
+	Photo,
+	Video,
+	VideoNote,
+	Audio,
+	VoiceNote,
+	Document,
+	Animation,
+	Location,
+	Contact,
+	Poll,
+	Dice,
+	Game,
+	Sticker,
+	Other,
+}
+
+MessageInfo :: struct {
+	id:              i64,
+	chat_id:         i64,
+	sender_id:       i64,
+	content:         string,
+	date:            i64,
+	outgoing:        bool,
+	sender_is_user:  bool,
+	reply_to_msg_id: i64,
+	media_type:      MediaType,
+	file_id:         i32,
+	file_local_path: string,
+	caption:         string,
+	pending:         bool,
+	edited:          bool,
+	forwarded:       bool,
+	forward_from_name: string,
+	reply_to_content: string,
+	reply_to_sender:  string,
+}
+
 destroy_message :: proc(msg: ^MessageInfo) {
 	delete(msg.content)
 	delete(msg.file_local_path)
@@ -107,7 +163,7 @@ send_history_request :: proc(
 		only_local,
 	)
 	tdlib.send(
-		&app.td,
+		app.td,
 		tdlib.get_chat_history(chat_id, limit, from_message_id, offset, token, only_local),
 	)
 }
@@ -155,7 +211,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 	if content_obj, ok := tdlib.get_object(msg_obj, "content"); ok {
 		parsed = parse_message_content(content_obj)
 		if parsed.file_local_path == "" && parsed.file_id != 0 {
-			tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
+			tdlib.send(app.td, tdlib.download_file(parsed.file_id))
 		}
 	}
 
@@ -180,7 +236,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 					forward_from_name = app.users[fwd_uid].display_name
 				} else {
 					forward_from_name = fmt.tprintf("User%d", fwd_uid)
-					tdlib.send(&app.td, tdlib.get_user(fwd_uid))
+					tdlib.send(app.td, tdlib.get_user(fwd_uid))
 				}
 			}
 		case "messageForwardOriginChannel":
@@ -220,7 +276,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		forward_from_name = strings.clone(forward_from_name),
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
-		tdlib.send(&app.td, tdlib.get_user(info.sender_id))
+		tdlib.send(app.td, tdlib.get_user(info.sender_id))
 	}
 	return info, true
 }
@@ -338,7 +394,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		app.next_history_token += 1
 		token := fmt.aprintf("reply-%d", app.next_history_token)
 		app.pending_single_replies[token] = {chat_id = ci.id, referring_msg_id = msg_id}
-		tdlib.send(&app.td, tdlib.get_message(ci.id, rid, token))
+		tdlib.send(app.td, tdlib.get_message(ci.id, rid, token))
 	}
 	delete(reply_ids)
 	ci.loaded = true

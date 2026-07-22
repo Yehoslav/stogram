@@ -37,7 +37,7 @@ mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
 	msg := ci.messages[msg_idx]
 	if msg.outgoing {return}
 	if ci.last_read_inbox_msg_id > 0 && msg.id <= ci.last_read_inbox_msg_id {return}
-	tdlib.send(&app.td, tdlib.view_messages(app.active_chat, {msg.id}))
+	tdlib.send(app.td, tdlib.view_messages(app.active_chat, {msg.id}))
 }
 
 update_messages :: proc(app: ^App, key: rune) -> bool {

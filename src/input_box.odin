@@ -18,6 +18,12 @@ InputLine :: struct {
 	continuation: bool, // true = soft-wrapped continuation
 }
 
+ReplyTarget :: struct {
+	msg_id:  i64,
+	sender:  string,
+	snippet: string,
+}
+
 InputBox :: struct {
 	text:            [dynamic]rune,
 	cursor_pos:      int, // rune index into text

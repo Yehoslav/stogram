@@ -1,10 +1,11 @@
 package main
 
 import "core:encoding/json"
-import "core:time"
+import "core:fmt"
 import "core:log"
 import "core:strings"
 
+import nc "notcurses"
 import "tdlib"
 
 handle_auth_state :: proc(app: ^App, state: json.Object) {
@@ -93,4 +94,30 @@ submit_input :: proc(app: ^App) {
 	}
 
 	input_box_clear(&app.input_box)
+}
+
+update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
+	if app.focus != .Auth {return false}
+	#partial switch app.auth_step {
+	case .EnterPhone, .EnterCode, .EnterPassword:
+		if input_box_process_key(&app.input_box, ni, app.fl.body.w) == .Submitted {
+			submit_input(app)
+		}
+		return true
+	}
+	return false
+}
+
+draw_auth :: proc(app: ^App, rows: int, cols: int) {
+	if app.auth_step == .Ready {return}
+	if info := strings.to_string(app.info_buf); info != "" {
+		set_fg(app.pl, GRAY_LIGHT)
+		nc.putstr_yx(app.pl, rows - 2, 0, info)
+		reset_fg(app.pl)
+	}
+	if prompt := strings.to_string(app.prompt_buf); prompt != "" {
+		nc.putstr_yx(app.pl, rows / 2 - 1, 2, prompt)
+		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
+		nc.putstr_yx(app.pl, rows / 2, 2, input_line)
+	}
 }

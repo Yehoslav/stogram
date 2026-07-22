@@ -1,0 +1,298 @@
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:log"
+import "core:strings"
+
+import "tdlib"
+
+handle_update :: proc(app: ^App, obj: json.Object) {
+	capture_frame(app, obj)
+	// History results are correlated through TDLib's application-defined @extra.
+	// This must happen before generic update/error handling because several history
+	// requests can be in flight at once.
+	if token, ok := tdlib.get_string(obj, "@extra"); ok {
+		if request, pending := app.pending_history[token]; pending {
+			_, _ = delete_key(&app.pending_history, token)
+			delete(request.token)
+			if tdlib.is_error(obj) {
+				code, _ := tdlib.get_error_code(obj)
+				message, _ := tdlib.get_error_message(obj)
+				push_notification(app, fmt.tprintf("History request failed (%d): %s", code, message))
+				log.errorf("History request failed %d: %s", code, message)
+				return
+			}
+			load_messages(app, obj, request)
+			return
+		}
+		if info, pending := app.pending_single_replies[token]; pending {
+			_, _ = delete_key(&app.pending_single_replies, token)
+			log.infof("%v", obj)
+			if tdlib.is_error(obj) {return}
+			if target, ok := parse_message_info(app, obj); ok {
+				ci := find_chat_by_id(app.chats, info.chat_id)
+				if ci == nil {return}
+				if ref := find_msg_by_id(ci.messages, info.referring_msg_id); ref != nil && ref.reply_to_content == "" {
+					delete(ref.reply_to_sender)
+					ref.reply_to_sender = strings.clone(get_sender_name(app, &target))
+					delete(ref.reply_to_content)
+					ref.reply_to_content = strings.clone(target.content)
+				}
+			}
+			return
+		}
+	}
+
+	if tdlib.is_error(obj) {
+		code, _ := tdlib.get_error_code(obj)
+		msg, msg_ok := tdlib.get_error_message(obj)
+		if msg_ok {
+			push_notification(app, fmt.tprintf("Error %d: %s", code, msg))
+			log.errorf("TDLib error %d: %s", code, msg)
+		}
+		return
+	}
+
+	#partial switch tdlib.parse_update_type(obj) {
+	case .AuthorizationState:
+		state_obj, ok := tdlib.get_object(obj, "authorization_state")
+		if !ok {
+			log.error("updateAuthorizationState missing authorization_state")
+			return
+		}
+		handle_auth_state(app, state_obj)
+
+	case .NewChat:
+		chat_obj, ok := tdlib.get_object(obj, "chat")
+		if !ok do return
+		add_chat_from_json(app, chat_obj)
+
+	case .ChatPosition:
+		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
+		pos_obj, pos_ok := tdlib.get_object(obj, "position")
+		if !cid_ok || !pos_ok do return
+		update_chat_position(app, chat_id, pos_obj)
+
+	case .ChatReadOutbox:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		last_read, _ := tdlib.get_int(obj, "last_read_outbox_message_id")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == chat_id {
+				app.chats[i].last_read_outbox_msg_id = last_read
+				break
+			}
+		}
+
+	case .ChatReadInbox:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		last_read, _ := tdlib.get_int(obj, "last_read_inbox_message_id")
+		unread, _ := tdlib.get_int(obj, "unread_count")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == chat_id {
+				app.chats[i].last_read_inbox_msg_id = last_read
+				app.chats[i].unread_count = unread
+				break
+			}
+		}
+
+	case .ConnectionState:
+		conn_obj, _ := tdlib.get_object(obj, "state")
+		if conn_state, ok := tdlib.parse_connection_state(conn_obj); ok {
+			log.infof("Connection state: %v", conn_state)
+			update_sb(&app.info_buf, "Connection: %v", conn_state)
+		}
+
+	case .NewMessage:
+		msg_obj, ok := tdlib.get_object(obj, "message")
+		if ok {add_message_from_json(app, msg_obj)}
+
+	case .MessageSendSucceeded:
+		if app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		old_id, _ := tdlib.get_int(obj, "old_message_id")
+		if msg_obj, ok := tdlib.get_object(obj, "message"); ok {
+			new_id, _ := tdlib.get_int(msg_obj, "chat_id") // skip
+			new_id, _ = tdlib.get_int(msg_obj, "id")
+			for i in 0 ..< len(ci.messages) {
+				if ci.messages[i].id == old_id {
+					ci.messages[i].id = new_id
+					ci.messages[i].pending = false
+					if ci.msg_cursor_id == old_id {
+						ci.msg_cursor_id = new_id
+					}
+					break
+				}
+			}
+		}
+
+	case .MessageSendFailed:
+		if app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		old_id, _ := tdlib.get_int(obj, "old_message_id")
+		error_msg, _ := tdlib.get_error_message(obj)
+		for i in 0 ..< len(ci.messages) {
+			if ci.messages[i].id == old_id {
+				destroy_message(&ci.messages[i])
+				ordered_remove(&ci.messages, i)
+				if ci.msg_cursor_id == old_id {
+					ci.msg_cursor_id = 0
+				}
+				break
+			}
+		}
+		if error_msg != "" {
+			push_notification(app, fmt.tprintf("Send failed: %s", error_msg))
+		} else {
+			push_notification(app, "Failed to send message")
+		}
+
+	case .MessageContent:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		msg_id, _ := tdlib.get_int(obj, "message_id")
+		if chat_id != app.active_chat || app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		for i in 0 ..< len(ci.messages) {
+			if ci.messages[i].id == msg_id {
+				content_obj, ok := tdlib.get_object(obj, "new_content")
+				if !ok {break}
+				parsed := parse_message_content(content_obj)
+				delete(ci.messages[i].content)
+				ci.messages[i].content = strings.clone(parsed.content_str)
+
+
+				ci.messages[i].media_type = parsed.media_type
+				if parsed.file_id != 0 {
+					ci.messages[i].file_id = parsed.file_id
+				}
+				if parsed.file_local_path != "" {
+					delete(ci.messages[i].file_local_path)
+					ci.messages[i].file_local_path = strings.clone(parsed.file_local_path)
+				}
+				if parsed.caption != "" {
+					delete(ci.messages[i].caption)
+					ci.messages[i].caption = strings.clone(parsed.caption)
+				}
+				if parsed.file_local_path == "" && parsed.file_id != 0 {
+					tdlib.send(&app.td, tdlib.download_file(parsed.file_id))
+				}
+				ci.messages[i].edited = true
+				break
+			}
+		}
+
+	case .DeleteMessages:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		if chat_id != app.active_chat || app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		if ids_arr, ok := tdlib.get_array(obj, "message_ids"); ok {
+			for id_val in ids_arr {
+				msg_id, ok := id_val.(json.Integer)
+				if !ok {continue}
+				deleted := false
+				for j := len(ci.messages) - 1; j >= 0; j -= 1 {
+					if ci.messages[j].id == msg_id {
+						destroy_message(&ci.messages[j])
+						ordered_remove(&ci.messages, j)
+						if ci.msg_cursor_id == msg_id {
+							ci.msg_cursor_id = 0
+						}
+						deleted = true
+						break
+					}
+				}
+				if deleted {
+					push_notification(app, "Message deleted")
+				}
+			}
+		}
+
+	case .File:
+		if file_obj, ok := tdlib.get_object(obj, "file"); ok {
+			fid, _ := tdlib.get_int(file_obj, "id")
+			if local_obj, ok := tdlib.get_object(file_obj, "local"); ok {
+				path, _ := tdlib.get_string(local_obj, "path")
+				if path != "" && app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for i in 0 ..< len(ci.messages) {
+						if ci.messages[i].file_id == i32(fid) {
+							delete(ci.messages[i].file_local_path)
+							ci.messages[i].file_local_path = strings.clone(path)
+							break
+						}
+					}
+				}
+			}
+		}
+
+	case .User:
+		user_obj, ok := tdlib.get_object(obj, "user")
+		if !ok do return
+		uid, _ := tdlib.get_int(user_obj, "id")
+		if uid == 0 do return
+		fn, _ := tdlib.get_string(user_obj, "first_name")
+		ln, _ := tdlib.get_string(user_obj, "last_name")
+		dn := fn
+		if ln != "" {
+			if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
+		}
+		if dn == "" {dn = fmt.tprintf("User%d", uid)}
+
+		online := false
+		last_seen: i64 = 0
+		if status_obj, ok := tdlib.get_object(user_obj, "status"); ok {
+			st, _ := tdlib.get_type(status_obj)
+			switch st {
+			case "userStatusOnline":
+				online = true
+			case "userStatusOffline":
+				last_seen, _ = tdlib.get_int(status_obj, "was_online")
+			case "userStatusRecently":
+				last_seen = -1
+			}
+		}
+
+		app.users[uid] = UserInfo {
+			id           = uid,
+			display_name = strings.clone(dn),
+			online       = online,
+			last_seen    = last_seen,
+		}
+		log.infof("Cached user %d: %s", uid, dn)
+
+	case .UserStatus:
+		uid, _ := tdlib.get_int(obj, "user_id")
+		if uid == 0 {break}
+		if uid in app.users {
+			status_obj, ok := tdlib.get_object(obj, "status")
+			if !ok {break}
+			user := app.users[uid]
+			st, _ := tdlib.get_type(status_obj)
+			switch st {
+			case "userStatusOnline":
+				user.online = true
+			case "userStatusOffline":
+				user.online = false
+				user.last_seen, _ = tdlib.get_int(status_obj, "was_online")
+			case "userStatusRecently":
+				user.online = false
+				user.last_seen = -1
+			}
+			app.users[uid] = user
+			log.infof("User %d status updated: online=%v", uid, user.online)
+		}
+	}
+
+	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "chat" {
+		id, _ := tdlib.get_int(obj, "id")
+		for i in 0 ..< len(app.chats) {
+			if app.chats[i].id == id {
+				app.chats[i].last_read_inbox_msg_id, _ = tdlib.get_int(obj, "last_read_inbox_message_id")
+				app.chats[i].last_read_outbox_msg_id, _ = tdlib.get_int(obj, "last_read_outbox_message_id")
+				app.chats[i].unread_count, _ = tdlib.get_int(obj, "unread_count")
+				log.infof("Chat %d read status: in=%d out=%d unread=%d", id, app.chats[i].last_read_inbox_msg_id, app.chats[i].last_read_outbox_msg_id, app.chats[i].unread_count)
+				break
+			}
+		}
+	}
+}

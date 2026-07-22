@@ -17,7 +17,7 @@ sanitize_text :: proc(s: string) -> string {
 	for i in 0 ..< len(clusters) {
 		start := clusters[i].byte_index
 		end := len(s)
-		if i + 1 < len(clusters) {end = clusters[i+1].byte_index}
+		if i + 1 < len(clusters) {end = clusters[i + 1].byte_index}
 		cl := s[start:end]
 		if _has_zwj(cl) {
 			total += len(REPLACEMENT)
@@ -26,7 +26,8 @@ sanitize_text :: proc(s: string) -> string {
 			for _, o in cl {
 				r, sz := utf8.decode_rune_in_string(cl[o:])
 				if sz == 0 {break}
-				if r != 0xFE0F && (r < 0x1F3FB || r > 0x1F3FF) {total += sz} else {has_changes = true}
+				if r != 0xFE0F &&
+				   (r < 0x1F3FB || r > 0x1F3FF) {total += sz} else {has_changes = true}
 			}
 		}
 	}
@@ -36,7 +37,7 @@ sanitize_text :: proc(s: string) -> string {
 	for i in 0 ..< len(clusters) {
 		start := clusters[i].byte_index
 		end := len(s)
-		if i + 1 < len(clusters) {end = clusters[i+1].byte_index}
+		if i + 1 < len(clusters) {end = clusters[i + 1].byte_index}
 		cl := s[start:end]
 		if _has_zwj(cl) {
 			copy(buf[bo:], REPLACEMENT)
@@ -46,7 +47,7 @@ sanitize_text :: proc(s: string) -> string {
 				r, sz := utf8.decode_rune_in_string(cl[o:])
 				if sz == 0 {break}
 				if r != 0xFE0F && (r < 0x1F3FB || r > 0x1F3FF) {
-					copy(buf[bo:], cl[o:o+sz])
+					copy(buf[bo:], cl[o:o + sz])
 					bo += sz
 				}
 			}

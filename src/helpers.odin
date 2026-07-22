@@ -20,7 +20,11 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	}
 }
 
-wrap_text :: proc(text: string, max_w: int, allocator:=context.temp_allocator) -> [dynamic]string {
+wrap_text :: proc(
+	text: string,
+	max_w: int,
+	allocator := context.temp_allocator,
+) -> [dynamic]string {
 	context.allocator = allocator
 	lines := make([dynamic]string)
 	if max_w < 1 {append(&lines, text); return lines}
@@ -130,7 +134,6 @@ find_chat_by_id :: proc(chats: [dynamic]ChatInfo, id: i64) -> ^ChatInfo {
 }
 
 
-
 // TODO: Check the logs to see if clamping the strings is needed.
 update_sb :: proc(sb: ^strings.Builder, fmt_str: string, args: ..any, loc := #caller_location) {
 	strings.builder_reset(sb)
@@ -170,11 +173,10 @@ format_time :: proc(unix_ts: i64) -> string {
 	return fmt.tprintf("%02d:%02d", tm.tm_hour, tm.tm_min)
 }
 
-print_message_infos :: proc (label: string, msgs: []MessageInfo) {
+print_message_infos :: proc(label: string, msgs: []MessageInfo) {
 	fmt.printfln(label)
 	for m, i in msgs {
 		fmt.printf("%v MSG(%v)", i, m.id)
 		fmt.println()
 	}
 }
-

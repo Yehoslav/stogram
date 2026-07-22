@@ -19,7 +19,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if tdlib.is_error(obj) {
 				code, _ := tdlib.get_error_code(obj)
 				message, _ := tdlib.get_error_message(obj)
-				push_notification(app, fmt.tprintf("History request failed (%d): %s", code, message))
+				push_notification(
+					app,
+					fmt.tprintf("History request failed (%d): %s", code, message),
+				)
 				log.errorf("History request failed %d: %s", code, message)
 				return
 			}
@@ -33,7 +36,8 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if target, ok := parse_message_info(app, obj); ok {
 				ci := find_chat_by_id(app.chats, info.chat_id)
 				if ci == nil {return}
-				if ref := find_msg_by_id(ci.messages, info.referring_msg_id); ref != nil && ref.reply_to_content == "" {
+				if ref := find_msg_by_id(ci.messages, info.referring_msg_id);
+				   ref != nil && ref.reply_to_content == "" {
 					delete(ref.reply_to_sender)
 					ref.reply_to_sender = strings.clone(get_sender_name(app, &target))
 					delete(ref.reply_to_content)
@@ -100,7 +104,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		conn_obj, _ := tdlib.get_object(obj, "state")
 		if conn_state, ok := tdlib.parse_connection_state(conn_obj); ok {
 			log.infof("Connection state: %v", conn_state)
-			update_sb(&app.info_buf, "Connection: %v", conn_state)
+			update_sb(&app.auth.info_buf, "Connection: %v", conn_state)
 		}
 
 	case .NewMessage:
@@ -287,10 +291,22 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		id, _ := tdlib.get_int(obj, "id")
 		for i in 0 ..< len(app.chats) {
 			if app.chats[i].id == id {
-				app.chats[i].last_read_inbox_msg_id, _ = tdlib.get_int(obj, "last_read_inbox_message_id")
-				app.chats[i].last_read_outbox_msg_id, _ = tdlib.get_int(obj, "last_read_outbox_message_id")
+				app.chats[i].last_read_inbox_msg_id, _ = tdlib.get_int(
+					obj,
+					"last_read_inbox_message_id",
+				)
+				app.chats[i].last_read_outbox_msg_id, _ = tdlib.get_int(
+					obj,
+					"last_read_outbox_message_id",
+				)
 				app.chats[i].unread_count, _ = tdlib.get_int(obj, "unread_count")
-				log.infof("Chat %d read status: in=%d out=%d unread=%d", id, app.chats[i].last_read_inbox_msg_id, app.chats[i].last_read_outbox_msg_id, app.chats[i].unread_count)
+				log.infof(
+					"Chat %d read status: in=%d out=%d unread=%d",
+					id,
+					app.chats[i].last_read_inbox_msg_id,
+					app.chats[i].last_read_outbox_msg_id,
+					app.chats[i].unread_count,
+				)
 				break
 			}
 		}

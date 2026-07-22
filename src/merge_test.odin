@@ -1,7 +1,7 @@
 package main
 
-import "core:testing"
 import "core:strings"
+import "core:testing"
 
 mkmsg :: proc(id: i64) -> MessageInfo {
 	return MessageInfo{id = id, content = strings.clone("")}
@@ -9,7 +9,9 @@ mkmsg :: proc(id: i64) -> MessageInfo {
 
 @(test)
 viewport_replace_basic :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -22,7 +24,9 @@ viewport_replace_basic :: proc(t: ^testing.T) {
 
 @(test)
 viewport_replace_destroys_old :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(110), mkmsg(105), mkmsg(100)})
@@ -36,7 +40,9 @@ viewport_replace_destroys_old :: proc(t: ^testing.T) {
 
 @(test)
 viewport_append_basic :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -48,7 +54,9 @@ viewport_append_basic :: proc(t: ^testing.T) {
 
 @(test)
 viewport_append_dedup :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -59,7 +67,9 @@ viewport_append_dedup :: proc(t: ^testing.T) {
 
 @(test)
 viewport_prepend_basic :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -73,7 +83,9 @@ viewport_prepend_basic :: proc(t: ^testing.T) {
 
 @(test)
 viewport_prepend_dedup :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -85,7 +97,9 @@ viewport_prepend_dedup :: proc(t: ^testing.T) {
 
 @(test)
 viewport_append_evicts_top :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(104), mkmsg(103), mkmsg(102), mkmsg(101), mkmsg(100)})
@@ -98,7 +112,9 @@ viewport_append_evicts_top :: proc(t: ^testing.T) {
 
 @(test)
 viewport_prepend_evicts_bottom :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(104), mkmsg(103), mkmsg(102), mkmsg(101), mkmsg(100)})
@@ -111,7 +127,9 @@ viewport_prepend_evicts_bottom :: proc(t: ^testing.T) {
 
 @(test)
 viewport_restore_cursor_after_eviction :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, {mkmsg(100), mkmsg(90), mkmsg(80)})
@@ -155,7 +173,9 @@ filter_new_all_new :: proc(t: ^testing.T) {
 
 @(test)
 viewport_replace_empty :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_replace(&ci, nil)
@@ -165,7 +185,9 @@ viewport_replace_empty :: proc(t: ^testing.T) {
 
 @(test)
 viewport_append_empty :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_append(&ci, {mkmsg(100), mkmsg(90)})
@@ -176,7 +198,9 @@ viewport_append_empty :: proc(t: ^testing.T) {
 
 @(test)
 viewport_prepend_empty :: proc(t: ^testing.T) {
-	ci := ChatInfo{messages = make([dynamic]MessageInfo)}
+	ci := ChatInfo {
+		messages = make([dynamic]MessageInfo),
+	}
 	defer destroy_chat(&ci)
 
 	viewport_prepend(&ci, {mkmsg(100), mkmsg(90)})

@@ -47,9 +47,9 @@ handle_editor_done :: proc(app: ^App) {
 				)
 				return
 			}
-		input_box_clear(&app.input_box)
-		input_box_add_text(&app.input_box, content)
-		app.input_box.is_typing = true
+			input_box_clear(&app.input_box)
+			input_box_add_text(&app.input_box, content)
+			app.input_box.is_typing = true
 			if same_chat {
 				push_notification(
 					app,

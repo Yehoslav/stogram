@@ -33,11 +33,11 @@ extract_caption :: proc(content_obj: json.Object) -> string {
 }
 
 ParsedContent :: struct {
-	content_str:    string,
-	media_type:     MediaType,
-	file_id:        i32,
+	content_str:     string,
+	media_type:      MediaType,
+	file_id:         i32,
 	file_local_path: string,
-	caption:        string,
+	caption:         string,
 }
 
 parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
@@ -67,7 +67,10 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				for i := len(sizes_arr) - 1; i >= 0; i -= 1 {
 					if sz, ok := sizes_arr[i].(json.Object); ok {
 						if sz_file, ok := tdlib.get_object(sz, "photo"); ok {
-							result.file_id, result.file_local_path = extract_file_from_obj(sz_file, "")
+							result.file_id, result.file_local_path = extract_file_from_obj(
+								sz_file,
+								"",
+							)
 							if result.file_id != 0 {break}
 						}
 					}
@@ -90,7 +93,8 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(video_obj, "video")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption !=
+		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
 	case "messageVideoNote":
 		result.media_type = .VideoNote
 		if vn_obj, ok := tdlib.get_object(content_obj, "video_note"); ok {
@@ -118,7 +122,8 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(audio_obj, "audio")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption !=
+		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
 	case "messageVoiceNote":
 		result.media_type = .VoiceNote
 		if vn_obj, ok := tdlib.get_object(content_obj, "voice_note"); ok {
@@ -132,7 +137,8 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "voice")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption !=
+		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
 	case "messageDocument":
 		result.media_type = .Document
 		if doc_obj, ok := tdlib.get_object(content_obj, "document"); ok {
@@ -144,7 +150,8 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(doc_obj, "document")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption != "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption !=
+		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
 	case "messageAnimation":
 		result.media_type = .Animation
 		if anim_obj, ok := tdlib.get_object(content_obj, "animation"); ok {

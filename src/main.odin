@@ -3,10 +3,10 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:time"
-import "core:mem"
 
 import nc "notcurses"
 import "tdlib"
@@ -16,7 +16,9 @@ TDLibEvent :: struct {
 }
 KeyPress :: nc.NcInput
 EditorPoll :: struct {}
-PasteMsg   :: struct { text: string }
+PasteMsg :: struct {
+	text: string,
+}
 
 Msg :: union {
 	TDLibEvent,
@@ -36,12 +38,12 @@ HistoryMode :: enum {
 }
 
 HistoryRequest :: struct {
-	token:       string,
-	chat_id:     i64,
-	mode:        HistoryMode,
-	target_id:   i64,
-	generation:  u64,
-	only_local:  bool,
+	token:      string,
+	chat_id:    i64,
+	mode:       HistoryMode,
+	target_id:  i64,
+	generation: u64,
+	only_local: bool,
 }
 
 UserInfo :: struct {
@@ -71,45 +73,58 @@ ModalType :: enum {
 }
 
 Modal :: struct {
-	active:   bool,
-	type:     ModalType,
-	chat_id:  i64,
-	msg_id:   i64,
-	revoke:   bool,
+	active:  bool,
+	type:    ModalType,
+	chat_id: i64,
+	msg_id:  i64,
+	revoke:  bool,
+}
+
+Subprocess :: struct {
+	waiting: bool,
+	process: os.Process,
+	chat_id: i64,
+}
+
+Editor :: struct {
+	using subprocess: Subprocess,
+	initial_text: string,
+	path: string,
+	name: string,
 }
 
 App :: struct {
-	ncs:                 ^nc.Notcurses,
-	pl:                  ^nc.Plane,
-	td:                  tdlib.Client,
-	auth_step:           AuthStep,
-	focus:               FocusPane,
-	fl:                  FrameLayout,
-	input_box:           InputBox,
-	prompt_buf:          strings.Builder,
-	info_buf:            strings.Builder,
-	status_buf:          strings.Builder,
-	phone:               string,
-	chats:               [dynamic]ChatInfo,
-	chat_sel:            int,
-	chat_scroll:         int,
-	active_idx:          int,
-	active_chat:         i64,
-	users:               map[i64]UserInfo,
-	sticker_planes:      [dynamic]^nc.Plane,
-	editor_waiting:      bool,
-	editor_proc:         os.Process,
-	editor_path:         string,
-	editor_chat_id:      i64,
-	editor_initial_text: string,
-	editor_name:         string,
-	modal:              Modal,
-	show_chat_info:      bool,
-	notifications: [dynamic]Notification,
-	splash_shown: bool,
-	next_history_token: u64,
-	pending_history: map[string]HistoryRequest,
-	pending_single_replies: map[string]struct{chat_id: i64, referring_msg_id: i64},
+	ncs:                    ^nc.Notcurses,
+	pl:                     ^nc.Plane,
+	td:                     tdlib.Client,
+	auth:                   Auth,
+	focus:                  FocusPane,
+	fl:                     FrameLayout,
+	input_box:              InputBox,
+	status_buf:             strings.Builder,
+	chats:                  [dynamic]ChatInfo,
+	chat_sel:               int,
+	chat_scroll:            int,
+	active_idx:             int,
+	active_chat:            i64,
+	users:                  map[i64]UserInfo,
+	sticker_planes:         [dynamic]^nc.Plane,
+	editor_waiting:         bool,
+	editor_proc:            os.Process,
+	editor_path:            string,
+	editor_chat_id:         i64,
+	editor_initial_text:    string,
+	editor_name:            string,
+	modal:                  Modal,
+	show_chat_info:         bool,
+	notifications:          [dynamic]Notification,
+	splash_shown:           bool,
+	next_history_token:     u64,
+	pending_history:        map[string]HistoryRequest,
+	pending_single_replies: map[string]struct {
+		chat_id:          i64,
+		referring_msg_id: i64,
+	},
 }
 
 
@@ -124,13 +139,13 @@ main :: proc() {
 
 	when ODIN_DEBUG {
 		track: mem.Tracking_Allocator
-		mem.tracking_allocator_init(&track,	context.allocator)
-		context.allocator =	mem.tracking_allocator(&track)
+		mem.tracking_allocator_init(&track, context.allocator)
+		context.allocator = mem.tracking_allocator(&track)
 
 		defer {
 			if len(track.allocation_map) > 0 {
 				log.infof("=== %v	allocations	not	freed: ===\n", len(track.allocation_map))
-				for	_, entry in	track.allocation_map {
+				for _, entry in track.allocation_map {
 					log.infof("- %v bytes	@ %v\n", entry.size, entry.location)
 				}
 			}
@@ -155,22 +170,25 @@ main :: proc() {
 	plane := nc.stdplane(ncs)
 
 	app := App {
-		ncs             = ncs,
-		pl              = plane,
-		td              = td,
-		auth_step       = .Init,
-		focus           = .Auth,
-		chats           = make([dynamic]ChatInfo),
-		active_idx      = -1,
-		users           = make(map[i64]UserInfo),
-		pending_history = make(map[string]HistoryRequest),
-		pending_single_replies = make(map[string]struct{chat_id: i64, referring_msg_id: i64}),
-		sticker_planes  = make([dynamic]^nc.Plane),
+		ncs                    = ncs,
+		pl                     = plane,
+		td                     = td,
+		auth                   = {},
+		focus                  = .Auth,
+		chats                  = make([dynamic]ChatInfo),
+		active_idx             = -1,
+		users                  = make(map[i64]UserInfo),
+		pending_history        = make(map[string]HistoryRequest),
+		pending_single_replies = make(map[string]struct {
+				chat_id:          i64,
+				referring_msg_id: i64,
+			}),
+		sticker_planes         = make([dynamic]^nc.Plane),
 	}
 	input_box_init(&app.input_box)
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
-	strings.builder_init_len_cap(&app.info_buf, 0, 256)
-	strings.builder_init_len_cap(&app.prompt_buf, 0, 256)
+	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
+	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
 
 	defer {
 		stop_session()
@@ -187,13 +205,13 @@ main :: proc() {
 		for token, _ in app.pending_single_replies do delete(token)
 		delete(app.pending_single_replies)
 		strings.builder_destroy(&app.status_buf)
-		strings.builder_destroy(&app.info_buf)
-		strings.builder_destroy(&app.prompt_buf)
+		strings.builder_destroy(&app.auth.info_buf)
+		strings.builder_destroy(&app.auth.prompt_buf)
 		delete(app.input_box.text)
 	}
 
 
-	app.auth_step = .WaitTdlibParams
+	app.auth.step = .WaitTdlibParams
 	// start_session() // INFO: For debugging
 
 	app_loop(&app)
@@ -203,7 +221,7 @@ app_loop :: proc(app: ^App) {
 	msgs: [dynamic]Msg
 	defer delete(msgs)
 
-	for app.auth_step != .Closing {
+	for app.auth.step != .Closing {
 		free_all(context.temp_allocator)
 		clear(&msgs)
 		poll_events(app, &msgs)
@@ -240,7 +258,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	for {
 		if _, ni, ok := nc.get_nblock(app.ncs); ok {
 			if ni.id == nc.NCKEY_RESIZE {
-				_ = 2+2
+				_ = 2 + 2
 			}
 			append(&key_buf, ni.id)
 			append(msgs, Msg(KeyPress(ni)))
@@ -251,12 +269,15 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	key_start := len(msgs) - len(key_buf)
 
 	if len(key_buf) >= 12 {
-		MARKER_LEN :: 6  // esc + '[' + '2' + '0' + '0'/'1' + '~'
+		MARKER_LEN :: 6 // esc + '[' + '2' + '0' + '0'/'1' + '~'
 		start_idx := -1
 		for i := 0; i <= len(key_buf) - MARKER_LEN; i += 1 {
-			if key_buf[i] == 27 && key_buf[i+1] == '[' &&
-			   key_buf[i+2] == '2' && key_buf[i+3] == '0' &&
-			   key_buf[i+4] == '0' && key_buf[i+5] == '~' {
+			if key_buf[i] == 27 &&
+			   key_buf[i + 1] == '[' &&
+			   key_buf[i + 2] == '2' &&
+			   key_buf[i + 3] == '0' &&
+			   key_buf[i + 4] == '0' &&
+			   key_buf[i + 5] == '~' {
 				start_idx = i
 				break
 			}
@@ -264,9 +285,12 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 		if start_idx >= 0 {
 			end_idx := -1
 			for i := start_idx + MARKER_LEN; i <= len(key_buf) - MARKER_LEN; i += 1 {
-				if key_buf[i] == 27 && key_buf[i+1] == '[' &&
-				   key_buf[i+2] == '2' && key_buf[i+3] == '0' &&
-				   key_buf[i+4] == '1' && key_buf[i+5] == '~' {
+				if key_buf[i] == 27 &&
+				   key_buf[i + 1] == '[' &&
+				   key_buf[i + 2] == '2' &&
+				   key_buf[i + 3] == '0' &&
+				   key_buf[i + 4] == '1' &&
+				   key_buf[i + 5] == '~' {
 					end_idx = i
 					break
 				}
@@ -281,11 +305,14 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 					}
 					strings.write_rune(&sb, r)
 				}
-				paste_text := strings.clone(strings.to_string(sb), allocator=context.temp_allocator)
+				paste_text := strings.clone(
+					strings.to_string(sb),
+					allocator = context.temp_allocator,
+				)
 
 				// Remove paste key events from msgs
 				rem_start := key_start + start_idx
-				rem_end   := key_start + end_idx + MARKER_LEN
+				rem_end := key_start + end_idx + MARKER_LEN
 				for i := rem_end - 1; i >= rem_start; i -= 1 {
 					ordered_remove(msgs, i)
 				}
@@ -328,7 +355,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			cleanup_editor(app)
 		}
 		tdlib.send(app.td, tdlib.close())
-		app.auth_step = .Closing
+		app.auth.step = .Closing
 		return
 	}
 	if key == '\t' || key == 9 {
@@ -338,7 +365,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	}
 
 	if key == 4 || (key == 68 && ni.modifiers - {.NUMLOCK} == {.CTRL}) {
-		if app.focus == .Messages && app.active_idx >= 0 && !app.input_box.is_typing && !app.editor_waiting {
+		if app.focus == .Messages &&
+		   app.active_idx >= 0 &&
+		   !app.input_box.is_typing &&
+		   !app.editor_waiting {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
@@ -410,7 +440,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(
 						app.td,
-						tdlib.edit_message_text(app.active_chat, app.input_box.editing_msg_id, text),
+						tdlib.edit_message_text(
+							app.active_chat,
+							app.input_box.editing_msg_id,
+							text,
+						),
 					)
 				} else if app.input_box.reply_target.msg_id != 0 {
 					tdlib.send(
@@ -437,7 +471,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 	if update_chat_list(app, key) {return}
-	if key == 'r' && ni.modifiers - {.NUMLOCK} == {.CTRL} && app.focus == .Messages && app.active_idx >= 0 {
+	if key == 'r' &&
+	   ni.modifiers - {.NUMLOCK} == {.CTRL} &&
+	   app.focus == .Messages &&
+	   app.active_idx >= 0 {
 		push_notification(app, "Refreshing chat info...")
 		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
 		return
@@ -507,7 +544,12 @@ draw :: proc(app: ^App) {
 		draw_messages(app, app.fl.messages)
 	} else {
 		set_fg(app.pl, GRAY_DIM)
-		nc.putstr_yx(app.pl, app.fl.messages.y + app.fl.messages.h / 2, app.fl.messages.x + 4, "Select a chat")
+		nc.putstr_yx(
+			app.pl,
+			app.fl.messages.y + app.fl.messages.h / 2,
+			app.fl.messages.x + 4,
+			"Select a chat",
+		)
 		reset_fg(app.pl)
 	}
 	if app.show_chat_info {
@@ -598,8 +640,18 @@ draw_chat_info :: proc(app: ^App, r: Rect) {
 
 	set_fg(app.pl, GRAY)
 	nc.putstr_yx(app.pl, r.y + 2, r.x + 2, fmt.tprintf("ID: %d", ci.id))
-	nc.putstr_yx(app.pl, r.y + 3, r.x + 2, fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id))
-	nc.putstr_yx(app.pl, r.y + 4, r.x + 2, fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id))
+	nc.putstr_yx(
+		app.pl,
+		r.y + 3,
+		r.x + 2,
+		fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
+	)
+	nc.putstr_yx(
+		app.pl,
+		r.y + 4,
+		r.x + 2,
+		fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
+	)
 	nc.putstr_yx(app.pl, r.y + 5, r.x + 2, fmt.tprintf("unread:      %d", ci.unread_count))
 	reset_fg(app.pl)
 

@@ -20,6 +20,13 @@ AuthStep :: enum {
 	Closing,
 }
 
+Auth :: struct {
+	step:       AuthStep,
+	prompt_buf: strings.Builder,
+	info_buf:   strings.Builder,
+	phone:      string,
+}
+
 handle_auth_state :: proc(app: ^App, state: json.Object) {
 	auth_state, ok := tdlib.parse_auth_state(state)
 	if !ok {
@@ -36,44 +43,44 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		tdlib.send(app.td, params)
 
 	case .WaitPhoneNumber:
-		app.auth_step = .EnterPhone
-		write_sb(&app.prompt_buf, "Enter phone number (with country code, e.g. +1234567890):")
+		app.auth.step = .EnterPhone
+		write_sb(&app.auth.prompt_buf, "Enter phone number (with country code, e.g. +1234567890):")
 		input_box_clear(&app.input_box)
 
 	case .WaitCode:
-		app.auth_step = .EnterCode
-		write_sb(&app.prompt_buf, "Enter authentication code:")
+		app.auth.step = .EnterCode
+		write_sb(&app.auth.prompt_buf, "Enter authentication code:")
 		input_box_clear(&app.input_box)
 
 		if code_info, ok := tdlib.get_object(state, "code_info"); ok {
 			if type_obj, ok := tdlib.get_object(code_info, "type"); ok {
 				if type_name, ok := tdlib.get_type(type_obj); ok {
-					update_sb(&app.info_buf, "Code type: %s", type_name)
+					update_sb(&app.auth.info_buf, "Code type: %s", type_name)
 				}
 			}
 		}
 
 	case .WaitPassword:
-		app.auth_step = .EnterPassword
+		app.auth.step = .EnterPassword
 		if hint, ok := tdlib.get_string(state, "password_hint"); ok && hint != "" {
-			update_sb(&app.prompt_buf, "Enter 2FA password (hint: %s):", hint)
+			update_sb(&app.auth.prompt_buf, "Enter 2FA password (hint: %s):", hint)
 		} else {
-			write_sb(&app.prompt_buf, "Enter 2FA password:")
+			write_sb(&app.auth.prompt_buf, "Enter 2FA password:")
 		}
 		input_box_clear(&app.input_box)
 
 	case .Ready:
-		app.auth_step = .Ready
+		app.auth.step = .Ready
 		app.focus = .Chats
-		strings.builder_reset(&app.prompt_buf)
+		strings.builder_reset(&app.auth.prompt_buf)
 		write_sb(&app.status_buf, "Connected! Fetching chats...")
-		write_sb(&app.info_buf, "Ready")
+		write_sb(&app.auth.info_buf, "Ready")
 
 		req := tdlib.get_chats(50)
 		tdlib.send(app.td, req)
 
 	case .Closed:
-		app.auth_step = .Closing
+		app.auth.step = .Closing
 		write_sb(&app.status_buf, "Connection closed")
 	}
 }
@@ -81,25 +88,25 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 submit_input :: proc(app: ^App) {
 	text := input_box_text(&app.input_box)
 
-	#partial switch app.auth_step {
+	#partial switch app.auth.step {
 	case .EnterPhone:
-		app.phone = text
-		app.auth_step = .WaitCode
-		strings.builder_reset(&app.prompt_buf)
-		update_sb(&app.info_buf, "Phone: %s", text)
+		app.auth.phone = text
+		app.auth.step = .WaitCode
+		strings.builder_reset(&app.auth.prompt_buf)
+		update_sb(&app.auth.info_buf, "Phone: %s", text)
 		write_sb(&app.status_buf, "Requesting code...")
 		req := tdlib.set_authentication_phone_number(text)
 		tdlib.send(app.td, req)
 
 	case .EnterCode:
-		app.auth_step = .WaitPassword
-		strings.builder_reset(&app.prompt_buf)
+		app.auth.step = .WaitPassword
+		strings.builder_reset(&app.auth.prompt_buf)
 		write_sb(&app.status_buf, "Checking code...")
 		req := tdlib.check_authentication_code(text)
 		tdlib.send(app.td, req)
 
 	case .EnterPassword:
-		strings.builder_reset(&app.prompt_buf)
+		strings.builder_reset(&app.auth.prompt_buf)
 		write_sb(&app.status_buf, "Checking password...")
 		req := tdlib.check_authentication_password(text)
 		tdlib.send(app.td, req)
@@ -110,7 +117,7 @@ submit_input :: proc(app: ^App) {
 
 update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if app.focus != .Auth {return false}
-	#partial switch app.auth_step {
+	#partial switch app.auth.step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
 		if input_box_process_key(&app.input_box, ni, app.fl.body.w) == .Submitted {
 			submit_input(app)
@@ -121,13 +128,13 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 }
 
 draw_auth :: proc(app: ^App, rows: int, cols: int) {
-	if app.auth_step == .Ready {return}
-	if info := strings.to_string(app.info_buf); info != "" {
+	if app.auth.step == .Ready {return}
+	if info := strings.to_string(app.auth.info_buf); info != "" {
 		set_fg(app.pl, GRAY_LIGHT)
 		nc.putstr_yx(app.pl, rows - 2, 0, info)
 		reset_fg(app.pl)
 	}
-	if prompt := strings.to_string(app.prompt_buf); prompt != "" {
+	if prompt := strings.to_string(app.auth.prompt_buf); prompt != "" {
 		nc.putstr_yx(app.pl, rows / 2 - 1, 2, prompt)
 		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
 		nc.putstr_yx(app.pl, rows / 2, 2, input_line)

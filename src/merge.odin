@@ -9,7 +9,7 @@ import "core:slice"
 viewport_prepend :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 	to_add := filter_new(ci.messages[:], new_msgs)
 	defer delete(to_add)
-	if len(to_add) == 0 { return }
+	if len(to_add) == 0 {return}
 
 	total := len(to_add) + len(ci.messages)
 	if total <= MAX_VIEWPORT_SIZE {
@@ -23,8 +23,8 @@ viewport_prepend :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 			destroy_message(&ci.messages[i])
 		}
 		new_vp := make([dynamic]MessageInfo, 0, MAX_VIEWPORT_SIZE)
-		for msg in to_add { append(&new_vp, msg) }
-		for i in 0 ..< keep_from_start { append(&new_vp, ci.messages[i]) }
+		for msg in to_add {append(&new_vp, msg)}
+		for i in 0 ..< keep_from_start {append(&new_vp, ci.messages[i])}
 		delete(ci.messages)
 		ci.messages = new_vp
 	}
@@ -38,19 +38,19 @@ viewport_prepend :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 viewport_append :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 	to_add := filter_new(ci.messages[:], new_msgs)
 	defer delete(to_add)
-	if len(to_add) == 0 { return }
+	if len(to_add) == 0 {return}
 
 	total := len(to_add) + len(ci.messages)
 	if total <= MAX_VIEWPORT_SIZE {
-		for msg in to_add { append(&ci.messages, msg) }
+		for msg in to_add {append(&ci.messages, msg)}
 	} else {
 		evict_count := total - MAX_VIEWPORT_SIZE
 		for i in 0 ..< evict_count {
 			destroy_message(&ci.messages[i])
 		}
 		new_vp := make([dynamic]MessageInfo, 0, MAX_VIEWPORT_SIZE)
-		for i in evict_count ..< len(ci.messages) { append(&new_vp, ci.messages[i]) }
-		for msg in to_add { append(&new_vp, msg) }
+		for i in evict_count ..< len(ci.messages) {append(&new_vp, ci.messages[i])}
+		for msg in to_add {append(&new_vp, msg)}
 		delete(ci.messages)
 		ci.messages = new_vp
 	}
@@ -61,10 +61,10 @@ viewport_append :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 // viewport_replace replaces the entire viewport with new messages.
 // Used for jumps (AroundReply, ReplyPrefetch) and initial load.
 viewport_replace :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
-	for &m in ci.messages { destroy_message(&m) }
+	for &m in ci.messages {destroy_message(&m)}
 	delete(ci.messages)
 	ci.messages = make([dynamic]MessageInfo, 0, len(new_msgs))
-	for msg in new_msgs { append(&ci.messages, msg) }
+	for msg in new_msgs {append(&ci.messages, msg)}
 	restore_cursor(ci)
 	restore_scroll(ci)
 }
@@ -79,7 +79,7 @@ restore_cursor :: proc(ci: ^ChatInfo) {
 		return
 	}
 	for msg in ci.messages {
-		if msg.id == ci.msg_cursor_id { return }
+		if msg.id == ci.msg_cursor_id {return}
 	}
 	// Cursor was evicted — snap to nearest (newest)
 	ci.msg_cursor_id = ci.messages[0].id
@@ -92,16 +92,16 @@ filter_new :: proc(existing: []MessageInfo, msgs: []MessageInfo) -> [dynamic]Mes
 	for msg in msgs {
 		dup := false
 		for e in existing {
-			if e.id == msg.id { dup = true; break }
+			if e.id == msg.id {dup = true; break}
 		}
-		if !dup { append(&result, msg) }
+		if !dup {append(&result, msg)}
 	}
 	return result
 }
 
 has_msg :: proc(msgs: []MessageInfo, id: i64) -> bool {
 	for m in msgs {
-		if m.id == id { return true }
+		if m.id == id {return true}
 	}
 	return false
 }

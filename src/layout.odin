@@ -39,11 +39,10 @@ layout_begin :: proc(b: ^LayoutBuilder, axis: LayoutAxis, container: Rect) {
 	b.rects = make(map[string]Rect)
 
 	root_id := LayoutNodeId(0)
-	append(&b.nodes, LayoutNode{
-		kind     = .Group,
-		axis     = axis,
-		children = make([dynamic]LayoutNodeId, 0, 8),
-	})
+	append(
+		&b.nodes,
+		LayoutNode{kind = .Group, axis = axis, children = make([dynamic]LayoutNodeId, 0, 8)},
+	)
 	b.root = root_id
 	append(&b.group_stack, root_id)
 }
@@ -52,11 +51,7 @@ layout_pane :: proc(b: ^LayoutBuilder, id: string, size: int) -> LayoutNodeId {
 	assert(len(b.group_stack) > 0, "layout_pane called outside a group")
 
 	node_id := LayoutNodeId(len(b.nodes))
-	append(&b.nodes, LayoutNode{
-		id   = id,
-		kind = .Pane,
-		size = size,
-	})
+	append(&b.nodes, LayoutNode{id = id, kind = .Pane, size = size})
 
 	parent_idx := b.group_stack[len(b.group_stack) - 1]
 	append(&b.nodes[parent_idx].children, node_id)
@@ -68,11 +63,10 @@ layout_group_begin :: proc(b: ^LayoutBuilder, axis: LayoutAxis) -> LayoutNodeId 
 	assert(len(b.group_stack) > 0, "layout_group_begin called outside a group")
 
 	node_id := LayoutNodeId(len(b.nodes))
-	append(&b.nodes, LayoutNode{
-		kind     = .Group,
-		axis     = axis,
-		children = make([dynamic]LayoutNodeId, 0, 8),
-	})
+	append(
+		&b.nodes,
+		LayoutNode{kind = .Group, axis = axis, children = make([dynamic]LayoutNodeId, 0, 8)},
+	)
 
 	parent_idx := b.group_stack[len(b.group_stack) - 1]
 	append(&b.nodes[parent_idx].children, node_id)

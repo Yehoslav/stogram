@@ -242,7 +242,11 @@ display_cursor_roundtrip :: proc(t: ^testing.T) {
 	for i in 0 ..= 5 {
 		line, col := input_cursor_to_display(text, i, 10)
 		cursor := input_display_to_cursor(text, line, col, 10)
-		testing.expect(t, cursor == i, fmt.tprintf("roundtrip pos %d → (%d,%d) → %d", i, line, col, cursor))
+		testing.expect(
+			t,
+			cursor == i,
+			fmt.tprintf("roundtrip pos %d → (%d,%d) → %d", i, line, col, cursor),
+		)
 	}
 }
 
@@ -252,7 +256,11 @@ display_cursor_roundtrip_wrapped :: proc(t: ^testing.T) {
 	for i in 0 ..= 10 {
 		line, col := input_cursor_to_display(text, i, 5)
 		cursor := input_display_to_cursor(text, line, col, 5)
-		testing.expect(t, cursor == i, fmt.tprintf("roundtrip wrapped pos %d → (%d,%d) → %d", i, line, col, cursor))
+		testing.expect(
+			t,
+			cursor == i,
+			fmt.tprintf("roundtrip wrapped pos %d → (%d,%d) → %d", i, line, col, cursor),
+		)
 	}
 }
 

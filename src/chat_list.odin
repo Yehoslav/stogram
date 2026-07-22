@@ -94,7 +94,8 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 						set_fg(app.pl, ONLINE_GREEN)
 						nc.putstr_yx(app.pl, ty, r.x, "●")
 						reset_fg(app.pl)
-					} else if user.last_seen == -1 || (user.last_seen > 0 && now - user.last_seen <= 900) {
+					} else if user.last_seen == -1 ||
+					   (user.last_seen > 0 && now - user.last_seen <= 900) {
 						set_fg(app.pl, ONLINE_YELLOW)
 						nc.putstr_yx(app.pl, ty, r.x, "●")
 						reset_fg(app.pl)

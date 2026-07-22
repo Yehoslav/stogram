@@ -296,10 +296,10 @@ download_file :: proc(file_id: i32, priority: i32 = 1) -> DownloadFile {
 }
 
 ViewMessages :: struct {
-	type_:      string `json:"@type"`,
-	chat_id:    i64 `json:"chat_id`,
+	type_:       string `json:"@type"`,
+	chat_id:     i64 `json:"chat_id`,
 	message_ids: []i64 `json:"message_ids"`,
-	force_read: bool `json:"force_read"`,
+	force_read:  bool `json:"force_read"`,
 }
 
 view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false) -> ViewMessages {
@@ -312,9 +312,9 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 }
 
 GetMessage :: struct {
-	type_:     string `json:"@type"`,
-	extra:     string `json:"@extra"`,
-	chat_id:   i64 `json:"chat_id"`,
+	type_:      string `json:"@type"`,
+	extra:      string `json:"@extra"`,
+	chat_id:    i64 `json:"chat_id"`,
 	message_id: i64 `json:"message_id"`,
 }
 

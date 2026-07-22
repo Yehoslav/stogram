@@ -25,12 +25,12 @@ ReplyTarget :: struct {
 }
 
 InputBox :: struct {
-	text:            [dynamic]rune,
-	cursor_pos:      int, // rune index into text
-	scroll_offset:   int, // first visible wrapped-line index
-	is_typing:       bool,
-	editing_msg_id:  i64,
-	reply_target:    ReplyTarget,
+	text:           [dynamic]rune,
+	cursor_pos:     int, // rune index into text
+	scroll_offset:  int, // first visible wrapped-line index
+	is_typing:      bool,
+	editing_msg_id: i64,
+	reply_target:   ReplyTarget,
 }
 
 MAX_INPUT_VISIBLE_LINES :: 3
@@ -187,7 +187,14 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 
 // ── Cursor display position ──
 
-input_cursor_to_display :: proc(text: []rune, cursor_pos: int, max_w: int) -> (line_idx: int, col: int) {
+input_cursor_to_display :: proc(
+	text: []rune,
+	cursor_pos: int,
+	max_w: int,
+) -> (
+	line_idx: int,
+	col: int,
+) {
 	lines := input_wrap(text, max_w)
 	for line, i in lines {
 		if cursor_pos >= line.start && cursor_pos < line.end {
@@ -244,7 +251,7 @@ input_box_process_key :: proc(box: ^InputBox, ni: nc.NcInput, avail_w: int) -> I
 	switch key {
 	case 127, 8, nc.NCKEY_BACKSPACE:
 		if ctrl do input_box_delete_word_backward(box)
-		else do    input_box_backspace(box)
+		else do input_box_backspace(box)
 	case nc.NCKEY_DEL:
 		input_box_delete(box)
 	case nc.NCKEY_LEFT:
@@ -262,39 +269,59 @@ input_box_process_key :: proc(box: ^InputBox, ni: nc.NcInput, avail_w: int) -> I
 	case:
 		if ctrl {
 			switch key {
-			case 'A': // Ctrl+A — home
+			case 'A':
+				// Ctrl+A — home
 				input_box_move_home(box)
-			case 'E': // Ctrl+E — end
+			case 'E':
+				// Ctrl+E — end
 				input_box_move_end(box)
-			case 'U': // Ctrl+U — delete to start
+			case 'U':
+				// Ctrl+U — delete to start
 				input_box_delete_to_start(box)
-			case 'D': // Ctrl+D — delete forward
+			case 'D':
+				// Ctrl+D — delete forward
 				input_box_delete(box)
-			case 'H': // Ctrl+H — left
+			case 'H':
+				// Ctrl+H — left
 				input_box_move_left(box)
-			case 'L': // Ctrl+L — right
+			case 'L':
+				// Ctrl+L — right
 				input_box_move_right(box)
-			case 'J': // Ctrl+J — down
+			case 'J':
+				// Ctrl+J — down
 				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 				box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
 				line_idx, col = input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 				_ = col
-			case 'K': // Ctrl+K — up
+			case 'K':
+				// Ctrl+K — up
 				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
 				if line_idx > 0 {
-					box.cursor_pos = input_display_to_cursor(box.text[:], line_idx - 1, col, text_w)
+					box.cursor_pos = input_display_to_cursor(
+						box.text[:],
+						line_idx - 1,
+						col,
+						text_w,
+					)
 				}
 			}
 		} else if key < 32 {
 			// Legacy: raw control characters (some terminals still send these)
 			switch key {
-			case 1: input_box_move_home(box)
-			case 5: input_box_move_end(box)
-			case 23: input_box_delete_word_backward(box)
-			case 21: input_box_delete_to_start(box)
-			case 4: input_box_delete(box)
-			case 2: input_box_move_left(box)
-			case 6: input_box_move_right(box)
+			case 1:
+				input_box_move_home(box)
+			case 5:
+				input_box_move_end(box)
+			case 23:
+				input_box_delete_word_backward(box)
+			case 21:
+				input_box_delete_to_start(box)
+			case 4:
+				input_box_delete(box)
+			case 2:
+				input_box_move_left(box)
+			case 6:
+				input_box_move_right(box)
 			}
 		} else if unicode.is_graphic(ch) {
 			input_box_add_rune(box, ch)
@@ -333,7 +360,7 @@ input_box_height :: proc(box: ^InputBox, avail_w: int, editor_waiting: bool) -> 
 	}
 	text_w := avail_w - INPUT_PREFIX_WIDTH
 	if text_w < 1 {text_w = 1}
-	lines : [dynamic]InputLine
+	lines: [dynamic]InputLine
 	if len(box.text) > 0 {
 		lines = input_wrap(box.text[:], text_w)
 	}

@@ -9,20 +9,20 @@ import "core:strings"
 import "tdlib"
 
 ChatInfo :: struct {
-	id:                       i64,
-	title:                    string,
-	order:                    i64,
-	user_id:                  i64,
-	messages:                 [dynamic]MessageInfo,
-	msg_cursor_id:            i64,
-	msg_scroll:               int,
-	loaded:                   bool,
-	last_read_outbox_msg_id:  i64,
-	last_read_inbox_msg_id:   i64,
-	unread_count:             i64,
-	top_loaded:               bool,
-	bot_loaded:               bool,
-	history_generation:       u64,
+	id:                      i64,
+	title:                   string,
+	order:                   i64,
+	user_id:                 i64,
+	messages:                [dynamic]MessageInfo,
+	msg_cursor_id:           i64,
+	msg_scroll:              int,
+	loaded:                  bool,
+	last_read_outbox_msg_id: i64,
+	last_read_inbox_msg_id:  i64,
+	unread_count:            i64,
+	top_loaded:              bool,
+	bot_loaded:              bool,
+	history_generation:      u64,
 }
 
 MediaType :: enum {
@@ -44,24 +44,24 @@ MediaType :: enum {
 }
 
 MessageInfo :: struct {
-	id:              i64,
-	chat_id:         i64,
-	sender_id:       i64,
-	content:         string,
-	date:            i64,
-	outgoing:        bool,
-	sender_is_user:  bool,
-	reply_to_msg_id: i64,
-	media_type:      MediaType,
-	file_id:         i32,
-	file_local_path: string,
-	caption:         string,
-	pending:         bool,
-	edited:          bool,
-	forwarded:       bool,
+	id:                i64,
+	chat_id:           i64,
+	sender_id:         i64,
+	content:           string,
+	date:              i64,
+	outgoing:          bool,
+	sender_is_user:    bool,
+	reply_to_msg_id:   i64,
+	media_type:        MediaType,
+	file_id:           i32,
+	file_local_path:   string,
+	caption:           string,
+	pending:           bool,
+	edited:            bool,
+	forwarded:         bool,
 	forward_from_name: string,
-	reply_to_content: string,
-	reply_to_sender:  string,
+	reply_to_content:  string,
+	reply_to_sender:   string,
 }
 
 destroy_message :: proc(msg: ^MessageInfo) {
@@ -98,10 +98,10 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 	}
 
 	info := ChatInfo {
-		id      = id,
-		title   = strings.clone(title),
-		order   = 0,
-		user_id = user_id,
+		id       = id,
+		title    = strings.clone(title),
+		order    = 0,
+		user_id  = user_id,
 		messages = make([dynamic]MessageInfo),
 	}
 	append(&app.chats, info)
@@ -145,12 +145,12 @@ send_history_request :: proc(
 		return
 	}
 	app.pending_history[token] = HistoryRequest {
-		token       = token,
-		chat_id     = chat_id,
-		mode        = mode,
-		target_id   = target_id,
-		generation  = ci.history_generation,
-		only_local  = only_local,
+		token      = token,
+		chat_id    = chat_id,
+		mode       = mode,
+		target_id  = target_id,
+		generation = ci.history_generation,
+		only_local = only_local,
 	}
 	log.infof(
 		"History request token=%s chat=%d mode=%v limit=%d from=%d offset=%d local=%v",
@@ -168,11 +168,7 @@ send_history_request :: proc(
 	)
 }
 
-history_request_pending :: proc(
-	app: ^App,
-	chat_id: i64,
-	mode: HistoryMode,
-) -> bool {
+history_request_pending :: proc(app: ^App, chat_id: i64, mode: HistoryMode) -> bool {
 	for _, request in app.pending_history {
 		if request.chat_id == chat_id && request.mode == mode {
 			return true
@@ -281,7 +277,14 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 	return info, true
 }
 
-add_message_from_json :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo, msg_idx: int, ok: bool) {
+add_message_from_json :: proc(
+	app: ^App,
+	msg_obj: json.Object,
+) -> (
+	msg: MessageInfo,
+	msg_idx: int,
+	ok: bool,
+) {
 	chat_id, _ := tdlib.get_int(msg_obj, "chat_id")
 	ci := find_chat_by_id(app.chats, chat_id)
 	if ci == nil do return
@@ -290,10 +293,10 @@ add_message_from_json :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageI
 	if !id_ok do return
 
 	// Dedup: skip if already in viewport
-	if has_msg(ci.messages[:], id) { return }
+	if has_msg(ci.messages[:], id) {return}
 
 	// Only add to active chat's viewport if we're at the bottom
-	if ci.id != app.active_chat || !ci.bot_loaded { return }
+	if ci.id != app.active_chat || !ci.bot_loaded {return}
 
 	info, info_ok := parse_message_info(app, msg_obj)
 	if !info_ok do return
@@ -316,7 +319,11 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	if !arr_ok do return
 	log.infof(
 		"History response token=%s chat=%d mode=%v messages=%d existing=%d",
-		request.token, chat_id, request.mode, len(msgs_arr), len(ci.messages),
+		request.token,
+		chat_id,
+		request.mode,
+		len(msgs_arr),
+		len(ci.messages),
 	)
 
 	// Parse TDLib JSON into MessageInfo values.
@@ -329,7 +336,13 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			append(&new_msgs, msg)
 		}
 	}
-	log.infof("History viewport token=%s chat=%d total=%d new_candidates=%d", request.token, chat_id, len(ci.messages), len(new_msgs))
+	log.infof(
+		"History viewport token=%s chat=%d total=%d new_candidates=%d",
+		request.token,
+		chat_id,
+		len(ci.messages),
+		len(new_msgs),
+	)
 
 	switch request.mode {
 	case .Initial:
@@ -340,8 +353,20 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = false)
 		} else if len(new_msgs) < 50 && request.only_local {
 			// Partial local result — fetch more from network
-			log.infof("History local-only partial (%d < 50), fetching more chat=%d", len(new_msgs), chat_id)
-			send_history_request(app, ci.id, 50 - i32(len(new_msgs)), 0, 0, .Initial, only_local = false)
+			log.infof(
+				"History local-only partial (%d < 50), fetching more chat=%d",
+				len(new_msgs),
+				chat_id,
+			)
+			send_history_request(
+				app,
+				ci.id,
+				50 - i32(len(new_msgs)),
+				0,
+				0,
+				.Initial,
+				only_local = false,
+			)
 		} else if len(new_msgs) < 50 {
 			// Network returned fewer than limit — we have everything
 			ci.bot_loaded = true
@@ -353,12 +378,16 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		}
 	case .Older:
 		viewport_append(ci, new_msgs[:])
-		if len(new_msgs) == 0 && !request.only_local && !history_request_pending(app, ci.id, .Older) {
+		if len(new_msgs) == 0 &&
+		   !request.only_local &&
+		   !history_request_pending(app, ci.id, .Older) {
 			ci.top_loaded = true
 		}
 	case .Newer:
 		viewport_prepend(ci, new_msgs[:])
-		if len(new_msgs) == 0 && !request.only_local && !history_request_pending(app, ci.id, .Newer) {
+		if len(new_msgs) == 0 &&
+		   !request.only_local &&
+		   !history_request_pending(app, ci.id, .Newer) {
 			ci.bot_loaded = true
 		}
 	case .AroundReply, .ReplyPrefetch:
@@ -380,7 +409,8 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		if rid == 0 do continue
 		if rmsg := find_msg_by_id(ci.messages, rid); rmsg != nil {
 			// Target already loaded — fill in the referring message's reply fields.
-			if ref := find_msg_by_id(ci.messages, msg_id); ref != nil && ref.reply_to_content == "" {
+			if ref := find_msg_by_id(ci.messages, msg_id);
+			   ref != nil && ref.reply_to_content == "" {
 				delete(ref.reply_to_sender)
 				ref.reply_to_sender = strings.clone(get_sender_name(app, rmsg))
 				delete(ref.reply_to_content)
@@ -393,7 +423,10 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	for rid, msg_id in reply_ids {
 		app.next_history_token += 1
 		token := fmt.aprintf("reply-%d", app.next_history_token)
-		app.pending_single_replies[token] = {chat_id = ci.id, referring_msg_id = msg_id}
+		app.pending_single_replies[token] = {
+			chat_id          = ci.id,
+			referring_msg_id = msg_id,
+		}
 		tdlib.send(app.td, tdlib.get_message(ci.id, rid, token))
 	}
 	delete(reply_ids)

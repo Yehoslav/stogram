@@ -9,10 +9,10 @@ import "core:time"
 
 import "tdlib"
 
-session_dir:     string
-session_seq:     int
+session_dir: string
+session_seq: int
 session_started: time.Time
-recording:       bool
+recording: bool
 
 capture_snapshot :: proc(app: ^App) -> bool {
 	if app.active_idx < 0 do return false
@@ -32,10 +32,17 @@ capture_snapshot :: proc(app: ^App) -> bool {
 		h, mi, s := time.clock(now)
 		filename := fmt.aprintf(
 			".captured/snapshots/chat-%d-%04d%02d%02d-%02d%02d%02d.json",
-			ci.id, y, m, d, h, mi, s,
-			allocator=context.temp_allocator,
+			ci.id,
+			y,
+			m,
+			d,
+			h,
+			mi,
+			s,
+			allocator = context.temp_allocator,
 		)
-		if f, ferr := os.open(filename, {.Write, .Create, .Trunc}, os.Permissions_Default_File); ferr == nil {
+		if f, ferr := os.open(filename, {.Write, .Create, .Trunc}, os.Permissions_Default_File);
+		   ferr == nil {
 			_, _ = os.write(f, data)
 			_ = os.close(f)
 			log.infof("capture: snapshot saved to %s", filename)
@@ -53,10 +60,7 @@ start_session :: proc() {
 	now := time.now()
 	y, m, d := time.date(now)
 	h, mi, s := time.clock(now)
-	dir_name := fmt.aprintf(
-		".captured/sessions/%04d%02d%02d-%02d%02d%02d",
-		y, m, d, h, mi, s,
-	)
+	dir_name := fmt.aprintf(".captured/sessions/%04d%02d%02d-%02d%02d%02d", y, m, d, h, mi, s)
 	if err := os.make_directory(dir_name); err != nil {
 		log.errorf("capture: mkdir %s: %v", dir_name, err)
 		return
@@ -107,7 +111,12 @@ capture_frame :: proc(app: ^App, event: json.Object) {
 	frame_obj["state"] = build_chat_state(ci)
 
 	if data, err := json.marshal(frame_obj); err == nil {
-		filename := fmt.aprintf("%s/%08d.json", session_dir, session_seq, allocator=context.temp_allocator)
+		filename := fmt.aprintf(
+			"%s/%08d.json",
+			session_dir,
+			session_seq,
+			allocator = context.temp_allocator,
+		)
 		_ = os.write_entire_file(filename, data)
 		delete(data)
 		session_seq += 1
@@ -163,11 +172,16 @@ build_chat_state :: proc(ci: ^ChatInfo) -> json.Object {
 
 history_mode_string :: proc(mode: HistoryMode) -> string {
 	switch mode {
-	case .Initial:      return "Initial"
-	case .Older:        return "Older"
-	case .Newer:        return "Newer"
-	case .AroundReply:  return "AroundReply"
-	case .ReplyPrefetch: return "ReplyPrefetch"
+	case .Initial:
+		return "Initial"
+	case .Older:
+		return "Older"
+	case .Newer:
+		return "Newer"
+	case .AroundReply:
+		return "AroundReply"
+	case .ReplyPrefetch:
+		return "ReplyPrefetch"
 	}
 	return "Unknown"
 }
@@ -175,8 +189,5 @@ history_mode_string :: proc(mode: HistoryMode) -> string {
 rfc3339 :: proc(t: time.Time) -> string {
 	y, m, d := time.date(t)
 	h, mi, s := time.clock(t)
-	return fmt.aprintf(
-		"%04d-%02d-%02dT%02d:%02d:%02dZ",
-		y, m, d, h, mi, s,
-	)
+	return fmt.aprintf("%04d-%02d-%02dT%02d:%02d:%02dZ", y, m, d, h, mi, s)
 }

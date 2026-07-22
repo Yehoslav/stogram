@@ -9,17 +9,17 @@ import nc "notcurses"
 import "tdlib"
 
 DisplayRow :: struct {
-	text:    string,
-	curs:    bool,
-	head:    bool,
-	mine:    bool,
-	reply:   bool,
-	sticker: int,
-	msg_idx: int,
-	status:  string,
+	text:        string,
+	curs:        bool,
+	head:        bool,
+	mine:        bool,
+	reply:       bool,
+	sticker:     int,
+	msg_idx:     int,
+	status:      string,
 	edited_mark: string,
 	seen_mark:   string,
-	forwarded: bool,
+	forwarded:   bool,
 }
 
 NCSTICKER_ROWS :: 5
@@ -112,8 +112,17 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
 			mark_cursor_seen(app, ci)
 			// Scroll toward older — load more if near bottom of viewport
-			if cursor_idx + 1 == len(ci.messages) - 1 && !ci.top_loaded && !history_request_pending(app, ci.id, .Older) {
-				send_history_request(app, ci.id, 50, ci.messages[len(ci.messages)-1].id, 0, .Older)
+			if cursor_idx + 1 == len(ci.messages) - 1 &&
+			   !ci.top_loaded &&
+			   !history_request_pending(app, ci.id, .Older) {
+				send_history_request(
+					app,
+					ci.id,
+					50,
+					ci.messages[len(ci.messages) - 1].id,
+					0,
+					.Older,
+				)
 			}
 		}
 		return true
@@ -132,7 +141,15 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 					}
 				}
 				if !found && !history_request_pending(app, ci.id, .AroundReply) {
-					send_history_request(app, ci.id, 21, msg.reply_to_msg_id, -10, .AroundReply, target_id = msg.reply_to_msg_id)
+					send_history_request(
+						app,
+						ci.id,
+						21,
+						msg.reply_to_msg_id,
+						-10,
+						.AroundReply,
+						target_id = msg.reply_to_msg_id,
+					)
 				}
 			}
 		}
@@ -151,7 +168,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 			msg := &ci.messages[cursor_idx]
 			if msg.media_type != .Text && msg.media_type != .Other {
-				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+				if msg.file_id != 0 &&
+				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
 					app.modal.active = true
 					app.modal.type = .Download
 					app.modal.chat_id = app.active_chat
@@ -207,12 +225,12 @@ build_display_rows :: proc(
 			append(
 				&disp_rows,
 				DisplayRow {
-					text      = header_text,
-					curs      = midx == cursor_idx,
-					head      = true,
-					mine      = msg.outgoing,
+					text = header_text,
+					curs = midx == cursor_idx,
+					head = true,
+					mine = msg.outgoing,
 					forwarded = msg.forwarded,
-					msg_idx   = int(midx),
+					msg_idx = int(midx),
 				},
 			)
 		}
@@ -270,7 +288,8 @@ build_display_rows :: proc(
 			txt := msg.content
 			if txt == "" {txt = "[non-text message]"}
 			if msg.media_type != .Text && msg.media_type != .Other {
-				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+				if msg.file_id != 0 &&
+				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
 					txt = fmt.tprintf("⬇ %s", txt)
 				}
 			}
@@ -310,7 +329,7 @@ build_display_rows :: proc(
 						curs = midx == cursor_idx,
 						mine = msg.outgoing,
 						edited_mark = edited_mark,
-						seen_mark   = seen_mark,
+						seen_mark = seen_mark,
 						msg_idx = int(midx),
 					},
 				)

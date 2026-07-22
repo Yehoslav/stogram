@@ -36,7 +36,7 @@ receive :: proc(cl: Client, timeout_secs: f64) -> (json.Value, bool) {
 	data := string(c_str)
 	val: json.Value
 	err: json.Error
-	val, err = json.parse(transmute([]u8)data, allocator=context.temp_allocator)
+	val, err = json.parse(transmute([]u8)data, allocator = context.temp_allocator)
 	if err != nil {
 		log.errorf("tdlib receive parse: %v", err)
 		return nil, false
@@ -59,7 +59,7 @@ execute :: proc(cl: Client, req: any) -> (json.Value, bool) {
 	}
 	val: json.Value
 	err: json.Error
-	val, err = json.parse(transmute([]u8)string(c_str), allocator=context.temp_allocator)
+	val, err = json.parse(transmute([]u8)string(c_str), allocator = context.temp_allocator)
 	if err != nil {
 		log.errorf("tdlib execute parse: %v", err)
 		return nil, false

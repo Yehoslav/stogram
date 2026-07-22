@@ -70,6 +70,14 @@ ModalType :: enum {
 	Download,
 }
 
+Modal :: struct {
+	active:   bool,
+	type:     ModalType,
+	chat_id:  i64,
+	msg_id:   i64,
+	revoke:   bool,
+}
+
 App :: struct {
 	ncs:                 ^nc.Notcurses,
 	pl:                  ^nc.Plane,
@@ -95,11 +103,7 @@ App :: struct {
 	editor_chat_id:      i64,
 	editor_initial_text: string,
 	editor_name:         string,
-	modal_type:          ModalType,
-	modal_active:        bool,
-	modal_chat_id:       i64,
-	modal_msg_id:        i64,
-	modal_revoke:        bool,
+	modal:              Modal,
 	show_chat_info:      bool,
 	notifications: [dynamic]Notification,
 	splash_shown: bool,
@@ -338,34 +342,34 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-				app.modal_active = true
-				app.modal_type = .Delete
-				app.modal_chat_id = app.active_chat
-				app.modal_msg_id = ci.messages[cursor_idx].id
-				app.modal_revoke = true
+				app.modal.active = true
+				app.modal.type = .Delete
+				app.modal.chat_id = app.active_chat
+				app.modal.msg_id = ci.messages[cursor_idx].id
+				app.modal.revoke = true
 			}
 		}
 		return
 	}
 
-	if app.modal_active {
-		if key == 27 || key == 'n' {app.modal_active = false; return}
-		if app.modal_type == .Delete && key == 't' {app.modal_revoke = !app.modal_revoke; return}
+	if app.modal.active {
+		if key == 27 || key == 'n' {app.modal.active = false; return}
+		if app.modal.type == .Delete && key == 't' {app.modal.revoke = !app.modal.revoke; return}
 		if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
-			#partial switch app.modal_type {
+			#partial switch app.modal.type {
 			case .Delete:
 				tdlib.send(
 					app.td,
-					tdlib.delete_messages(app.modal_chat_id, {app.modal_msg_id}, app.modal_revoke),
+					tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
 				)
-				app.modal_active = false
-				if app.active_chat == app.modal_chat_id && app.active_idx >= 0 {
+				app.modal.active = false
+				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
 					ci := &app.chats[app.active_idx]
 					for i in 0 ..< len(ci.messages) {
-						if ci.messages[i].id == app.modal_msg_id {
+						if ci.messages[i].id == app.modal.msg_id {
 							destroy_message(&ci.messages[i])
 							ordered_remove(&ci.messages, i)
-							if ci.msg_cursor_id == app.modal_msg_id {
+							if ci.msg_cursor_id == app.modal.msg_id {
 								ci.msg_cursor_id = 0
 							}
 							break
@@ -377,7 +381,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 				if app.active_idx >= 0 {
 					ci := &app.chats[app.active_idx]
 					for i in 0 ..< len(ci.messages) {
-						if ci.messages[i].id == app.modal_msg_id {
+						if ci.messages[i].id == app.modal.msg_id {
 							msg := &ci.messages[i]
 							if msg.file_id != 0 {
 								tdlib.send(app.td, tdlib.download_file(msg.file_id))
@@ -387,9 +391,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 						}
 					}
 				}
-				app.modal_active = false
+				app.modal.active = false
 			case:
-				app.modal_active = false
+				app.modal.active = false
 			}
 			return
 		}
@@ -516,10 +520,10 @@ draw :: proc(app: ^App) {
 }
 
 draw_modal :: proc(app: ^App, rows: int, cols: int) {
-	if !app.modal_active {return}
+	if !app.modal.active {return}
 	W :: 36
 	H: int
-	if app.modal_type == .Download {
+	if app.modal.type == .Download {
 		H = 6
 	} else {
 		H = 7
@@ -542,14 +546,14 @@ draw_modal :: proc(app: ^App, rows: int, cols: int) {
 	}
 	reset_fg(app.pl)
 
-	#partial switch app.modal_type {
+	#partial switch app.modal.type {
 	case .Delete:
 		set_fg(app.pl, CYAN)
 		nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
 		reset_fg(app.pl)
 
 		check := " "
-		if app.modal_revoke {check = "✓"}
+		if app.modal.revoke {check = "✓"}
 		set_fg(app.pl, GRAY_LIGHT)
 		nc.putstr_yx(app.pl, y + 3, x + 2, fmt.tprintf("[%s] Delete for everyone", check))
 		reset_fg(app.pl)

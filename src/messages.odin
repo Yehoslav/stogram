@@ -152,10 +152,10 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			msg := &ci.messages[cursor_idx]
 			if msg.media_type != .Text && msg.media_type != .Other {
 				if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-					app.modal_active = true
-					app.modal_type = .Download
-					app.modal_chat_id = app.active_chat
-					app.modal_msg_id = msg.id
+					app.modal.active = true
+					app.modal.type = .Download
+					app.modal.chat_id = app.active_chat
+					app.modal.msg_id = msg.id
 				} else {
 					launch_media(app, msg)
 				}

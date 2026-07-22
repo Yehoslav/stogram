@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:time"
 
-import nc "notcurses"
+import tui "tui_layout"
 
 NOTIFY_DURATION :: 5 * time.Second
 
@@ -18,7 +18,7 @@ push_notification :: proc(app: ^App, text: string) {
 	append(&app.notifications, Notification{text = notif_text, time = time.now()})
 }
 
-draw_notifications :: proc(app: ^App, cols: int) {
+build_notifications :: proc(app: ^App, cols: int) {
 	now := time.now()
 	to := 0
 	for i in 0 ..< len(app.notifications) {
@@ -33,21 +33,29 @@ draw_notifications :: proc(app: ^App, cols: int) {
 
 	BORDER_W :: 1
 	for n, i in app.notifications {
-		y := 1 + i
 		txt := n.text
 		max_w := cols - 6 - BORDER_W * 2
 		if len(txt) > max_w {
 			txt = fmt.tprintf("%s…", txt[:max_w - 1])
 		}
-		start_x := cols - len(txt) - BORDER_W * 2
+		w := len(txt) + BORDER_W * 2
+		y := 1 + i
 
-		set_fg(app.pl, ANSI_BRIGHT_RED)
-		set_bg(app.pl, GRAY_DARK)
-		nc.set_style(app.pl, {.Bold})
-		nc.putstr_yx(app.pl, y, start_x, "│ ")
-		nc.clear_style(app.pl)
-		nc.putstr_yx(app.pl, y, start_x + 2, txt)
-		reset_bg(app.pl)
+		id := fmt.tprintf("notif_%d", i)
+		tui.floating(&app.ui, id, .Top_Right, w, 1, 0, y - 1)
+		node := &app.ui.nodes[app.ui.node_count - 1]
+		node.style.text = txt
+		node.style.fg = {
+			app.theme.status_accent.r,
+			app.theme.status_accent.g,
+			app.theme.status_accent.b,
+			app.theme.status_accent.a,
+		}
+		node.style.bg = {
+			app.theme.bg_elevated.r,
+			app.theme.bg_elevated.g,
+			app.theme.bg_elevated.b,
+			app.theme.bg_elevated.a,
+		}
 	}
-	reset_fg(app.pl)
 }

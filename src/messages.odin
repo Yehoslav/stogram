@@ -2,8 +2,12 @@ package main
 
 import "core:c"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
+import "core:unicode/utf8"
+
+import tui "tui_layout"
 
 import nc "notcurses"
 import "tdlib"
@@ -23,11 +27,6 @@ DisplayRow :: struct {
 }
 
 NCSTICKER_ROWS :: 5
-
-input_box_measure :: proc(data: any) -> int {
-	app := data.(^App)
-	return input_box_height(&app.input_box, app.input_box_width, app.editor.waiting)
-}
 
 mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
 	if ci.msg_cursor_id == 0 {return}
@@ -71,6 +70,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		if app.editor.waiting {return true}
 		app.input_box.is_typing = true
 		input_box_clear(&app.input_box)
+		push_notification(app, "Input box opened")
 		return true
 	case 'e':
 		if app.editor.waiting {return true}
@@ -345,69 +345,146 @@ build_display_rows :: proc(
 	return
 }
 
-draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
-	r := content_r
-	app.input_box_width = r.w
-
-	if app.active_idx < 0 {
-		set_fg(app.pl, GRAY_DIM)
-		nc.putstr_yx(
-			app.pl,
-			r.y + r.h / 2,
-			r.x + 4,
-			"Select a chat",
-		)
-		reset_fg(app.pl)
-		return
+build_messages :: proc(app: ^App) {
+	if tui.begin_box(&app.ui, "msg_header", .Vertical, tui.fixed_h(1)) {
+		node := tui.current_node(&app.ui)
+		node.style.fg = {
+			app.theme.text_secondary.r,
+			app.theme.text_secondary.g,
+			app.theme.text_secondary.b,
+			app.theme.text_secondary.a,
+		}
+		node.style.fill_char = '─'
+		if app.focus == .Messages {
+			node.style.text = "Messages ◀"
+			node.style.text_style = {.Bold}
+			node.style.fg = {
+				app.theme.accent.r,
+				app.theme.accent.g,
+				app.theme.accent.b,
+				app.theme.accent.a,
+			}
+		} else {
+			node.style.text = "Messages"
+		}
+		tui.end_box(&app.ui)
 	}
 
+	// Sticker cleanup (every frame)
 	for p in app.sticker_planes {
 		nc.plane_destroy(p)
 	}
 	clear(&app.sticker_planes)
+
+	if app.active_idx < 0 {
+		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
+			node := tui.current_node(&app.ui)
+			node.style.text = "Select a chat"
+			node.style.fg = {
+				app.theme.text_dim.r,
+				app.theme.text_dim.g,
+				app.theme.text_dim.b,
+				app.theme.text_dim.a,
+			}
+			node.style.align = .Center
+			node.style.valign = .Middle
+			tui.end_box(&app.ui)
+		}
+		return
+	}
+
+	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
+		ci := &app.chats[app.active_idx]
+		if len(ci.messages) == 0 {
+			node := tui.current_node(&app.ui)
+			node.style.text = "No messages"
+			node.style.fg = {
+				app.theme.text_dim.r,
+				app.theme.text_dim.g,
+				app.theme.text_dim.b,
+				app.theme.text_dim.a,
+			}
+			node.style.align = .Center
+			node.style.valign = .Middle
+		} else {
+			node := tui.current_node(&app.ui)
+			node.style.render_proc = msg_content_render
+			node.style.app_data = rawptr(app)
+		}
+		tui.end_box(&app.ui)
+	}
+
+	// Input box — only create when typing
+	if !app.editor.waiting && app.input_box.is_typing {
+		if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
+			// Context bar (reply or edit)
+			if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
+				if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1)) {
+					node := tui.current_node(&app.ui)
+					node.style.fg = {
+						app.theme.accent.r,
+						app.theme.accent.g,
+						app.theme.accent.b,
+						app.theme.accent.a,
+					}
+					node.style.bg = {
+						app.theme.input_bg.r,
+						app.theme.input_bg.g,
+						app.theme.input_bg.b,
+						app.theme.input_bg.a,
+					}
+					if app.input_box.editing_msg_id != 0 {
+						node.style.text = "─ Editing message..."
+					} else if app.input_box.reply_target.msg_id != 0 {
+						snippet := app.input_box.reply_target.snippet
+						avail_w := max(app.cached_root_width - 25, 40)
+						max_runes := max(avail_w - 8, 1)
+						if utf8.rune_count_in_string(snippet) > max_runes {
+							byte_pos := 0
+							for _ in 0 ..< max_runes {
+								_, n := utf8.decode_rune_in_string(snippet[byte_pos:])
+								byte_pos += n
+							}
+							snippet = fmt.tprintf("%s…", snippet[:byte_pos])
+						}
+						node.style.text = fmt.tprintf(
+							"─  ↳%s: %s",
+							app.input_box.reply_target.sender,
+							snippet,
+						)
+					}
+					tui.end_box(&app.ui)
+				}
+			}
+			// Input text
+			if tui.begin_box(
+				&app.ui,
+				"input_text",
+				.Vertical,
+				tui.fit_text(MAX_INPUT_VISIBLE_LINES),
+			) {
+				node := tui.current_node(&app.ui)
+				node.style.text = input_box_text(&app.input_box)
+				node.style.render_proc = input_box_render
+				node.style.app_data = rawptr(app)
+				tui.end_box(&app.ui)
+			}
+			tui.end_box(&app.ui)
+		}
+	}
+}
+
+msg_content_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
+	app := (^App)(app_raw)
 
 	msg_x := r.x
 	avail_w := r.w
 	msg_rows := r.h
 	if avail_w < 10 do return
 
-	set_fg(app.pl, GRAY)
-	if app.focus == .Messages {
-		nc.putstr_yx(app.pl, header_r.y, header_r.x, "Messages ◀")
-		set_fg(app.pl, CYAN)
-	} else {
-		nc.putstr_yx(app.pl, header_r.y, header_r.x, "Messages")
-	}
-	for x in header_r.x + 20 ..< header_r.x + header_r.w {
-		nc.putstr_yx(app.pl, header_r.y, x, "─")
-	}
-	reset_fg(app.pl)
-
 	ci := &app.chats[app.active_idx]
 	msgs := ci.messages
 	count := len(msgs)
-	if count == 0 {
-		set_fg(app.pl, GRAY_DIM)
-		nc.putstr_yx(app.pl, r.y + r.h / 2, msg_x, "No messages")
-		reset_fg(app.pl)
-		return
-	}
-
-	// draw input box component
-	if input_r.h > 0 {
-		chat_name := "Unknown"
-		for c in app.chats {
-			if c.id == app.editor.chat_id {chat_name = c.title; break}
-		}
-		input_box_draw(
-			&app.input_box,
-			app.pl,
-			input_r,
-			input_r.w,
-			app.editor.waiting,
-			chat_name,
-		)
-	}
 
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
@@ -423,7 +500,6 @@ draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
 	sv.offset = ci.msg_scroll
 	sv.avail_height = msg_rows
 
-	// Compute full height of the cursor message so scroll keeps it entirely visible
 	cursor_idx := get_cursor_idx(ci)
 	cursor_row := -1
 	for ri in 0 ..< len(disp_rows) {
@@ -445,13 +521,10 @@ draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
 	if sv.offset < 0 {sv.offset = 0}
 	ci.msg_scroll = sv.offset
 
-	// Pass 1: measure — compute base_y for bottom alignment
 	scroll_begin(&sv, msg_rows, .Bottom)
-	for ri in 0 ..< len(disp_rows) {scroll_item(&sv, 1)}
-	scroll_end(&sv)
-
-	// Pass 2: render — draw with correct base_y
-	scroll_render(&sv)
+	if len(disp_rows) < msg_rows {
+		sv.base_y = msg_rows - len(disp_rows)
+	}
 
 	DrawStickerJob :: struct {
 		y, midx: int,
@@ -475,34 +548,34 @@ draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
 			}
 
 			if row.curs {
-				set_bg(app.pl, CURSOR_BG)
+				apply_bg(app.pl, app.theme.cursor_bg)
 			}
 			if row.reply {
 				if row.mine {
-					set_fg(app.pl, OUT_REPLY)
+					apply_fg(app.pl, app.theme.out_reply)
 				} else {
-					set_fg(app.pl, IN_REPLY)
+					apply_fg(app.pl, app.theme.in_reply)
 				}
 			} else if row.forwarded {
-				set_fg(app.pl, FORWARD_TEXT)
+				apply_fg(app.pl, app.theme.forwarded_text)
 			} else if row.head {
 				if row.mine {
-					set_fg(app.pl, OUT_NAME)
+					apply_fg(app.pl, app.theme.out_name)
 				} else {
-					set_fg(app.pl, IN_NAME)
+					apply_fg(app.pl, app.theme.in_name)
 				}
 			} else {
 				if row.mine {
-					set_fg(app.pl, OUT_TEXT)
+					apply_fg(app.pl, app.theme.out_text)
 				} else {
-					set_fg(app.pl, IN_TEXT)
+					apply_fg(app.pl, app.theme.in_text)
 				}
 				if app.focus != .Messages {
-					set_fg(app.pl, STATUS_GRAY)
+					apply_fg(app.pl, app.theme.text_dim)
 				}
 			}
 			if row.msg_idx >= 0 && msgs[row.msg_idx].pending {
-				set_fg(app.pl, GRAY_DIM)
+				apply_fg(app.pl, app.theme.text_dim)
 			}
 
 			if row.curs {
@@ -510,21 +583,20 @@ draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
 			}
 			nc.putstr_yx(app.pl, ty, msg_x, clipped)
 
-			// Draw status marks in dedicated right columns
 			if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
 				edit_x := msg_x + avail_w - 2
 				seen_x := msg_x + avail_w - 1
 				if len(row.edited_mark) > 0 {
-					set_fg(app.pl, EDITED_TEXT)
+					apply_fg(app.pl, app.theme.edited_text)
 					nc.putstr_yx(app.pl, ty, edit_x, row.edited_mark)
 				}
 				if len(row.seen_mark) > 0 {
 					if row.seen_mark == "●" {
-						set_fg(app.pl, UNREAD_DOT)
+						apply_fg(app.pl, app.theme.unread_dot)
 					} else if row.seen_mark == "○" {
-						set_fg(app.pl, STATUS_READ)
+						apply_fg(app.pl, app.theme.status_read)
 					} else {
-						set_fg(app.pl, UNREAD_DOT)
+						apply_fg(app.pl, app.theme.unread_dot)
 					}
 					nc.putstr_yx(app.pl, ty, seen_x, row.seen_mark)
 				}
@@ -540,7 +612,9 @@ draw_messages :: proc(app: ^App, header_r, content_r, input_r: Rect) {
 		}
 	}
 
-	// Render stickers
+	scroll_end(&sv)
+	scroll_render(&sv)
+
 	has_pixel := nc.can_pixel(app.ncs)
 
 	for job in sticker_jobs {

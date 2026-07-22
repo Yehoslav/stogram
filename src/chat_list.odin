@@ -4,6 +4,8 @@ import "core:fmt"
 import "core:strings"
 import "core:time"
 
+import tui "tui_layout"
+
 import nc "notcurses"
 import "tdlib"
 
@@ -51,7 +53,8 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 	return false
 }
 
-draw_chat_list :: proc(app: ^App, r: Rect) {
+chat_list_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
+	app := (^App)(app_raw)
 	chats := app.chats
 	count := len(chats)
 
@@ -59,14 +62,14 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 
 	// separator along right edge
 	if app.focus == .Messages {
-		set_fg(app.pl, CYAN)
+		apply_fg(app.pl, app.theme.border_focused)
 	} else {
-		set_fg(app.pl, GRAY_DARK)
+		apply_fg(app.pl, app.theme.border)
 	}
 	for y in r.y ..< r.y + r.h {
 		nc.putstr_yx(app.pl, y, r.x + r.w - 1, "│")
 	}
-	base_fg(app.pl, app.focus == .Chats)
+	apply_fg(app.pl, app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary)
 
 	if count == 0 {
 		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "No chats")
@@ -91,12 +94,12 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 			if chats[i].user_id > 0 {
 				if user, ok := app.users[chats[i].user_id]; ok {
 					if user.online {
-						set_fg(app.pl, ONLINE_GREEN)
+						apply_fg(app.pl, app.theme.online_green)
 						nc.putstr_yx(app.pl, ty, r.x, "●")
 						reset_fg(app.pl)
 					} else if user.last_seen == -1 ||
 					   (user.last_seen > 0 && now - user.last_seen <= 900) {
-						set_fg(app.pl, ONLINE_YELLOW)
+						apply_fg(app.pl, app.theme.online_yellow)
 						nc.putstr_yx(app.pl, ty, r.x, "●")
 						reset_fg(app.pl)
 					} else {
@@ -124,12 +127,15 @@ draw_chat_list :: proc(app: ^App, r: Rect) {
 
 			title_x := r.x + 2
 			if i == app.chat_sel {
-				set_bg(app.pl, SELECT_BG)
+				apply_bg(app.pl, app.theme.chat_selected_bg)
 				nc.putstr_yx(app.pl, ty, title_x, fmt.tprintf("%*s", max_w, " "))
 				nc.putstr_yx(app.pl, ty, title_x, ti)
 				reset_bg(app.pl)
 			} else {
-				base_fg(app.pl, app.focus == .Chats)
+				apply_fg(
+					app.pl,
+					app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+				)
 				nc.putstr_yx(app.pl, ty, title_x, ti)
 			}
 		}

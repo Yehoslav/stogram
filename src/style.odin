@@ -2,77 +2,183 @@ package main
 
 import nc "notcurses"
 
-Color :: struct {
-	r, g, b: u8,
+Alpha_Mode :: enum {
+	Opaque,
+	Transparent,
+	Blend,
+	Default,
 }
 
-set_fg :: proc(pl: ^nc.Plane, c: Color) {nc.set_fg_rgb(pl, c.r, c.g, c.b)}
-set_bg :: proc(pl: ^nc.Plane, c: Color) {nc.set_bg_rgb(pl, c.r, c.g, c.b)}
+UI_Color :: struct {
+	r, g, b: u8,
+	a:       u8,
+	mode:    Alpha_Mode,
+}
+
+Text_Style_Bit :: enum {
+	Bold,
+	Italic,
+	Underline,
+	Strikethrough,
+}
+
+Text_Style :: distinct bit_set[Text_Style_Bit]
+
+UI_Style :: struct {
+	fg:         UI_Color,
+	bg:         UI_Color,
+	text_style: Text_Style,
+}
+
+UI_Theme :: struct {
+	// ── Base UI ──
+	bg_base:          UI_Color,
+	bg_surface:       UI_Color,
+	bg_elevated:      UI_Color,
+	text_primary:     UI_Color,
+	text_secondary:   UI_Color,
+	text_dim:         UI_Color,
+	accent:           UI_Color,
+	accent_dim:       UI_Color,
+
+	// ── Borders & Separators ──
+	border:           UI_Color,
+	border_focused:   UI_Color,
+
+	// ── Selection & Cursor ──
+	selection_bg:     UI_Color,
+	cursor_bg:        UI_Color,
+	cursor_fg:        UI_Color,
+
+	// ── Status ──
+	status_accent:    UI_Color,
+	online_green:     UI_Color,
+	online_yellow:    UI_Color,
+
+	// ── Message Bubbles ──
+	in_name:          UI_Color,
+	in_text:          UI_Color,
+	in_reply:         UI_Color,
+	out_name:         UI_Color,
+	out_text:         UI_Color,
+	out_reply:        UI_Color,
+
+	// ── Message Meta ──
+	forwarded_text:   UI_Color,
+	edited_text:      UI_Color,
+	unread_dot:       UI_Color,
+	status_read:      UI_Color,
+	pending_text:     UI_Color,
+
+	// ── Input Box ──
+	input_bg:         UI_Color,
+	input_fg:         UI_Color,
+	input_cursor_bg:  UI_Color,
+	input_cursor_fg:  UI_Color,
+	input_context:    UI_Color,
+
+	// ── Modal ──
+	modal_bg:         UI_Color,
+	modal_title:      UI_Color,
+	modal_option:     UI_Color,
+	modal_hint:       UI_Color,
+
+	// ── Chat List ──
+	chat_selected_bg: UI_Color,
+}
+
+// ── Construction ──
+
+color_rgb :: proc(r, g, b: u8) -> UI_Color {
+	return UI_Color{r = r, g = g, b = b, a = 255, mode = .Opaque}
+}
+
+color_transparent :: proc() -> UI_Color {
+	return UI_Color{mode = .Transparent}
+}
+
+// ── Notcurses application ──
+
+apply_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
+	nc.set_fg_rgb(pl, c.r, c.g, c.b)
+}
+
+apply_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
+	nc.set_bg_rgb(pl, c.r, c.g, c.b)
+}
+
 reset_fg :: proc(pl: ^nc.Plane) {nc.set_fg_default(pl)}
 reset_bg :: proc(pl: ^nc.Plane) {nc.set_bg_default(pl)}
 
-base_fg :: proc(pl: ^nc.Plane, focused: bool) {
-	if focused {reset_fg(pl)} else {set_fg(pl, GRAY)}
+apply_style :: proc(pl: ^nc.Plane, s: UI_Style) {
+	apply_fg(pl, s.fg)
+	apply_bg(pl, s.bg)
+	if s.text_style != {} {
+		ns: nc.Style
+		if .Bold in s.text_style {ns |= {.Bold}}
+		if .Italic in s.text_style {ns |= {.Italic}}
+		if .Underline in s.text_style {ns |= {.Underline}}
+		if .Strikethrough in s.text_style {ns |= {.Struck}}
+		nc.set_style(pl, ns)
+	}
 }
 
-// Arcoiris iTerm2 theme — https://github.com/mbadolato/iTerm2-Color-Schemes
-ANSI_BLACK :: Color{51, 51, 51}
-ANSI_RED :: Color{218, 39, 0}
-ANSI_GREEN :: Color{18, 194, 88}
-ANSI_YELLOW :: Color{255, 198, 86}
-ANSI_BLUE :: Color{81, 139, 252}
-ANSI_MAGENTA :: Color{227, 123, 217}
-ANSI_CYAN :: Color{99, 250, 213}
-ANSI_WHITE :: Color{186, 178, 178}
-ANSI_BRIGHT_BLACK :: Color{119, 119, 119}
-ANSI_BRIGHT_RED :: Color{255, 185, 185}
-ANSI_BRIGHT_GREEN :: Color{227, 246, 170}
-ANSI_BRIGHT_YELLOW :: Color{255, 221, 170}
-ANSI_BRIGHT_BLUE :: Color{179, 232, 243}
-ANSI_BRIGHT_MAGENTA :: Color{203, 186, 249}
-ANSI_BRIGHT_CYAN :: Color{188, 255, 199}
-ANSI_BRIGHT_WHITE :: Color{239, 239, 239}
+style_fg :: proc(fg: UI_Color, bg: UI_Color) -> UI_Style {
+	return {fg = fg, bg = bg}
+}
 
-BG :: Color{32, 31, 30}
-FG :: Color{238, 228, 217}
-BOLD :: Color{255, 255, 255}
-CURSOR :: Color{122, 28, 28}
-CURSOR_TEXT :: Color{255, 251, 242}
-SELECTION :: Color{37, 82, 74}
-SELECTED_TEXT :: Color{243, 255, 253}
-BADGE :: Color{255, 38, 0}
-CURSOR_GUIDE :: Color{179, 236, 255}
-LINK :: Color{179, 232, 243}
-TAB :: Color{59, 66, 82}
-UNDERLINE :: Color{89, 97, 129}
+// ── Auto-contrast ──
 
-// ── Incoming message palette (blue/cool family) ──
-IN_NAME :: Color{123, 233, 129} // https://oklch.com/#0.8442,0.1743,144.77,100
-IN_TEXT :: Color{181, 215, 181} // https://oklch.com/#0.8442,0.059,144.77,100
-IN_REPLY :: Color{125, 157, 125} // https://oklch.com/#0.6642,0.059,144.77,100
+auto_contrast_fg :: proc(bg: UI_Color) -> UI_Color {
+	if bg.mode == .Transparent || bg.mode == .Default {
+		return color_rgb(240, 240, 240)
+	}
+	luminance := 0.2126 * f32(bg.r) + 0.7152 * f32(bg.g) + 0.0722 * f32(bg.b)
+	if luminance > 128 {
+		return color_rgb(20, 20, 20)
+	} else {
+		return color_rgb(240, 240, 240)
+	}
+}
 
-// ── Outgoing message palette (neutral family) ──
-OUT_NAME :: Color{208, 175, 141} // https://oklch.com/#0.7742,0.0593,67.67,100
-OUT_TEXT :: Color{190, 179, 168} // https://oklch.com/#0.7742,0.02,67.67,100
-OUT_REPLY :: Color{150, 139, 129} // even dimmer
+// ── StoGram Theme ──
 
-// Legacy aliases (non-message uses)
-CYAN :: ANSI_CYAN
-CYAN_DIM :: ANSI_BLUE
-PURPLE :: ANSI_BRIGHT_MAGENTA
-PURPLE_DIM :: TAB
-STATUS_GRAY :: ANSI_BRIGHT_BLACK
-GRAY_DIM :: STATUS_GRAY
-GRAY :: STATUS_GRAY
-GRAY_LIGHT :: ANSI_WHITE
-GRAY_DARK :: ANSI_BLACK
-GRAY_DARKER :: GRAY_DARK
-SELECT_BG :: SELECTION
-CURSOR_BG :: Color{25, 55, 50}
-
-ONLINE_GREEN :: ANSI_GREEN
-ONLINE_YELLOW :: ANSI_YELLOW
-UNREAD_DOT :: ANSI_CYAN
-FORWARD_TEXT :: GRAY
-EDITED_TEXT :: ANSI_BRIGHT_BLACK
-STATUS_READ :: ANSI_BRIGHT_BLACK
+stoogram_theme :: UI_Theme {
+	bg_base          = {32, 31, 30, 255, .Opaque},
+	bg_surface       = {32, 31, 30, 255, .Opaque},
+	bg_elevated      = {51, 51, 51, 255, .Opaque},
+	text_primary     = {238, 228, 217, 255, .Opaque},
+	text_secondary   = {119, 119, 119, 255, .Opaque},
+	text_dim         = {119, 119, 119, 255, .Opaque},
+	accent           = {99, 250, 213, 255, .Opaque},
+	accent_dim       = {81, 139, 252, 255, .Opaque},
+	border           = {51, 51, 51, 255, .Opaque},
+	border_focused   = {99, 250, 213, 255, .Opaque},
+	selection_bg     = {37, 82, 74, 255, .Opaque},
+	cursor_bg        = {25, 55, 50, 255, .Opaque},
+	cursor_fg        = {32, 31, 30, 255, .Opaque},
+	status_accent    = {255, 185, 185, 255, .Opaque},
+	online_green     = {18, 194, 88, 255, .Opaque},
+	online_yellow    = {255, 198, 86, 255, .Opaque},
+	in_name          = {123, 233, 129, 255, .Opaque},
+	in_text          = {181, 215, 181, 255, .Opaque},
+	in_reply         = {125, 157, 125, 255, .Opaque},
+	out_name         = {208, 175, 141, 255, .Opaque},
+	out_text         = {190, 179, 168, 255, .Opaque},
+	out_reply        = {150, 139, 129, 255, .Opaque},
+	forwarded_text   = {119, 119, 119, 255, .Opaque},
+	edited_text      = {119, 119, 119, 255, .Opaque},
+	unread_dot       = {99, 250, 213, 255, .Opaque},
+	status_read      = {119, 119, 119, 255, .Opaque},
+	pending_text     = {119, 119, 119, 255, .Opaque},
+	input_bg         = {51, 51, 51, 255, .Opaque},
+	input_fg         = {238, 228, 217, 255, .Opaque},
+	input_cursor_bg  = {203, 186, 249, 255, .Opaque},
+	input_cursor_fg  = {32, 31, 30, 255, .Opaque},
+	input_context    = {203, 186, 249, 255, .Opaque},
+	modal_bg         = {51, 51, 51, 255, .Opaque},
+	modal_title      = {99, 250, 213, 255, .Opaque},
+	modal_option     = {186, 178, 178, 255, .Opaque},
+	modal_hint       = {119, 119, 119, 255, .Opaque},
+	chat_selected_bg = {37, 82, 74, 255, .Opaque},
+}

@@ -7,6 +7,7 @@ import "core:strings"
 
 import nc "notcurses"
 import "tdlib"
+import tui "tui_layout"
 
 AuthStep :: enum {
 	Init,
@@ -119,7 +120,7 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if app.focus != .Auth {return false}
 	#partial switch app.auth.step {
 	case .EnterPhone, .EnterCode, .EnterPassword:
-		if input_box_process_key(&app.input_box, ni, layout_get(&app.layout, .Root).w) == .Submitted {
+		if input_box_process_key(&app.input_box, ni, app.cached_root_width) == .Submitted {
 			submit_input(app)
 		}
 		return true
@@ -127,16 +128,27 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	return false
 }
 
-draw_auth :: proc(app: ^App, rows: int, cols: int) {
+build_auth :: proc(app: ^App) {
+	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
+		node := tui.current_node(&app.ui)
+		node.style.render_proc = auth_render
+		node.style.app_data = rawptr(app)
+		tui.end_box(&app.ui)
+	}
+}
+
+auth_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
+	app := (^App)(app_raw)
 	if app.auth.step == .Ready {return}
+	rows := r.h
 	if info := strings.to_string(app.auth.info_buf); info != "" {
-		set_fg(app.pl, GRAY_LIGHT)
-		nc.putstr_yx(app.pl, rows - 2, 0, info)
+		apply_fg(app.pl, app.theme.text_secondary)
+		nc.putstr_yx(app.pl, r.y + rows - 2, r.x, info)
 		reset_fg(app.pl)
 	}
 	if prompt := strings.to_string(app.auth.prompt_buf); prompt != "" {
-		nc.putstr_yx(app.pl, rows / 2 - 1, 2, prompt)
+		nc.putstr_yx(app.pl, r.y + rows / 2 - 1, r.x + 2, prompt)
 		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
-		nc.putstr_yx(app.pl, rows / 2, 2, input_line)
+		nc.putstr_yx(app.pl, r.y + rows / 2, r.x + 2, input_line)
 	}
 }

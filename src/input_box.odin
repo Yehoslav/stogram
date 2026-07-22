@@ -1,8 +1,11 @@
 package main
 
 import "core:fmt"
+import "core:log"
 import "core:unicode"
 import "core:unicode/utf8"
+
+import tui "tui_layout"
 
 import nc "notcurses"
 
@@ -346,87 +349,19 @@ input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 	if box.scroll_offset < 0 {box.scroll_offset = 0}
 }
 
-// ── Height calculation ──
-
-// input_box_height returns the total number of rows the input box needs.
-// editor_waiting is passed separately since it's not owned by InputBox.
-input_box_height :: proc(box: ^InputBox, avail_w: int, editor_waiting: bool) -> int {
-	if editor_waiting {return 1}
-	if !box.is_typing {return 0}
-
-	h := 0
-	if box.editing_msg_id != 0 || box.reply_target.msg_id != 0 {
-		h += 1 // context bar
-	}
-	text_w := avail_w - INPUT_PREFIX_WIDTH
-	if text_w < 1 {text_w = 1}
-	lines: [dynamic]InputLine
-	if len(box.text) > 0 {
-		lines = input_wrap(box.text[:], text_w)
-	}
-	visible := min(len(lines), MAX_INPUT_VISIBLE_LINES)
-	h += max(visible, 1)
-	return h
-}
-
 // ── Drawing ──
 
-input_box_draw :: proc(
-	box: ^InputBox,
-	pl: ^nc.Plane,
-	r: Rect,
-	avail_w: int,
-	editor_waiting: bool,
-	editor_chat_name: string,
-) {
-	msg_x := r.x
-	row := r.y
-
-	set_bg(pl, GRAY_DARK)
-	// 1. Context bar (reply or edit)
-	if box.editing_msg_id != 0 {
-		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(pl, row, msg_x, "─ ")
-		set_fg(pl, PURPLE)
-		nc.putstr_yx(pl, row, msg_x + 2, "Editing message...")
-		reset_fg(pl)
-		row += 1
-	} else if box.reply_target.msg_id != 0 {
-		snippet := box.reply_target.snippet
-		if len(snippet) > avail_w - 8 {
-			snippet = fmt.tprintf("%.*s…", avail_w - 9, snippet)
-		}
-		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(pl, row, msg_x, "─ ")
-		set_fg(pl, PURPLE)
-		nc.putstr_yx(
-			pl,
-			row,
-			msg_x + 2,
-			fmt.tprintf(" ↳%s: %s", box.reply_target.sender, snippet),
-		)
-		reset_fg(pl)
-		row += 1
-	}
-
-	// 2. Editor waiting status (not owned by InputBox, but drawn here for layout)
-	if editor_waiting {
-		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(pl, row, msg_x, "─ ")
-		set_fg(pl, PURPLE)
-		nc.putstr_yx(
-			pl,
-			row,
-			msg_x + 2,
-			fmt.tprintf("Editing message for %s...", editor_chat_name),
-		)
-		reset_fg(pl)
-		return
-	}
+input_box_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
+	app := (^App)(app_raw)
+	box := &app.input_box
+	pl := app.pl
+	avail_w := r.w
 
 	if !box.is_typing {return}
 
-	// 3. Wrapped text with scrolling and cursor
+	apply_bg(pl, app.theme.input_bg)
+
+	// Wrapped text with scrolling and cursor
 	line_w := avail_w - INPUT_PREFIX_WIDTH
 	if line_w < 1 {line_w = 1}
 	lines := input_wrap(box.text[:], line_w)
@@ -458,9 +393,10 @@ input_box_draw :: proc(
 		}
 
 		// Fill the full width
-		nc.putstr_yx(pl, row, msg_x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(pl, row, msg_x, prefix)
-		nc.putstr_yx(pl, row, msg_x + INPUT_PREFIX_WIDTH, line_text)
+		row := r.y + vi
+		nc.putstr_yx(pl, row, r.x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(pl, row, r.x, prefix)
+		nc.putstr_yx(pl, row, r.x + INPUT_PREFIX_WIDTH, line_text)
 
 		// Draw cursor
 		if li == cursor_line {
@@ -474,23 +410,21 @@ input_box_draw :: proc(
 				}
 				_, rune_size := utf8.decode_rune_in_string(line_text[byte_off:])
 				if rune_size > 0 {
-					cx := msg_x + INPUT_PREFIX_WIDTH + cursor_col
-					set_fg(pl, BG)
-					set_bg(pl, PURPLE)
+					cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
+					apply_fg(pl, app.theme.input_bg)
+					apply_bg(pl, app.theme.accent)
 					nc.putstr_yx(pl, row, cx, line_text[byte_off:byte_off + rune_size])
 					reset_fg(pl)
-					set_bg(pl, GRAY_DARK)
+					apply_bg(pl, app.theme.input_bg)
 				}
 			} else {
 				// Cursor at end of line — draw block
-				cx := msg_x + INPUT_PREFIX_WIDTH + rune_count(line_text)
-				set_fg(pl, PURPLE)
+				cx := r.x + INPUT_PREFIX_WIDTH + rune_count(line_text)
+				apply_fg(pl, app.theme.accent)
 				nc.putstr_yx(pl, row, cx, "█")
 				reset_fg(pl)
 			}
 		}
-
-		row += 1
 	}
 	reset_bg(pl)
 }

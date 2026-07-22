@@ -5,7 +5,6 @@
 ```
 src/
   main.odin          — Entry point, app loop, auth flow, UI drawing
-  layout.odin        — Enum-indexed layout builder with Fixed/Fill/Measured sizes, floating nodes
   input_box.odin     — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
   messages.odin      — Message display: display rows, draw_messages, input_box_measure callback
   chat_list.odin     — Chat list pane: update, draw, preview
@@ -16,7 +15,7 @@ src/
   subprocess.odin    — External process spawning: editor, media player
   auth.odin          — Auth flow: update_auth, draw_auth
   notify.odin        — Notifications: push, draw, expiry
-  style.odin         — Color type and color constants
+  style.odin         — UI_Color, UI_Style, UI_Theme types, stoogram_theme, apply_fg/apply_bg helpers
   helpers.odin       — sort_chats, wrap_text, same_group, etc.
   capture.odin       — Session recording
   notcurses/
@@ -29,6 +28,14 @@ src/
     request.odin     — Request builders (setTdlibParameters, getChats, etc.)
     dispatch.odin    — (future) Generated @type dispatchers
     gen/             — (future) Generated type structs + unmarshalers
+  tui_layout/
+    types.odin       — Core types: UI_ID, Rect, Pane_Size, Render_Command, UI_Node, Context
+    id.odin          — FNV-1a hash-based stable ID generation
+    builder.odin     — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
+    solver.odin      — 2-pass recursive layout solver with fill distribution
+    scissor.odin     — Scissor stack & render command clipping
+    notcurses/
+      render.odin    — Rasterize clipped Render_Commands to ncplane
 ```
 
 ## Build
@@ -162,6 +169,16 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `os.process_wait(proc, 0)` polls non-blocking — `Process_State.exited` is true when done.
 - `os.Error` is `union #shared_nil { General_Error, io.Error, runtime.Allocator_Error, Platform_Error }`. Compare with `nil` for no error.
 - `os.open` returns `(^File, Error)` — File is a struct, not an fd.
+- `enum_flags` doesn't exist — use `distinct bit_set[EnumType]` for bit flags.
+- Constant struct initializers can't call procs — use inline struct literals `{r, g, b, a, .Mode}` instead.
+- `for b in string` iterates `(int, rune)` pairs — use `data[i]` for byte access or `for _, r in data` for runes.
+- `^=` is pointer dereference + assignment — use `~=` for XOR-assign.
+- Separate packages define their own types — `Rect (package main)` ≠ `Rect (package tui_layout)`. Use one canonical definition.
+- `enum_flags` doesn't exist — use `distinct bit_set[EnumType]` for bit flags.
+- Constant struct initializers can't call procs — use inline struct literals `{r, g, b, a, .Mode}` instead.
+- `for b in string` iterates `(int, rune)` pairs — use `data[i]` for byte access or `for _, r in data` for runes.
+- `^=` is pointer dereference + assignment — use `~=` for XOR-assign.
+- Separate packages define their own types — `Rect (package main)` ≠ `Rect (package tui_layout)`. Use one canonical definition.
 
 ### Notcurses Key Events
 - Notcurses separates key events into: `Press`, `Release`, `Repeat`, `Unknown`.
@@ -170,7 +187,6 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 
 ## Relevant Files
 - `/src/main.odin` — Entry point, auth flow, UI drawing loop, logger setup, API credentials
-- `/src/layout.odin` — Enum-indexed layout builder: Pane_ID, Fixed/Fill/Measured sizes, floating nodes
 - `/src/messages.odin` — Message display, display rows, input_box_measure callback
 - `/src/input_box.odin` — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
 - `/src/chat_list.odin` — Chat list pane: update, draw, preview
@@ -181,8 +197,14 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `/src/subprocess.odin` — External process spawning: editor, media player
 - `/src/auth.odin` — Auth flow: update_auth, draw_auth
 - `/src/notify.odin` — Notifications: push, draw, expiry
-- `/src/style.odin` — Color type and color constants
+- `/src/style.odin` — UI_Color, UI_Style, UI_Theme types, stoogram_theme, apply_fg/apply_bg helpers
 - `/src/helpers.odin` — sort_chats, wrap_text, same_group, etc.
+- `/src/tui_layout/types.odin` — Core types: UI_ID, Rect, Pane_Size, Render_Command, UI_Node, Context
+- `/src/tui_layout/id.odin` — FNV-1a hash-based stable ID generation
+- `/src/tui_layout/builder.odin` — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
+- `/src/tui_layout/solver.odin` — 2-pass recursive layout solver with fill distribution
+- `/src/tui_layout/scissor.odin` — Scissor stack & render command clipping
+- `/src/tui_layout/notcurses/render.odin` — Rasterize clipped Render_Commands to ncplane
 - `/src/notcurses/bindings.odin` — Raw C FFI to libnotcurses
 - `/src/notcurses/lib.odin` — Idiomatic wrappers, `EventType` enum, empty-string guards
 - `/src/tdlib/bindings.odin` — Raw C FFI to libtdjson
@@ -232,6 +254,8 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Memory management: `destroy_message`/`destroy_chat` procs, cloned all string fields (`content`, `file_local_path`, `caption`, `forward_from_name`) in `add_message_from_json`, free-before-overwrite in `updateMessageContent` and file download handler, `destroy_message` before every `ordered_remove`
 - **Viewport model** (replaced greedy accumulation): `ci.messages` is a capped sliding window (`MAX_VIEWPORT_SIZE=500`). Messages are evicted from the opposite end when scrolling. `top_loaded`/`bot_loaded` flags track history boundaries. Boundary indicators ("load newer/older messages") rendered at viewport edges. Scroll-triggered loading fires `.Older`/`.Newer` requests when cursor reaches viewport boundaries.
 - **Layout system refactor**: replaced `FrameLayout` (4 hardcoded fields + string-keyed map) with enum-indexed `LayoutBuilder` (`Pane_ID` enum, `Fixed`/`Fill`/`Measured` size kinds, `Floating_Node` for overlays). Messages pane split into 3 sub-panes (`Msg_Header`, `Msg_Content`, `Msg_Input`). ChatInfo split into 2 sub-panes (`Chat_Info_Top`, `Chat_Info_Bottom`). Modal uses centered floating node. `draw_messages` takes 3 rects instead of 1. `input_box_measure` callback for dynamic sizing. Builder persists on `app.layout` — no alloc/free per frame.
+- **Structured theme-based color system**: `style.odin` defines `UI_Color` (r,g,b,a,mode), `UI_Style` (fg,bg,text_style), `UI_Theme` (40+ semantic color slots). `stoogram_theme` constant maps all slots to current RGB values. Helper procs `apply_fg`/`apply_bg` take `^nc.Plane, UI_Color`. All draw procs migrated from old `CYAN`/`GRAY_DIM` constants to `app.theme.accent`/`app.theme.text_dim` etc. `input_box_draw` signature changed to `(app, box, r, avail_w)`.
+- **Clay-like immediate-mode TUI layout system**: standalone `tui_layout` package with 3-phase pipeline. `types.odin` defines `UI_ID` (hash-based), `Rect`, `Pane_Size`, `Render_Command` (Text/Fill_Rect/Border), `UI_Node`, `Context` (fixed arrays, no heap alloc). `id.odin` generates stable FNV-1a IDs from seed strings. `builder.odin` provides immediate-mode API: `begin_frame`/`begin_box`/`end_box`/`leaf`/`floating`/`emit_text`/`emit_fill`/`emit_border`. `solver.odin` does 2-pass recursive layout with fill distribution. `scissor.odin` provides scissor stack & command clipping. `notcurses/render.odin` rasterizes clipped commands to ncplane. Hybrid integration: simple components emit render commands, complex ones (messages, input) draw directly with resolved rects.
 
 ### In Progress
 - (none)

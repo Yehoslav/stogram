@@ -69,7 +69,6 @@ App :: struct {
 	modal:                  Modal,
 	show_chat_info:         bool,
 	notifications:          [dynamic]Notification,
-	splash_shown:           bool,
 	next_history_token:     u64,
 	pending_history:        map[string]HistoryRequest,
 	pending_single_replies: map[string]struct {
@@ -403,63 +402,30 @@ draw :: proc(app: ^App) {
 	nc.set_style(app.pl, {.Bold})
 	set_fg(app.pl, CYAN)
 	nc.putstr_yx(app.pl, 0, 0, "StoGram")
-	nc.clear_style(app.pl)
 	reset_fg(app.pl)
+	nc.clear_style(app.pl)
 
 	set_fg(app.pl, GRAY)
 	nc.putstr_yx(app.pl, 0, cols - 20, strings.to_string(app.status_buf))
 	reset_fg(app.pl)
 
 	if app.focus == .Auth {
+		app.fl.body = Rect{0, 1, cols, rows - 1}
 		draw_auth(app, rows, cols)
 		return
 	}
 
-	if len(app.chats) > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
-	show_splash := len(app.chats) == 0 || app.active_idx < 0 || !app.chats[app.active_idx].loaded
-	// Splash screen while chats are loading
-	if !app.splash_shown && show_splash {
-		set_fg(app.pl, CYAN)
-		nc.putstr_yx(app.pl, rows / 2 - 1, cols / 2 - 15, "Loading chats and messages...")
-		reset_fg(app.pl)
-		draw_notifications(app, cols)
-		return
-	}
-	app.splash_shown = true
-
 	lo: LayoutBuilder
 	layout_begin(&lo, .Horizontal, Rect{0, 1, cols, rows - 1})
-	layout_pane(&lo, "chats", 25)
-	layout_pane(&lo, "messages", -1)
-	if app.show_chat_info {
-		layout_pane(&lo, "chat_info", 30)
-	}
+		layout_pane(&lo, "chats", 25)
+		layout_pane(&lo, "messages", -1)
+		if app.show_chat_info do layout_pane(&lo, "chat_info", 30)
 	layout_solve(&lo)
-
-	app.fl.body = Rect{0, 1, cols, rows - 1}
-	app.fl.chats = layout_get(&lo, "chats")
-	app.fl.messages = layout_get(&lo, "messages")
-	if app.show_chat_info {
-		app.fl.chat_info = layout_get(&lo, "chat_info")
-	}
-	layout_destroy(&lo)
-
-	draw_chat_list(app, app.fl.chats)
-	if app.active_idx >= 0 {
+		draw_chat_list(app, layout_get(&lo, "chats"))
+		app.fl.messages = layout_get(&lo, "messages")
 		draw_messages(app, app.fl.messages)
-	} else {
-		set_fg(app.pl, GRAY_DIM)
-		nc.putstr_yx(
-			app.pl,
-			app.fl.messages.y + app.fl.messages.h / 2,
-			app.fl.messages.x + 4,
-			"Select a chat",
-		)
-		reset_fg(app.pl)
-	}
-	if app.show_chat_info {
-		draw_chat_info(app, app.fl.chat_info)
-	}
+		if app.show_chat_info do draw_chat_info(app, layout_get(&lo, "chat_info"))
+	layout_destroy(&lo)
 
 	draw_notifications(app, cols)
 	draw_modal(app, rows, cols)

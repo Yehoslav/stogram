@@ -341,6 +341,18 @@ build_display_rows :: proc(
 }
 
 draw_messages :: proc(app: ^App, r: Rect) {
+	if app.active_idx < 0 {
+		set_fg(app.pl, GRAY_DIM)
+		nc.putstr_yx(
+			app.pl,
+			r.y + r.h / 2,
+			r.x + 4,
+			"Select a chat",
+		)
+		reset_fg(app.pl)
+		return
+	}
+
 	for p in app.sticker_planes {
 		nc.plane_destroy(p)
 	}

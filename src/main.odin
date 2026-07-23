@@ -248,7 +248,53 @@ App :: struct {
 }
 
 
+PID_FILE :: "/tmp/stogram.pid"
+
+check_single_instance :: proc() -> bool {
+	fd, err := os.open(PID_FILE, {.Write, .Create, .Excl})
+	if err == nil {
+		defer os.close(fd)
+		pid_str := fmt.tprintf("%d\n", os.get_pid())
+		_, _ = os.write(fd, transmute([]byte)pid_str)
+		return true
+	}
+	data, read_err := os.read_entire_file(PID_FILE, context.temp_allocator)
+	if read_err == nil {
+		if len(data) > 0 {
+			pid := string(data)
+			pid = strings.trim_right(pid, "\n\r")
+			proc_path := fmt.tprintf("/proc/%s/status", pid)
+			if fi, fi_err := os.stat(proc_path, context.temp_allocator); fi_err == nil {
+				_ = fi
+				fmt.eprintfln(
+					"WARNING: StoGram is already running (PID %s).\n" +
+					"Close the other instance or remove %s",
+					pid, PID_FILE,
+				)
+				return false
+			}
+		}
+	}
+	os.remove(PID_FILE)
+	fd2, err2 := os.open(PID_FILE, {.Write, .Create, .Trunc})
+	if err2 != nil {return true}
+	defer os.close(fd2)
+	pid_str := fmt.tprintf("%d\n", os.get_pid())
+	_, _ = os.write(fd2, transmute([]byte)pid_str)
+	return true
+}
+
+cleanup_pid_file :: proc() {
+	os.remove(PID_FILE)
+}
+
 main :: proc() {
+	if !check_single_instance() {
+		fmt.eprintln("WARNING: StoGram is already running in another terminal.")
+		fmt.eprintln("Close the other instance or remove /tmp/stogram.pid")
+		os.exit(1)
+	}
+
 	log_file, log_err := os.open("stogram.log", {.Write, .Create, .Trunc})
 	_logger := context.logger
 	if log_err == nil {
@@ -313,6 +359,7 @@ main :: proc() {
 	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
 
 	defer {
+		cleanup_pid_file()
 		stop_session()
 		for &chat in &app.chats do destroy_chat(&chat)
 		delete(app.chats)

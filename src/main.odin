@@ -38,9 +38,9 @@ render_to_plane :: proc(ctx: ^tui.Context(^App), pl: ^nc.Plane, app: ^App) {
 					text_x := r.x
 					switch n.style.align {
 					case .Right:
-						text_x = r.x + r.w - utf8.rune_count_in_string(n.style.text)
+						text_x = r.x + r.w - string_visual_width(n.style.text)
 					case .Center:
-						text_x = r.x + (r.w - utf8.rune_count_in_string(n.style.text)) / 2
+						text_x = r.x + (r.w - string_visual_width(n.style.text)) / 2
 					case .Left:
 						text_x = r.x
 					}
@@ -124,9 +124,9 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			text_x := r.x
 			switch s.align {
 			case .Right:
-				text_x = r.x + r.w - utf8.rune_count_in_string(s.text)
+				text_x = r.x + r.w - string_visual_width(s.text)
 			case .Center:
-				text_x = r.x + (r.w - utf8.rune_count_in_string(s.text)) / 2
+				text_x = r.x + (r.w - string_visual_width(s.text)) / 2
 			case .Left:
 				text_x = r.x
 			}
@@ -665,8 +665,9 @@ draw :: proc(app: ^App) {
 
 measure_tui_text :: proc(text: string, avail_w: int) -> (width: int, height: int) {
 	if avail_w <= 0 || len(text) == 0 {return 0, 1}
-	width = min(len(text), avail_w)
-	height = len(text) / avail_w + 1
+	vis_w := string_visual_width(text)
+	width = min(vis_w, avail_w)
+	height = max(vis_w / avail_w + 1, 1)
 	return
 }
 

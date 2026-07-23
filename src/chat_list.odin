@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:strings"
 import "core:time"
+import "core:unicode/utf8"
 
 import tui "tui_layout"
 
@@ -111,17 +112,19 @@ chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 				nc.putstr_yx(app.pl, ty, r.x, " ")
 			}
 
-			rune_count := 0
-			for _ in ti {rune_count += 1}
-			if rune_count > max_w {
-				n := 0
-				for _, offset in ti {
-					if n >= max_w - 1 {
-						ti = fmt.tprintf("%s…", ti[:offset])
-						break
-					}
-					n += 1
+			if string_visual_width(ti) > max_w {
+				graphemes, _, _, _ := utf8.decode_grapheme_clusters(ti, true, context.temp_allocator)
+				ng := len(graphemes)
+				byte_pos := 0
+				vis := 0
+				for i := 0; i < ng; i += 1 {
+					g := graphemes[i]
+					if vis + g.width > max_w - 1 {break}
+					vis += g.width
+					gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(ti) - g.byte_index)
+					byte_pos += gb
 				}
+				ti = fmt.tprintf("%s…", ti[:byte_pos])
 			}
 
 			title_x := r.x + 2

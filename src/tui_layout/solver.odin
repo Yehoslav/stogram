@@ -3,17 +3,10 @@ package tui_layout
 solve :: proc(ctx: ^Context($T)) {
 	if ctx.node_count == 0 {return}
 
-	// Pass 1: widths (top-down)
 	resolve_widths(ctx, 0, ctx.root_rect.w)
-
-	// Pass 2: heights (bottom-up measure, top-down fill distribution)
 	resolve_heights_bottom_up(ctx, 0)
 	resolve_heights_top_down(ctx, 0, ctx.root_rect.h)
-
-	// Pass 3: positions (top-down)
 	resolve_positions(ctx, 0, ctx.root_rect)
-
-	// Floating nodes
 	resolve_floating(ctx)
 }
 
@@ -26,8 +19,6 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 
 	axis := node.group_axis
 
-	// For vertical groups: all children get full parent width.
-	// For horizontal groups: distribute width among children.
 	if axis == .Vertical {
 		child := node.first_child
 		for child != -1 {
@@ -37,7 +28,6 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 		return
 	}
 
-	// Horizontal: distribute width
 	fill_count := 0
 	used := 0
 	child := node.first_child
@@ -125,7 +115,6 @@ resolve_heights_bottom_up :: proc(ctx: ^Context($T), node_idx: int) {
 			node.resolved_h = node.size.h
 			return
 		}
-		// h == 0 (fixed_w): fall through to axis-based sum
 	}
 
 	if node.size.kind == .Fit_Text {
@@ -186,7 +175,6 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 		return
 	}
 
-	// Fill groups get the available height
 	if node.size.kind == .Fill {
 		node.resolved_h = avail_h
 	}
@@ -242,7 +230,6 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 		}
 	}
 
-	// Groups without children and no resolved height get the available height
 	if node.resolved_h == 0 {
 		node.resolved_h = avail_h
 	}

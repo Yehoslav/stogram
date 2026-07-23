@@ -4,6 +4,12 @@ import "core:c/libc"
 import "core:fmt"
 import "core:log"
 import "core:strings"
+import "core:unicode/utf8"
+
+string_visual_width :: proc(s: string) -> int {
+	_, _, w := utf8.grapheme_count(s)
+	return w
+}
 
 sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	n := len(chats)
@@ -61,9 +67,8 @@ wrap_text :: proc(
 
 		for wi := 0; wi < len(words); wi += 1 {
 			wrd := words[wi]
-			rw := 0
-			for _ in wrd {rw += 1}
-			need := rw
+			w_vis_w := string_visual_width(wrd)
+			need := w_vis_w
 			if acc_rw > 0 {need += 1}
 
 			if acc_rw + need > max_w && acc_rw > 0 {

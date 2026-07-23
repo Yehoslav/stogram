@@ -19,6 +19,7 @@ InputLine :: struct {
 	start:        int, // rune index (inclusive)
 	end:          int, // rune index (exclusive)
 	continuation: bool, // true = soft-wrapped continuation
+	vis_w:        int, // visual width of this line
 }
 
 ReplyTarget :: struct {
@@ -54,6 +55,71 @@ input_box_text :: proc(box: ^InputBox) -> string {
 	return utf8.runes_to_string(box.text[:])
 }
 
+// ── Grapheme-aware helpers ──
+
+// Returns the rune index of the start of the grapheme cluster
+// that is immediately before or contains `pos`.
+grapheme_prev_boundary :: proc(text: []rune, pos: int) -> int {
+	if pos <= 0 {return 0}
+	s := utf8.runes_to_string(text)
+	defer delete(s)
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	ng := len(graphemes)
+	if ng == 0 {return 0}
+	for i := 0; i < ng; i += 1 {
+		next_ri := total_runes if i + 1 >= ng else graphemes[i + 1].rune_index
+		if pos > graphemes[i].rune_index && pos < next_ri {
+			return graphemes[i].rune_index
+		}
+		if pos == graphemes[i].rune_index && i > 0 {
+			return graphemes[i - 1].rune_index
+		}
+		if pos == graphemes[i].rune_index {
+			return 0
+		}
+	}
+	return graphemes[ng - 1].rune_index
+}
+
+// Returns the rune index of the end of the grapheme cluster
+// that is immediately after or contains `pos`.
+grapheme_next_boundary :: proc(text: []rune, pos: int) -> int {
+	n := len(text)
+	if pos >= n {return n}
+	s := utf8.runes_to_string(text)
+	defer delete(s)
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	ng := len(graphemes)
+	if ng == 0 {return n}
+	for i := 0; i < ng; i += 1 {
+		next_ri := total_runes if i + 1 >= ng else graphemes[i + 1].rune_index
+		if pos >= graphemes[i].rune_index && pos < next_ri {
+			return next_ri
+		}
+	}
+	return n
+}
+
+// Returns (start, end) rune indices of the grapheme cluster
+// immediately before or containing `pos`.
+grapheme_before_or_at :: proc(text: []rune, pos: int) -> (int, int) {
+	if pos <= 0 {return 0, 0}
+	s := utf8.runes_to_string(text)
+	defer delete(s)
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	ng := len(graphemes)
+	if ng == 0 {return 0, 0}
+	for i := 0; i < ng; i += 1 {
+		next_ri := total_runes if i + 1 >= ng else graphemes[i + 1].rune_index
+		if pos > graphemes[i].rune_index && pos <= next_ri {
+			return graphemes[i].rune_index, next_ri
+		}
+	}
+	last := graphemes[ng - 1]
+	last_end := total_runes
+	return last.rune_index, last_end
+}
+
 input_box_add_rune :: proc(box: ^InputBox, ch: rune) {
 	inject_at(&box.text, box.cursor_pos, ch)
 	box.cursor_pos += 1
@@ -67,25 +133,33 @@ input_box_add_text :: proc(box: ^InputBox, text: string) {
 
 input_box_backspace :: proc(box: ^InputBox) {
 	if box.cursor_pos == 0 {return}
-	box.cursor_pos -= 1
-	ordered_remove(&box.text, box.cursor_pos)
+	start, end := grapheme_before_or_at(box.text[:], box.cursor_pos)
+	if start == end {return}
+	for _ in start ..< end {
+		ordered_remove(&box.text, start)
+	}
+	box.cursor_pos = start
 }
 
 input_box_delete :: proc(box: ^InputBox) {
 	if box.cursor_pos >= len(box.text) {return}
-	ordered_remove(&box.text, box.cursor_pos)
+	start := box.cursor_pos
+	end := grapheme_next_boundary(box.text[:], start)
+	for _ in start ..< end {
+		ordered_remove(&box.text, start)
+	}
 }
 
 input_box_delete_word_backward :: proc(box: ^InputBox) {
 	if box.cursor_pos == 0 {return}
-	// Skip whitespace
 	pos := box.cursor_pos
 	for pos > 0 && box.text[pos - 1] == ' ' {
 		pos -= 1
 	}
-	// Skip word
 	for pos > 0 && box.text[pos - 1] != ' ' {
-		pos -= 1
+		prev := grapheme_prev_boundary(box.text[:], pos)
+		if prev == pos {break}
+		pos = prev
 	}
 	del_count := box.cursor_pos - pos
 	for _ in 0 ..< del_count {
@@ -105,13 +179,13 @@ input_box_delete_to_start :: proc(box: ^InputBox) {
 
 input_box_move_left :: proc(box: ^InputBox) {
 	if box.cursor_pos > 0 {
-		box.cursor_pos -= 1
+		box.cursor_pos = grapheme_prev_boundary(box.text[:], box.cursor_pos)
 	}
 }
 
 input_box_move_right :: proc(box: ^InputBox) {
 	if box.cursor_pos < len(box.text) {
-		box.cursor_pos += 1
+		box.cursor_pos = grapheme_next_boundary(box.text[:], box.cursor_pos)
 	}
 }
 
@@ -129,59 +203,72 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 	lines = make([dynamic]InputLine, 0, 4)
 	w := max_w
 	if w < 1 {w = 1}
-
 	if len(text) == 0 {
-		append(&lines, InputLine{0, 0, false})
+		append(&lines, InputLine{0, 0, false, 0})
 		return
 	}
 
-	// Split into paragraphs by \n, wrap each paragraph at w columns.
-	// '\n' itself is NOT included in paragraph content.
+	str := utf8.runes_to_string(text)
+	defer delete(str)
+
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(str, true, context.temp_allocator)
+	ng := len(graphemes)
+
 	para_start := 0
-	para_count := 0
+	gi := 0
+	for gi <= ng {
+		is_end := gi == ng
+		is_newline := false
+		if !is_end {
+			r, _ := utf8.decode_rune_in_string(str[graphemes[gi].byte_index:])
+			is_newline = r == '\n'
+		}
+		if !is_end && !is_newline {
+			gi += 1
+			continue
+		}
 
-	for i := 0; i <= len(text); i += 1 {
-		is_end := i == len(text)
-		is_newline := !is_end && text[i] == '\n'
-
-		if !is_end && !is_newline do continue
-
-		para_end := i // exclusive, excludes the \n
-
-		// Wrap this paragraph
-		para_pos := para_start
+		para_end := gi
 		first_line := true
+		para_pos := para_start
 		for para_pos < para_end {
 			line_start := para_pos
-			col := 0
+			vis_w := 0
 			line_end := para_pos
-			for line_end < para_end && col < w {
-				col += 1
+			for line_end < para_end {
+				gw := graphemes[line_end].width
+				if vis_w + gw > w {break}
+				vis_w += gw
 				line_end += 1
 			}
 			if line_end == line_start {
-				line_end = line_start + 1 // prevent infinite loop on wide chars
+				line_end = line_start + 1
 			}
-			append(&lines, InputLine{line_start, line_end, !first_line})
+			rune_start := graphemes[line_start].rune_index
+			rune_end := total_runes if line_end >= ng else graphemes[line_end].rune_index
+			append(&lines, InputLine{rune_start, rune_end, !first_line, vis_w})
 			first_line = false
 			para_pos = line_end
 		}
 
-		// Empty paragraph (consecutive \n or leading \n)
-		if para_start == para_end {
-			append(&lines, InputLine{para_start, para_start, false})
+		if para_pos == para_start {
+			rs := total_runes if para_start >= ng else graphemes[para_start].rune_index
+			append(&lines, InputLine{rs, rs, false, 0})
 		}
 
-		para_start = i + 1
-		para_count += 1
+		if is_newline {
+			// \n is 1 rune; next paragraph starts after it
+			para_start = graphemes[gi].rune_index + 1
+		} else {
+			para_start = total_runes
+		}
+		gi = para_end + 1
 	}
 
-	// If the last line is exactly full, add a trailing empty line so the
-	// cursor past end sits at col 0 of a new line instead of going off-screen.
 	if len(lines) > 0 {
 		last := lines[len(lines) - 1]
-		if last.end - last.start >= w {
-			append(&lines, InputLine{len(text), len(text), false})
+		if last.vis_w >= w && last.start < total_runes {
+			append(&lines, InputLine{total_runes, total_runes, false, 0})
 		}
 	}
 
@@ -189,6 +276,14 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 }
 
 // ── Cursor display position ──
+
+line_visual_width :: proc(text: []rune) -> int {
+	if len(text) == 0 {return 0}
+	s := utf8.runes_to_string(text)
+	defer delete(s)
+	_, _, w := utf8.grapheme_count(s)
+	return w
+}
 
 input_cursor_to_display :: proc(
 	text: []rune,
@@ -201,39 +296,54 @@ input_cursor_to_display :: proc(
 	lines := input_wrap(text, max_w)
 	for line, i in lines {
 		if cursor_pos >= line.start && cursor_pos < line.end {
-			return i, cursor_pos - line.start
+			sub := text[line.start:cursor_pos]
+			if len(sub) > 0 {
+				s := utf8.runes_to_string(sub)
+				defer delete(s)
+				_, _, col = utf8.grapheme_count(s)
+			}
+			return i, col
 		}
 	}
-	// Cursor between lines (e.g. at a \n character) — show at end of previous line
-	for i in 0 ..< len(lines) - 1 {
-		if cursor_pos >= lines[i].end && cursor_pos < lines[i + 1].start {
-			return i, lines[i].end - lines[i].start
-		}
-	}
-	// Cursor past end
 	if len(lines) > 0 {
 		last := lines[len(lines) - 1]
-		return len(lines) - 1, last.end - last.start
+		col = last.vis_w
+		return len(lines) - 1, col
 	}
 	return 0, 0
 }
 
 input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: int) -> int {
 	lines := input_wrap(text, max_w)
-	li := line_idx
-	if li < 0 {li = 0}
-	if li >= len(lines) {
-		if len(lines) > 0 {
-			last := lines[len(lines) - 1]
-			return last.end
-		}
-		return 0
+	if len(lines) == 0 {return 0}
+	if line_idx < 0 {return lines[0].start}
+	if line_idx >= len(lines) {
+		return lines[len(lines) - 1].end
 	}
-	line := lines[li]
-	cursor := line.start + col
-	if cursor < line.start {cursor = line.start}
-	if cursor > line.end {cursor = line.end}
-	return cursor
+	line := lines[line_idx]
+	line_text := text[line.start:line.end]
+	if len(line_text) == 0 {return line.start}
+
+	s := utf8.runes_to_string(line_text)
+	defer delete(s)
+
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	ng := len(graphemes)
+
+	vis := 0
+	rune_offset := 0
+	for i := 0; i < ng; i += 1 {
+		g := graphemes[i]
+		if vis + g.width > col {break}
+		vis += g.width
+		rc := (graphemes[i + 1].rune_index - g.rune_index) if i + 1 < ng else (total_runes - g.rune_index)
+		rune_offset += rc
+	}
+
+	result := line.start + rune_offset
+	if result < line.start {result = line.start}
+	if result > line.end   {result = line.end}
+	return result
 }
 
 // ── Key processing ──
@@ -393,28 +503,36 @@ input_box_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 
 		// Draw cursor
 		if li == cursor_line {
-			if cursor_col < len(line_text) {
-				// Find byte offset of the character at cursor_col
+			if cursor_col < line.vis_w {
+				graphemes, _, _, _ := utf8.decode_grapheme_clusters(line_text, true, context.temp_allocator)
+				ng := len(graphemes)
 				byte_off := 0
-				for i in 0 ..< cursor_col {
-					_, size := utf8.decode_rune_in_string(line_text[byte_off:])
-					if size == 0 {break}
-					byte_off += size
+				vis := 0
+				gh_bytes := 0
+				for i := 0; i < ng; i += 1 {
+					g := graphemes[i]
+					if vis + g.width > cursor_col {
+						byte_off = g.byte_index
+						gh_bytes = (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(line_text) - g.byte_index)
+						break
+					}
+					vis += g.width
 				}
-				_, rune_size := utf8.decode_rune_in_string(line_text[byte_off:])
-				if rune_size > 0 {
+				if gh_bytes > 0 && byte_off + gh_bytes <= len(line_text) {
 					cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
 					apply_fg(app.pl, app.theme.input_bg)
 					apply_bg(app.pl, app.theme.accent)
-					nc.putstr_yx(app.pl, row, cx, line_text[byte_off:byte_off + rune_size])
+					nc.putstr_yx(app.pl, row, cx, line_text[byte_off:byte_off + gh_bytes])
 					reset_fg(app.pl)
 					apply_bg(app.pl, app.theme.input_bg)
 				}
 			} else {
 				// Cursor at end of line — draw block
-				cx := r.x + INPUT_PREFIX_WIDTH + rune_count(line_text)
+				cx := r.x + INPUT_PREFIX_WIDTH + line.vis_w
 				apply_fg(app.pl, app.theme.accent)
+				apply_bg(app.pl, app.theme.accent)
 				nc.putstr_yx(app.pl, row, cx, "█")
+				apply_bg(app.pl, app.theme.input_bg)
 				reset_fg(app.pl)
 			}
 		}

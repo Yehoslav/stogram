@@ -9,7 +9,7 @@ import "core:unicode/utf8"
 //   - Replace ZWJ sequences (U+200D) with ☒ — composed emoji break notcurses
 // If notcurses fixes these issues upstream, this function can be removed.
 sanitize_text :: proc(s: string) -> string {
-	REPLACEMENT :: "☒"
+	REPLACEMENT :: "❌"
 	clusters, _, _, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
 	defer delete(clusters)
 	has_changes := false

@@ -351,32 +351,30 @@ input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 
 // ── Drawing ──
 
-input_box_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
+input_box_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
 	box := &app.input_box
-	pl := app.pl
 	avail_w := r.w
 
-	if !box.is_typing {return}
+	if !box.is_typing do return
 
-	apply_bg(pl, app.theme.input_bg)
+	apply_bg(app.pl, app.theme.input_bg)
 
 	// Wrapped text with scrolling and cursor
 	line_w := avail_w - INPUT_PREFIX_WIDTH
-	if line_w < 1 {line_w = 1}
+	if line_w < 1 do line_w = 1
 	lines := input_wrap(box.text[:], line_w)
 
 	// Ensure scroll is valid
 	max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
-	if box.scroll_offset > max_scroll {box.scroll_offset = max_scroll}
-	if box.scroll_offset < 0 {box.scroll_offset = 0}
+	if box.scroll_offset > max_scroll do box.scroll_offset = max_scroll
+	if box.scroll_offset < 0          do box.scroll_offset = 0
 
 	input_box_ensure_cursor_visible(box, line_w)
 	cursor_line, cursor_col := input_cursor_to_display(box.text[:], box.cursor_pos, line_w)
 
 	for vi in 0 ..< MAX_INPUT_VISIBLE_LINES {
 		li := vi + box.scroll_offset
-		if li >= len(lines) {break}
+		if li >= len(lines) do break
 
 		line := lines[li]
 		line_text := ""
@@ -385,18 +383,13 @@ input_box_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw:
 		}
 
 		// Prefix
-		prefix: string
-		if line.continuation {
-			prefix = "· "
-		} else {
-			prefix = "> "
-		}
+		prefix := line.continuation ? "· " : "> "
 
 		// Fill the full width
 		row := r.y + vi
-		nc.putstr_yx(pl, row, r.x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(pl, row, r.x, prefix)
-		nc.putstr_yx(pl, row, r.x + INPUT_PREFIX_WIDTH, line_text)
+		nc.putstr_yx(app.pl, row, r.x, fmt.tprintf("%*s", avail_w, " "))
+		nc.putstr_yx(app.pl, row, r.x, prefix)
+		nc.putstr_yx(app.pl, row, r.x + INPUT_PREFIX_WIDTH, line_text)
 
 		// Draw cursor
 		if li == cursor_line {
@@ -411,22 +404,22 @@ input_box_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw:
 				_, rune_size := utf8.decode_rune_in_string(line_text[byte_off:])
 				if rune_size > 0 {
 					cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
-					apply_fg(pl, app.theme.input_bg)
-					apply_bg(pl, app.theme.accent)
-					nc.putstr_yx(pl, row, cx, line_text[byte_off:byte_off + rune_size])
-					reset_fg(pl)
-					apply_bg(pl, app.theme.input_bg)
+					apply_fg(app.pl, app.theme.input_bg)
+					apply_bg(app.pl, app.theme.accent)
+					nc.putstr_yx(app.pl, row, cx, line_text[byte_off:byte_off + rune_size])
+					reset_fg(app.pl)
+					apply_bg(app.pl, app.theme.input_bg)
 				}
 			} else {
 				// Cursor at end of line — draw block
 				cx := r.x + INPUT_PREFIX_WIDTH + rune_count(line_text)
-				apply_fg(pl, app.theme.accent)
-				nc.putstr_yx(pl, row, cx, "█")
-				reset_fg(pl)
+				apply_fg(app.pl, app.theme.accent)
+				nc.putstr_yx(app.pl, row, cx, "█")
+				reset_fg(app.pl)
 			}
 		}
 	}
-	reset_bg(pl)
+	reset_bg(app.pl)
 }
 
 rune_count :: proc(s: string) -> int {

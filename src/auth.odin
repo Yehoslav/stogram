@@ -137,8 +137,7 @@ build_auth :: proc(app: ^App) {
 	}
 }
 
-auth_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
+auth_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
 	if app.auth.step == .Ready {return}
 	rows := r.h
 	if info := strings.to_string(app.auth.info_buf); info != "" {

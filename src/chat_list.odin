@@ -53,8 +53,7 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 	return false
 }
 
-chat_list_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
+chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
 	chats := app.chats
 	count := len(chats)
 

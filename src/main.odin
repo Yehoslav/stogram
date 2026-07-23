@@ -13,7 +13,7 @@ import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
-render_to_plane :: proc(ctx: ^tui.Context, pl: ^nc.Plane, app: ^App) {
+render_to_plane :: proc(ctx: ^tui.Context(^App), pl: ^nc.Plane, app: ^App) {
 	render_subtree(ctx, 0, pl, app)
 
 	// Render floating nodes (modal, notifications)
@@ -83,7 +83,7 @@ render_to_plane :: proc(ctx: ^tui.Context, pl: ^nc.Plane, app: ^App) {
 }
 
 @(private)
-render_subtree :: proc(ctx: ^tui.Context, node_idx: int, pl: ^nc.Plane, app: ^App) {
+render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, app: ^App) {
 	node := &ctx.nodes[node_idx]
 	r := node.calculated_rect
 	s := &node.style
@@ -222,7 +222,7 @@ App :: struct {
 	theme:                  UI_Theme,
 	auth:                   Auth,
 	focus:                  FocusPane,
-	ui:                     tui.Context,
+	ui:                     tui.Context(^App),
 	cached_input_width:     int,
 	cached_root_width:      int,
 	input_box:              InputBox,
@@ -681,9 +681,7 @@ modal_height :: proc(t: ModalType) -> int {
 	}
 }
 
-chat_info_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
-
+chat_info_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
 	// separator along left edge
 	apply_fg(app.pl, app.theme.border)
 	for y in r.y ..< r.y + r.h {

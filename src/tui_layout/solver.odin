@@ -1,6 +1,6 @@
 package tui_layout
 
-solve :: proc(ctx: ^Context) {
+solve :: proc(ctx: ^Context($T)) {
 	if ctx.node_count == 0 {return}
 
 	// Pass 1: widths (top-down)
@@ -18,7 +18,7 @@ solve :: proc(ctx: ^Context) {
 }
 
 @(private)
-resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
+resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 	node := &ctx.nodes[node_idx]
 	node.resolved_w = avail_w
 
@@ -87,7 +87,7 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 }
 
 @(private)
-resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
+resolve_heights_bottom_up :: proc(ctx: ^Context($T), node_idx: int) {
 	node := &ctx.nodes[node_idx]
 
 	if !node.is_group {
@@ -163,7 +163,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 }
 
 @(private)
-resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
+resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int) {
 	node := &ctx.nodes[node_idx]
 
 	if node_idx == 0 {
@@ -249,7 +249,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 }
 
 @(private)
-resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
+resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
 	node := &ctx.nodes[node_idx]
 	node.calculated_rect = {r.x, r.y, node.resolved_w, node.resolved_h}
 
@@ -274,7 +274,7 @@ resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
 }
 
 @(private)
-resolve_floating :: proc(ctx: ^Context) {
+resolve_floating :: proc(ctx: ^Context($T)) {
 	for i in 0 ..< ctx.node_count {
 		node := &ctx.nodes[i]
 		if !node.is_floating {continue}

@@ -474,9 +474,7 @@ build_messages :: proc(app: ^App) {
 	}
 }
 
-msg_content_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
-
+msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
 	msg_x := r.x
 	avail_w := r.w
 	msg_rows := r.h

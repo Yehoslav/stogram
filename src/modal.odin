@@ -9,7 +9,6 @@ import nc "notcurses"
 import "tdlib"
 
 ModalType :: enum {
-	None,
 	Delete,
 	Download,
 }
@@ -71,10 +70,11 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 	return true
 }
 
+
 build_modal :: proc(app: ^App) {
 	if !app.modal.active {return}
 
-	h := modal_height(app.modal.type)
+	h := app.modal.type == .Download ? 5 : 7
 	w := 36
 
 	id := tui.floating(&app.ui, "modal", .Center, w, h)
@@ -89,52 +89,43 @@ build_modal :: proc(app: ^App) {
 	node.style.app_data = rawptr(app)
 }
 
-modal_render :: proc(ctx: ^tui.Context, node_idx: int, r: tui.Rect, app_raw: rawptr) {
-	app := (^App)(app_raw)
-	if !app.modal.active {return}
-	W := r.w
-	H := r.h
-	x := r.x
-	y := r.y
+modal_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+	if !app.modal.active do return
+
+	apply_bg(app.pl, app.theme.modal_bg)
+	defer reset_bg(app.pl)
 
 	apply_fg(app.pl, app.theme.modal_title)
-	horiz, _ := strings.repeat("─", W - 2, context.temp_allocator)
-	nc.putstr_yx(app.pl, y, x, fmt.tprintf("┌%s┐", horiz))
-	nc.putstr_yx(app.pl, y + H - 1, x, fmt.tprintf("└%s┘", horiz))
-	for dy in 1 ..< H - 1 {
-		nc.putstr_yx(app.pl, y + dy, x, "│")
-		nc.putstr_yx(app.pl, y + dy, x + W - 1, "│")
+	horiz, _ := strings.repeat("─", r.w - 2, context.temp_allocator)
+	nc.putstr_yx(app.pl, r.y, r.x, fmt.tprintf("┌%s┐", horiz))
+	nc.putstr_yx(app.pl, r.y + r.h - 1, r.x, fmt.tprintf("└%s┘", horiz))
+	for dy in 1 ..< r.h - 1 {
+		nc.putstr_yx(app.pl, r.y + dy, r.x, "│")
+		nc.putstr_yx(app.pl, r.y + dy, r.x + r.w - 1, "│")
 	}
 	reset_fg(app.pl)
 
-	#partial switch app.modal.type {
+	switch app.modal.type {
 	case .Delete:
 		apply_fg(app.pl, app.theme.modal_title)
-		nc.putstr_yx(app.pl, y + 1, x + 2, "Delete this message?")
+		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "Delete this message?")
 		reset_fg(app.pl)
 
-		check := " "
-		if app.modal.revoke {check = "✓"}
+		check := app.modal.revoke ? "✓" : " " 
 		apply_fg(app.pl, app.theme.modal_option)
-		nc.putstr_yx(app.pl, y + 3, x + 2, fmt.tprintf("[%s] Delete for everyone", check))
+		nc.putstr_yx(app.pl, r.y + 3, r.x + 2, fmt.tprintf("[%s] Delete for everyone", check))
 		reset_fg(app.pl)
 
 		apply_fg(app.pl, app.theme.modal_hint)
-		nc.putstr_yx(app.pl, y + 5, x + 2, "y=yes  n=no  t=toggle")
+		nc.putstr_yx(app.pl, r.y + 5, r.x + 2, "y=yes  n=no  t=toggle")
 		reset_fg(app.pl)
 	case .Download:
 		apply_fg(app.pl, app.theme.modal_title)
-		nc.putstr_yx(app.pl, y + 1, x + 2, "Download this file?")
-		reset_fg(app.pl)
-
-		apply_fg(app.pl, app.theme.modal_option)
-		nc.putstr_yx(app.pl, y + 3, x + 2, "[y] Download   [n] Cancel")
+		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "Download this file?")
 		reset_fg(app.pl)
 
 		apply_fg(app.pl, app.theme.modal_hint)
-		nc.putstr_yx(app.pl, y + 4, x + 2, "y=yes  n=no")
+		nc.putstr_yx(app.pl, r.y + 4, r.x + 2, "y=yes  n=no")
 		reset_fg(app.pl)
-	case:
-		{}
 	}
 }

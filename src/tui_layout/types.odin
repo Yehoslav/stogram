@@ -69,14 +69,12 @@ fit_text :: proc(max_height := 0) -> Pane_Size {
 
 Measure_Text_Proc :: proc(text: string, avail_w: int) -> (width: int, height: int)
 
-Render_Proc :: proc(ctx: ^Context, node_idx: int, r: Rect, app: rawptr)
-
-Node_Style :: struct {
+Node_Style :: struct($T: typeid) {
 	fg:          [4]u8,
 	bg:          [4]u8,
 	text:        string,
 	draw_border: bool,
-	render_proc: Render_Proc,
+	render_proc: proc(ctx: ^Context(T), node_idx: int, r: Rect, app: T),
 	app_data:    rawptr,
 	fill_char:   rune,
 	text_style:  Text_Style,
@@ -88,12 +86,12 @@ MAX_NODES :: 64
 MAX_DEPTH :: 8
 MAX_SCISSOR :: 16
 
-UI_Node :: struct {
+UI_Node :: struct($T: typeid) {
 	id:                 UI_ID,
 	is_group:           bool,
 	group_axis:         Axis,
 	size:               Pane_Size,
-	style:              Node_Style,
+	style:              Node_Style(T),
 	resolved_w:         int,
 	resolved_h:         int,
 	calculated_rect:    Rect,
@@ -111,9 +109,9 @@ Scissor_Stack :: struct {
 	count: int,
 }
 
-Context :: struct {
+Context :: struct($T: typeid) {
 	measure_text_proc: Measure_Text_Proc,
-	nodes:             [MAX_NODES]UI_Node,
+	nodes:             [MAX_NODES]UI_Node(T),
 	node_count:        int,
 	stack:             [MAX_DEPTH]int,
 	stack_top:         int,

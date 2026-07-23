@@ -36,7 +36,7 @@ current_scissor :: proc(s: ^Scissor_Stack) -> Rect {
 	return s.rects[s.count - 1]
 }
 
-clip_all :: proc(ctx: ^Context) {
+clip_all :: proc(ctx: ^Context($T)) {
 	sc: Scissor_Stack
 	sc.count = 0
 	push_scissor(&sc, ctx.root_rect)
@@ -44,7 +44,7 @@ clip_all :: proc(ctx: ^Context) {
 }
 
 @(private)
-clip_subtree :: proc(ctx: ^Context, node_idx: int, sc: ^Scissor_Stack) {
+clip_subtree :: proc(ctx: ^Context($T), node_idx: int, sc: ^Scissor_Stack) {
 	node := &ctx.nodes[node_idx]
 	clip := current_scissor(sc)
 	node.calculated_rect = intersect_rect(node.calculated_rect, clip)

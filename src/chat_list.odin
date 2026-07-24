@@ -108,20 +108,7 @@ chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 		nc.putstr_yx(app.pl, ty, r.x, online_char)
 		reset_fg(app.pl)
 
-		if string_visual_width(ti) > max_w {
-			graphemes, _, _, _ := utf8.decode_grapheme_clusters(ti, true, context.temp_allocator)
-			ng := len(graphemes)
-			byte_pos := 0
-			vis := 0
-			for i := 0; i < ng; i += 1 {
-				g := graphemes[i]
-				if vis + g.width > max_w - 1 {break}
-				vis += g.width
-				gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(ti) - g.byte_index)
-				byte_pos += gb
-			}
-			ti = fmt.tprintf("%s…", ti[:byte_pos])
-		}
+		ti = grapheme_truncate(ti, max_w)
 
 		title_x := r.x + 2
 		if i == app.chat_sel {

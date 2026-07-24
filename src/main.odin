@@ -630,7 +630,6 @@ draw :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
 			node := tui.current_node(&app.ui)
 			node.style.render_proc = auth_render
-			node.style.app_data = rawptr(app)
 			tui.end_box(&app.ui)
 		}
 	} else {
@@ -659,7 +658,6 @@ draw :: proc(app: ^App) {
 			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25)) {
 				node := tui.current_node(&app.ui)
 				node.style.render_proc = chat_list_render
-				node.style.app_data = rawptr(app)
 				tui.end_box(&app.ui)
 			}
 
@@ -674,7 +672,6 @@ draw :: proc(app: ^App) {
 				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) {
 					node := tui.current_node(&app.ui)
 					node.style.render_proc = chat_info_render
-					node.style.app_data = rawptr(app)
 					tui.end_box(&app.ui)
 				}
 			}

@@ -36,20 +36,7 @@ build_notifications :: proc(app: ^App, cols: int) {
 	for n, i in app.notifications {
 		txt := n.text
 		max_w := cols - 6 - BORDER_W * 2
-		if string_visual_width(txt) > max_w {
-			graphemes, _, _, _ := utf8.decode_grapheme_clusters(txt, true, context.temp_allocator)
-			ng := len(graphemes)
-			byte_pos := 0
-			vis := 0
-			for i := 0; i < ng; i += 1 {
-				g := graphemes[i]
-				if vis + g.width > max_w - 1 {break}
-				vis += g.width
-				gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(txt) - g.byte_index)
-				byte_pos += gb
-			}
-			txt = fmt.tprintf("%s…", txt[:byte_pos])
-		}
+		txt = grapheme_truncate(txt, max_w)
 		w := string_visual_width(txt) + BORDER_W * 2
 		y := 1 + i
 

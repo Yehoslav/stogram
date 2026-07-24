@@ -95,7 +95,6 @@ Node_Style :: struct($T: typeid) {
 	text:        string,
 	draw_border: bool,
 	render_proc: proc(ctx: ^Context(T), node_idx: int, r: Rect, app: T),
-	app_data:    rawptr,
 	fill_char:   rune,
 	text_style:  Text_Style,
 	align:       Align,

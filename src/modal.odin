@@ -81,7 +81,6 @@ build_modal :: proc(app: ^App) {
 	node := &app.ui.nodes[app.ui.node_count - 1]
 	node.style.bg = app.theme.modal_bg
 	node.style.render_proc = modal_render
-	node.style.app_data = rawptr(app)
 }
 
 modal_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {

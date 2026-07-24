@@ -389,7 +389,6 @@ build_messages :: proc(app: ^App) {
 		} else {
 			node := tui.current_node(&app.ui)
 			node.style.render_proc = msg_content_render
-			node.style.app_data = rawptr(app)
 		}
 		tui.end_box(&app.ui)
 	}
@@ -406,23 +405,9 @@ build_messages :: proc(app: ^App) {
 					if app.input_box.editing_msg_id != 0 {
 						node.style.text = "─ Editing message..."
 					} else if app.input_box.reply_target.msg_id != 0 {
-						snippet := app.input_box.reply_target.snippet
 						avail_w := max(app.cached_root_width - 25, 40)
 						max_vis_w := max(avail_w - 8, 1)
-						if string_visual_width(snippet) > max_vis_w {
-							graphemes, _, _, _ := utf8.decode_grapheme_clusters(snippet, true, context.temp_allocator)
-							ng := len(graphemes)
-							byte_pos := 0
-							vis := 0
-							for i := 0; i < ng; i += 1 {
-								g := graphemes[i]
-								if vis + g.width > max_vis_w - 1 {break}
-								vis += g.width
-								gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(snippet) - g.byte_index)
-								byte_pos += gb
-							}
-							snippet = fmt.tprintf("%s…", snippet[:byte_pos])
-						}
+						snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
 						node.style.text = fmt.tprintf(
 							"─  ↳%s: %s",
 							app.input_box.reply_target.sender,
@@ -442,7 +427,6 @@ build_messages :: proc(app: ^App) {
 				node := tui.current_node(&app.ui)
 				node.style.text = input_box_text(&app.input_box)
 				node.style.render_proc = input_box_render
-				node.style.app_data = rawptr(app)
 				tui.end_box(&app.ui)
 			}
 			tui.end_box(&app.ui)
@@ -512,19 +496,8 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 			txt := row.text
 
 			clipped := txt
-			if avail_w >= 1 && string_visual_width(txt) > avail_w - 1 {
-				graphemes, _, _, _ := utf8.decode_grapheme_clusters(txt, true, context.temp_allocator)
-				ng := len(graphemes)
-				byte_pos := 0
-				vis := 0
-				for i := 0; i < ng; i += 1 {
-					g := graphemes[i]
-					if vis + g.width > avail_w - 1 {break}
-					vis += g.width
-					gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(txt) - g.byte_index)
-					byte_pos += gb
-				}
-				clipped = fmt.tprintf("%s…", txt[:byte_pos])
+			if avail_w >= 1 {
+				clipped = grapheme_truncate(txt, avail_w)
 			}
 
 			if row.curs {

@@ -11,6 +11,24 @@ string_visual_width :: proc(s: string) -> int {
 	return w
 }
 
+grapheme_truncate :: proc(s: string, max_vis_w: int) -> string {
+	if max_vis_w < 1 || string_visual_width(s) <= max_vis_w {
+		return s
+	}
+	graphemes, _, _, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	ng := len(graphemes)
+	byte_pos := 0
+	vis := 0
+	for i := 0; i < ng; i += 1 {
+		g := graphemes[i]
+		if vis + g.width > max_vis_w - 1 {break}
+		vis += g.width
+		gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(s) - g.byte_index)
+		byte_pos += gb
+	}
+	return fmt.tprintf("%s…", s[:byte_pos])
+}
+
 sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	n := len(chats)
 	for i in 0 ..< n - 1 {

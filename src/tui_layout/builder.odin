@@ -99,8 +99,8 @@ text :: proc(
 	seed: string,
 	size: Pane_Size,
 	content: string,
-	fg := [4]u8{},
-	bg := [4]u8{},
+	fg := UI_Color{},
+	bg := UI_Color{},
 	text_style := Text_Style{},
 ) -> UI_ID {
 	id := leaf(ctx, seed, size)

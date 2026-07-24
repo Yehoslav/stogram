@@ -19,65 +19,65 @@ render_to_plane :: proc(ctx: ^tui.Context(^App), pl: ^nc.Plane, app: ^App) {
 	// Render floating nodes (modal, notifications)
 	for i in 0 ..< ctx.node_count {
 		n := &ctx.nodes[i]
-		if n.is_floating {
-			r := n.calculated_rect
-			if r.w > 0 && r.h > 0 {
-				if n.style.bg[3] > 0 {
-					nc.set_bg_rgb(pl, n.style.bg[0], n.style.bg[1], n.style.bg[2])
-					for dy in 0 ..< r.h {
-						nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
-					}
-					nc.set_bg_default(pl)
-				}
-				if len(n.style.text) > 0 {
-					nc.set_bg_rgb(pl, n.style.bg[0], n.style.bg[1], n.style.bg[2])
-					nc.set_fg_rgb(pl, n.style.fg[0], n.style.fg[1], n.style.fg[2])
-					if n.style.text_style != {} {
-						nc.set_style(pl, n.style.text_style)
-					}
-					text_x := r.x
-					switch n.style.align {
-					case .Right:
-						text_x = r.x + r.w - string_visual_width(n.style.text)
-					case .Center:
-						text_x = r.x + (r.w - string_visual_width(n.style.text)) / 2
-					case .Left:
-						text_x = r.x
-					}
-					text_y := r.y
-					switch n.style.valign {
-					case .Middle:
-						text_y = r.y + r.h / 2
-					case .Bottom:
-						text_y = r.y + r.h - 1
-					case .Top:
-						text_y = r.y
-					}
-					nc.putstr_yx(pl, text_y, text_x, n.style.text)
-					nc.set_fg_default(pl)
-					nc.set_bg_default(pl)
-					if n.style.text_style != {} {
-						nc.clear_style(pl)
-					}
-				}
-				if n.style.fill_char != 0 {
-					if n.style.fg[3] > 0 {
-						nc.set_fg_rgb(pl, n.style.fg[0], n.style.fg[1], n.style.fg[2])
-					}
-					encoded, n_bytes := utf8.encode_rune(n.style.fill_char)
-					fill_buf := make([]u8, r.w * n_bytes, context.temp_allocator)
-					for i in 0 ..< r.w {
-						copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
-					}
-					nc.putstr_yx(pl, r.y, r.x, string(fill_buf))
-					if n.style.fg[3] > 0 {
-						nc.set_fg_default(pl)
-					}
-				}
-				if n.style.render_proc != nil {
-					n.style.render_proc(ctx, i, r, app)
-				}
+		if !n.is_floating do continue
+		r := n.calculated_rect
+		if r.w <= 0 || r.h <= 0 do continue
+
+		if n.style.bg.channels.a > 0 {
+			apply_bg(pl, n.style.bg)
+			for dy in 0 ..< r.h {
+				nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
 			}
+			nc.set_bg_default(pl)
+		}
+
+		if len(n.style.text) > 0 {
+			apply_bg(pl, n.style.bg)
+			apply_fg(pl, n.style.fg)
+			if n.style.text_style != {} {
+				nc.set_style(pl, n.style.text_style)
+			}
+			text_x := r.x
+			switch n.style.align {
+			case .Right:
+				text_x = r.x + r.w - string_visual_width(n.style.text)
+			case .Center:
+				text_x = r.x + (r.w - string_visual_width(n.style.text)) / 2
+			case .Left:
+				text_x = r.x
+			}
+			text_y := r.y
+			switch n.style.valign {
+			case .Middle:
+				text_y = r.y + r.h / 2
+			case .Bottom:
+				text_y = r.y + r.h - 1
+			case .Top:
+				text_y = r.y
+			}
+			nc.putstr_yx(pl, text_y, text_x, n.style.text)
+			nc.set_fg_default(pl)
+			nc.set_bg_default(pl)
+			if n.style.text_style != {} {
+				nc.clear_style(pl)
+			}
+		}
+		if n.style.fill_char != 0 {
+			if n.style.fg.channels.a > 0 {
+				apply_fg(pl, n.style.fg)
+			}
+			encoded, n_bytes := utf8.encode_rune(n.style.fill_char)
+			fill_buf := make([]u8, r.w * n_bytes, context.temp_allocator)
+			for i in 0 ..< r.w {
+				copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
+			}
+			nc.putstr_yx(pl, r.y, r.x, string(fill_buf))
+			if n.style.fg.channels.a > 0 {
+				nc.set_fg_default(pl)
+			}
+		}
+		if n.style.render_proc != nil {
+			n.style.render_proc(ctx, i, r, app)
 		}
 	}
 }
@@ -89,8 +89,8 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 	s := &node.style
 
 	if r.w > 0 && r.h > 0 {
-		if s.bg[3] > 0 {
-			nc.set_bg_rgb(pl, s.bg[0], s.bg[1], s.bg[2])
+		if s.bg.channels.a > 0 {
+			apply_bg(pl, s.bg)
 			for dy in 0 ..< r.h {
 				nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
 			}
@@ -98,8 +98,8 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 		}
 
 		if s.fill_char != 0 {
-			if s.fg[3] > 0 {
-				nc.set_fg_rgb(pl, s.fg[0], s.fg[1], s.fg[2])
+			if s.fg.channels.a > 0 {
+				apply_fg(pl, s.fg)
 			}
 			encoded, n_bytes := utf8.encode_rune(s.fill_char)
 			fill_buf := make([]u8, r.w * n_bytes, context.temp_allocator)
@@ -107,7 +107,7 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 				copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
 			}
 			nc.putstr_yx(pl, r.y, r.x, string(fill_buf))
-			if s.fg[3] > 0 {
+			if s.fg.channels.a > 0 {
 				nc.set_fg_default(pl)
 			}
 		}
@@ -120,7 +120,7 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			if s.text_style != {} {
 				nc.set_style(pl, s.text_style)
 			}
-			nc.set_fg_rgb(pl, s.fg[0], s.fg[1], s.fg[2])
+			apply_fg(pl, s.fg)
 			text_x := r.x
 			switch s.align {
 			case .Right:
@@ -159,12 +159,12 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 }
 
 @(private)
-render_border_clipped :: proc(pl: ^nc.Plane, r: tui.Rect, fg, bg: [4]u8) {
+render_border_clipped :: proc(pl: ^nc.Plane, r: tui.Rect, fg, bg: UI_Color) {
 	if r.w < 2 || r.h < 2 {return}
 
-	nc.set_fg_rgb(pl, fg[0], fg[1], fg[2])
-	if bg[3] > 0 {
-		nc.set_bg_rgb(pl, bg[0], bg[1], bg[2])
+	apply_fg(pl, fg)
+	if bg.channels.a > 0 {
+		apply_bg(pl, bg)
 	}
 
 	for x in r.x ..< r.x + r.w {
@@ -640,23 +640,13 @@ draw :: proc(app: ^App) {
 				node := tui.current_node(&app.ui)
 				node.style.text = "StoGram"
 				node.style.text_style = {.Bold}
-				node.style.fg = {
-					app.theme.accent.r,
-					app.theme.accent.g,
-					app.theme.accent.b,
-					app.theme.accent.a,
-				}
+				node.style.fg = app.theme.accent
 				tui.end_box(&app.ui)
 			}
 			if tui.begin_box(&app.ui, "header_status", .Horizontal, tui.fill()) {
 				node := tui.current_node(&app.ui)
 				node.style.text = strings.to_string(app.status_buf)
-				node.style.fg = {
-					app.theme.text_secondary.r,
-					app.theme.text_secondary.g,
-					app.theme.text_secondary.b,
-					app.theme.text_secondary.a,
-				}
+				node.style.fg = app.theme.text_secondary
 				node.style.align = .Right
 				tui.end_box(&app.ui)
 			}

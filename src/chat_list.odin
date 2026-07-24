@@ -86,60 +86,55 @@ chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 	now := time.to_unix_seconds(time.now())
 	max_w := r.w - 4
 	for i in 0 ..< count {
-		if y := scroll_item(&sv, 1); y >= 0 {
-			ty := r.y + y
-			ti := chats[i].title
+		y := scroll_item(&sv, 1)
+		if y < 0 do continue
+		ty := r.y + y
+		ti := chats[i].title
 
-			// Online dot for private chats
-			if chats[i].user_id > 0 {
-				if user, ok := app.users[chats[i].user_id]; ok {
-					if user.online {
-						apply_fg(app.pl, app.theme.online_green)
-						nc.putstr_yx(app.pl, ty, r.x, "●")
-						reset_fg(app.pl)
-					} else if user.last_seen == -1 ||
-					   (user.last_seen > 0 && now - user.last_seen <= 900) {
-						apply_fg(app.pl, app.theme.online_yellow)
-						nc.putstr_yx(app.pl, ty, r.x, "●")
-						reset_fg(app.pl)
-					} else {
-						nc.putstr_yx(app.pl, ty, r.x, " ")
-					}
-				} else {
-					nc.putstr_yx(app.pl, ty, r.x, " ")
+		// Online dot for private chats
+		online_char := " "
+		if chats[i].user_id > 0 {
+			if user, ok := app.users[chats[i].user_id]; ok {
+				if user.online {
+					apply_fg(app.pl, app.theme.online_green)
+					online_char = "●"
+				} else if user.last_seen == -1 ||
+				   (user.last_seen > 0 && now - user.last_seen <= 900) {
+					apply_fg(app.pl, app.theme.online_yellow)
+					online_char = "●"
 				}
-			} else {
-				nc.putstr_yx(app.pl, ty, r.x, " ")
 			}
+		}
+		nc.putstr_yx(app.pl, ty, r.x, online_char)
+		reset_fg(app.pl)
 
-			if string_visual_width(ti) > max_w {
-				graphemes, _, _, _ := utf8.decode_grapheme_clusters(ti, true, context.temp_allocator)
-				ng := len(graphemes)
-				byte_pos := 0
-				vis := 0
-				for i := 0; i < ng; i += 1 {
-					g := graphemes[i]
-					if vis + g.width > max_w - 1 {break}
-					vis += g.width
-					gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(ti) - g.byte_index)
-					byte_pos += gb
-				}
-				ti = fmt.tprintf("%s…", ti[:byte_pos])
+		if string_visual_width(ti) > max_w {
+			graphemes, _, _, _ := utf8.decode_grapheme_clusters(ti, true, context.temp_allocator)
+			ng := len(graphemes)
+			byte_pos := 0
+			vis := 0
+			for i := 0; i < ng; i += 1 {
+				g := graphemes[i]
+				if vis + g.width > max_w - 1 {break}
+				vis += g.width
+				gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(ti) - g.byte_index)
+				byte_pos += gb
 			}
+			ti = fmt.tprintf("%s…", ti[:byte_pos])
+		}
 
-			title_x := r.x + 2
-			if i == app.chat_sel {
-				apply_bg(app.pl, app.theme.chat_selected_bg)
-				nc.putstr_yx(app.pl, ty, title_x, fmt.tprintf("%*s", max_w, " "))
-				nc.putstr_yx(app.pl, ty, title_x, ti)
-				reset_bg(app.pl)
-			} else {
-				apply_fg(
-					app.pl,
-					app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-				)
-				nc.putstr_yx(app.pl, ty, title_x, ti)
-			}
+		title_x := r.x + 2
+		if i == app.chat_sel {
+			apply_bg(app.pl, app.theme.chat_selected_bg)
+			nc.putstr_yx(app.pl, ty, title_x, fmt.tprintf("%*s", max_w, " "))
+			nc.putstr_yx(app.pl, ty, title_x, ti)
+			reset_bg(app.pl)
+		} else {
+			apply_fg(
+				app.pl,
+				app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+			)
+			nc.putstr_yx(app.pl, ty, title_x, ti)
 		}
 	}
 	scroll_end(&sv)

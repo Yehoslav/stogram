@@ -1,19 +1,12 @@
 package main
 
 import nc "notcurses"
+import tui "tui_layout"
 
-Alpha_Mode :: enum {
-	Opaque,
-	Transparent,
-	Blend,
-	Default,
-}
-
-UI_Color :: struct {
-	r, g, b: u8,
-	a:       u8,
-	mode:    Alpha_Mode,
-}
+UI_Color :: tui.UI_Color
+Alpha_Mode :: tui.Alpha_Mode
+color_rgb :: tui.color_rgb
+color_transparent :: tui.color_transparent
 
 Text_Style_Bit :: enum {
 	Bold,
@@ -87,24 +80,14 @@ UI_Theme :: struct {
 	chat_selected_bg: UI_Color,
 }
 
-// ── Construction ──
-
-color_rgb :: proc(r, g, b: u8) -> UI_Color {
-	return UI_Color{r = r, g = g, b = b, a = 255, mode = .Opaque}
-}
-
-color_transparent :: proc() -> UI_Color {
-	return UI_Color{mode = .Transparent}
-}
-
 // ── Notcurses application ──
 
 apply_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	nc.set_fg_rgb(pl, c.r, c.g, c.b)
+	nc.set_fg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
 }
 
 apply_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	nc.set_bg_rgb(pl, c.r, c.g, c.b)
+	nc.set_bg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
 }
 
 reset_fg :: proc(pl: ^nc.Plane) {nc.set_fg_default(pl)}
@@ -133,7 +116,7 @@ auto_contrast_fg :: proc(bg: UI_Color) -> UI_Color {
 	if bg.mode == .Transparent || bg.mode == .Default {
 		return color_rgb(240, 240, 240)
 	}
-	luminance := 0.2126 * f32(bg.r) + 0.7152 * f32(bg.g) + 0.0722 * f32(bg.b)
+	luminance := 0.2126 * f32(bg.channels.r) + 0.7152 * f32(bg.channels.g) + 0.0722 * f32(bg.channels.b)
 	if luminance > 128 {
 		return color_rgb(20, 20, 20)
 	} else {
@@ -144,41 +127,41 @@ auto_contrast_fg :: proc(bg: UI_Color) -> UI_Color {
 // ── StoGram Theme ──
 
 stoogram_theme :: UI_Theme {
-	bg_base          = {32, 31, 30, 255, .Opaque},
-	bg_surface       = {32, 31, 30, 255, .Opaque},
-	bg_elevated      = {51, 51, 51, 255, .Opaque},
-	text_primary     = {238, 228, 217, 255, .Opaque},
-	text_secondary   = {119, 119, 119, 255, .Opaque},
-	text_dim         = {119, 119, 119, 255, .Opaque},
-	accent           = {99, 250, 213, 255, .Opaque},
-	accent_dim       = {81, 139, 252, 255, .Opaque},
-	border           = {51, 51, 51, 255, .Opaque},
-	border_focused   = {99, 250, 213, 255, .Opaque},
-	selection_bg     = {37, 82, 74, 255, .Opaque},
-	cursor_bg        = {25, 55, 50, 255, .Opaque},
-	cursor_fg        = {32, 31, 30, 255, .Opaque},
-	status_accent    = {255, 185, 185, 255, .Opaque},
-	online_green     = {18, 194, 88, 255, .Opaque},
-	online_yellow    = {255, 198, 86, 255, .Opaque},
-	in_name          = {123, 233, 129, 255, .Opaque},
-	in_text          = {181, 215, 181, 255, .Opaque},
-	in_reply         = {125, 157, 125, 255, .Opaque},
-	out_name         = {208, 175, 141, 255, .Opaque},
-	out_text         = {190, 179, 168, 255, .Opaque},
-	out_reply        = {150, 139, 129, 255, .Opaque},
-	forwarded_text   = {119, 119, 119, 255, .Opaque},
-	edited_text      = {119, 119, 119, 255, .Opaque},
-	unread_dot       = {99, 250, 213, 255, .Opaque},
-	status_read      = {119, 119, 119, 255, .Opaque},
-	pending_text     = {119, 119, 119, 255, .Opaque},
-	input_bg         = {51, 51, 51, 255, .Opaque},
-	input_fg         = {238, 228, 217, 255, .Opaque},
-	input_cursor_bg  = {203, 186, 249, 255, .Opaque},
-	input_cursor_fg  = {32, 31, 30, 255, .Opaque},
-	input_context    = {203, 186, 249, 255, .Opaque},
-	modal_bg         = {51, 51, 51, 255, .Opaque},
-	modal_title      = {99, 250, 213, 255, .Opaque},
-	modal_option     = {186, 178, 178, 255, .Opaque},
-	modal_hint       = {119, 119, 119, 255, .Opaque},
-	chat_selected_bg = {37, 82, 74, 255, .Opaque},
+	bg_base          = {{32, 31, 30, 255}, .Opaque},
+	bg_surface       = {{32, 31, 30, 255}, .Opaque},
+	bg_elevated      = {{51, 51, 51, 255}, .Opaque},
+	text_primary     = {{238, 228, 217, 255}, .Opaque},
+	text_secondary   = {{119, 119, 119, 255}, .Opaque},
+	text_dim         = {{119, 119, 119, 255}, .Opaque},
+	accent           = {{99, 250, 213, 255}, .Opaque},
+	accent_dim       = {{81, 139, 252, 255}, .Opaque},
+	border           = {{51, 51, 51, 255}, .Opaque},
+	border_focused   = {{99, 250, 213, 255}, .Opaque},
+	selection_bg     = {{37, 82, 74, 255}, .Opaque},
+	cursor_bg        = {{25, 55, 50, 255}, .Opaque},
+	cursor_fg        = {{32, 31, 30, 255}, .Opaque},
+	status_accent    = {{255, 185, 185, 255}, .Opaque},
+	online_green     = {{18, 194, 88, 255}, .Opaque},
+	online_yellow    = {{255, 198, 86, 255}, .Opaque},
+	in_name          = {{123, 233, 129, 255}, .Opaque},
+	in_text          = {{181, 215, 181, 255}, .Opaque},
+	in_reply         = {{125, 157, 125, 255}, .Opaque},
+	out_name         = {{208, 175, 141, 255}, .Opaque},
+	out_text         = {{190, 179, 168, 255}, .Opaque},
+	out_reply        = {{150, 139, 129, 255}, .Opaque},
+	forwarded_text   = {{119, 119, 119, 255}, .Opaque},
+	edited_text      = {{119, 119, 119, 255}, .Opaque},
+	unread_dot       = {{99, 250, 213, 255}, .Opaque},
+	status_read      = {{119, 119, 119, 255}, .Opaque},
+	pending_text     = {{119, 119, 119, 255}, .Opaque},
+	input_bg         = {{51, 51, 51, 255}, .Opaque},
+	input_fg         = {{238, 228, 217, 255}, .Opaque},
+	input_cursor_bg  = {{203, 186, 249, 255}, .Opaque},
+	input_cursor_fg  = {{32, 31, 30, 255}, .Opaque},
+	input_context    = {{203, 186, 249, 255}, .Opaque},
+	modal_bg         = {{51, 51, 51, 255}, .Opaque},
+	modal_title      = {{99, 250, 213, 255}, .Opaque},
+	modal_option     = {{186, 178, 178, 255}, .Opaque},
+	modal_hint       = {{119, 119, 119, 255}, .Opaque},
+	chat_selected_bg = {{37, 82, 74, 255}, .Opaque},
 }

@@ -348,22 +348,12 @@ build_display_rows :: proc(
 build_messages :: proc(app: ^App) {
 	if tui.begin_box(&app.ui, "msg_header", .Vertical, tui.fixed_h(1)) {
 		node := tui.current_node(&app.ui)
-		node.style.fg = {
-			app.theme.text_secondary.r,
-			app.theme.text_secondary.g,
-			app.theme.text_secondary.b,
-			app.theme.text_secondary.a,
-		}
+		node.style.fg = app.theme.text_secondary
 		node.style.fill_char = '─'
 		if app.focus == .Messages {
 			node.style.text = "Messages ◀"
 			node.style.text_style = {.Bold}
-			node.style.fg = {
-				app.theme.accent.r,
-				app.theme.accent.g,
-				app.theme.accent.b,
-				app.theme.accent.a,
-			}
+			node.style.fg = app.theme.accent
 		} else {
 			node.style.text = "Messages"
 		}
@@ -380,12 +370,7 @@ build_messages :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
 			node := tui.current_node(&app.ui)
 			node.style.text = "Select a chat"
-			node.style.fg = {
-				app.theme.text_dim.r,
-				app.theme.text_dim.g,
-				app.theme.text_dim.b,
-				app.theme.text_dim.a,
-			}
+			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
 			node.style.valign = .Middle
 			tui.end_box(&app.ui)
@@ -398,12 +383,7 @@ build_messages :: proc(app: ^App) {
 		if len(ci.messages) == 0 {
 			node := tui.current_node(&app.ui)
 			node.style.text = "No messages"
-			node.style.fg = {
-				app.theme.text_dim.r,
-				app.theme.text_dim.g,
-				app.theme.text_dim.b,
-				app.theme.text_dim.a,
-			}
+			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
 			node.style.valign = .Middle
 		} else {
@@ -421,18 +401,8 @@ build_messages :: proc(app: ^App) {
 			if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
 				if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1)) {
 					node := tui.current_node(&app.ui)
-					node.style.fg = {
-						app.theme.accent.r,
-						app.theme.accent.g,
-						app.theme.accent.b,
-						app.theme.accent.a,
-					}
-					node.style.bg = {
-						app.theme.input_bg.r,
-						app.theme.input_bg.g,
-						app.theme.input_bg.b,
-						app.theme.input_bg.a,
-					}
+					node.style.fg = app.theme.accent
+					node.style.bg = app.theme.input_bg
 					if app.input_box.editing_msg_id != 0 {
 						node.style.text = "─ Editing message..."
 					} else if app.input_box.reply_target.msg_id != 0 {

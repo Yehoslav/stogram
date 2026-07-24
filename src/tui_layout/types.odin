@@ -4,6 +4,26 @@ import nc "../notcurses"
 
 Text_Style :: nc.Style
 
+Alpha_Mode :: enum {
+	Opaque,
+	Transparent,
+	Blend,
+	Default,
+}
+
+UI_Color :: struct {
+	channels: [4]u8,
+	mode:     Alpha_Mode,
+}
+
+color_rgb :: proc(r, g, b: u8) -> UI_Color {
+	return UI_Color{{r, g, b, 255}, .Opaque}
+}
+
+color_transparent :: proc() -> UI_Color {
+	return UI_Color{mode = .Transparent}
+}
+
 UI_ID :: distinct u64
 
 Rect :: struct {
@@ -70,8 +90,8 @@ fit_text :: proc(max_height := 0) -> Pane_Size {
 Measure_Text_Proc :: proc(text: string, avail_w: int) -> (width: int, height: int)
 
 Node_Style :: struct($T: typeid) {
-	fg:          [4]u8,
-	bg:          [4]u8,
+	fg:          UI_Color,
+	bg:          UI_Color,
 	text:        string,
 	draw_border: bool,
 	render_proc: proc(ctx: ^Context(T), node_idx: int, r: Rect, app: T),

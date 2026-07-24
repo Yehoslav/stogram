@@ -57,17 +57,7 @@ build_notifications :: proc(app: ^App, cols: int) {
 		tui.floating(&app.ui, id, .Top_Right, w, 1, 0, y - 1)
 		node := &app.ui.nodes[app.ui.node_count - 1]
 		node.style.text = txt
-		node.style.fg = {
-			app.theme.status_accent.r,
-			app.theme.status_accent.g,
-			app.theme.status_accent.b,
-			app.theme.status_accent.a,
-		}
-		node.style.bg = {
-			app.theme.bg_elevated.r,
-			app.theme.bg_elevated.g,
-			app.theme.bg_elevated.b,
-			app.theme.bg_elevated.a,
-		}
+		node.style.fg = app.theme.status_accent
+		node.style.bg = app.theme.bg_elevated
 	}
 }

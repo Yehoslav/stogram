@@ -79,12 +79,7 @@ build_modal :: proc(app: ^App) {
 
 	id := tui.floating(&app.ui, "modal", .Center, w, h)
 	node := &app.ui.nodes[app.ui.node_count - 1]
-	node.style.bg = {
-		app.theme.modal_bg.r,
-		app.theme.modal_bg.g,
-		app.theme.modal_bg.b,
-		app.theme.modal_bg.a,
-	}
+	node.style.bg = app.theme.modal_bg
 	node.style.render_proc = modal_render
 	node.style.app_data = rawptr(app)
 }

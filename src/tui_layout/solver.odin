@@ -18,11 +18,12 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 	if !node.is_group {return}
 
 	axis := node.group_axis
+	inner_w := avail_w - (node.style.draw_border ? 2 : 0)
 
 	if axis == .Vertical {
 		child := node.first_child
 		for child != -1 {
-			resolve_widths(ctx, child, avail_w)
+			resolve_widths(ctx, child, inner_w)
 			child = ctx.nodes[child].next_sibling
 		}
 		return
@@ -38,19 +39,19 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 			if c.size.w > 0 {
 				used += c.size.w
 			} else {
-				used += avail_w
+				used += inner_w
 			}
 		case .Fit_Text:
-			used += avail_w
+			used += inner_w
 		case .Content:
-			used += avail_w
+			used += inner_w
 		case .Fill:
 			fill_count += 1
 		}
 		child = c.next_sibling
 	}
 
-	remaining := max(avail_w - used, 0)
+	remaining := max(inner_w - used, 0)
 	fill_w := fill_count > 0 ? remaining / fill_count : 0
 
 	child = node.first_child
@@ -62,12 +63,12 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 			if c.size.w > 0 {
 				w = c.size.w
 			} else {
-				w = avail_w
+				w = inner_w
 			}
 		case .Fit_Text:
-			w = avail_w
+			w = inner_w
 		case .Content:
-			w = avail_w
+			w = inner_w
 		case .Fill:
 			w = fill_w
 		}
@@ -109,6 +110,8 @@ resolve_heights_bottom_up :: proc(ctx: ^Context($T), node_idx: int) {
 		resolve_heights_bottom_up(ctx, child)
 		child = ctx.nodes[child].next_sibling
 	}
+
+	if node.is_floating {return}
 
 	if node.size.kind == .Fixed {
 		if node.size.h > 0 {
@@ -167,9 +170,10 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 	}
 
 	if node.size.kind == .Fixed && node.size.h > 0 {
+		inner_h := avail_h - (node.style.draw_border ? 2 : 0)
 		child := node.first_child
 		for child != -1 {
-			resolve_heights_top_down(ctx, child, avail_h)
+			resolve_heights_top_down(ctx, child, inner_h)
 			child = ctx.nodes[child].next_sibling
 		}
 		return
@@ -180,6 +184,7 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 	}
 
 	axis := node.group_axis
+	inner_h := avail_h - (node.style.draw_border ? 2 : 0)
 
 	if axis == .Vertical {
 		fill_count := 0
@@ -195,7 +200,7 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 			child = c.next_sibling
 		}
 
-		remaining := max(avail_h - used, 0)
+		remaining := max(inner_h - used, 0)
 		if fill_count > 0 {
 			base_h := remaining / fill_count
 			extra := remaining - base_h * fill_count
@@ -242,17 +247,18 @@ resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
 
 	if !node.is_group {return}
 
+	border := node.style.draw_border ? 1 : 0
 	axis := node.group_axis
-	cursor := axis == .Horizontal ? r.x : r.y
+	cursor := axis == .Horizontal ? r.x + border : r.y + border
 
 	child := node.first_child
 	for child != -1 {
 		c := &ctx.nodes[child]
 		child_r: Rect
 		if axis == .Horizontal {
-			child_r = {cursor, r.y, c.resolved_w, c.resolved_h}
+			child_r = {cursor, r.y + border, c.resolved_w, c.resolved_h}
 		} else {
-			child_r = {r.x, cursor, c.resolved_w, c.resolved_h}
+			child_r = {r.x + border, cursor, c.resolved_w, c.resolved_h}
 		}
 		resolve_positions(ctx, child, child_r)
 		cursor += axis == .Horizontal ? c.resolved_w : c.resolved_h
@@ -261,10 +267,25 @@ resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
 }
 
 @(private)
-resolve_floating :: proc(ctx: ^Context($T)) {
+	resolve_floating :: proc(ctx: ^Context($T)) {
 	for i in 0 ..< ctx.node_count {
 		node := &ctx.nodes[i]
 		if !node.is_floating {continue}
+
+		auto_fit_v := node.is_group && node.first_child != -1 && node.float_h == 0
+
+		if auto_fit_v {
+			resolve_widths(ctx, i, ctx.root_rect.w)
+			resolve_heights_bottom_up(ctx, i)
+
+			total := 0
+			child := node.first_child
+			for child != -1 {
+				total += ctx.nodes[child].resolved_h
+				child = ctx.nodes[child].next_sibling
+			}
+			node.float_h = total + (node.style.draw_border ? 2 : 0)
+		}
 
 		r: Rect
 		switch node.anchor {
@@ -299,5 +320,14 @@ resolve_floating :: proc(ctx: ^Context($T)) {
 		}
 
 		node.calculated_rect = r
+		node.resolved_w = r.w
+		node.resolved_h = r.h
+
+		if node.is_group && node.first_child != -1 {
+			resolve_widths(ctx, i, r.w)
+			resolve_heights_bottom_up(ctx, i)
+			resolve_heights_top_down(ctx, i, r.h)
+			resolve_positions(ctx, i, r)
+		}
 	}
 }

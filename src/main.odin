@@ -16,68 +16,10 @@ import tui "tui_layout"
 render_to_plane :: proc(ctx: ^tui.Context(^App), pl: ^nc.Plane, app: ^App) {
 	render_subtree(ctx, 0, pl, app)
 
-	// Render floating nodes (modal, notifications)
+	// Render floating nodes — not in the main tree
 	for i in 0 ..< ctx.node_count {
-		n := &ctx.nodes[i]
-		if !n.is_floating do continue
-		r := n.calculated_rect
-		if r.w <= 0 || r.h <= 0 do continue
-
-		if n.style.bg.channels.a > 0 {
-			apply_bg(pl, n.style.bg)
-			for dy in 0 ..< r.h {
-				nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
-			}
-			nc.set_bg_default(pl)
-		}
-
-		if len(n.style.text) > 0 {
-			apply_bg(pl, n.style.bg)
-			apply_fg(pl, n.style.fg)
-			if n.style.text_style != {} {
-				nc.set_style(pl, n.style.text_style)
-			}
-			text_x := r.x
-			switch n.style.align {
-			case .Right:
-				text_x = r.x + r.w - string_visual_width(n.style.text)
-			case .Center:
-				text_x = r.x + (r.w - string_visual_width(n.style.text)) / 2
-			case .Left:
-				text_x = r.x
-			}
-			text_y := r.y
-			switch n.style.valign {
-			case .Middle:
-				text_y = r.y + r.h / 2
-			case .Bottom:
-				text_y = r.y + r.h - 1
-			case .Top:
-				text_y = r.y
-			}
-			nc.putstr_yx(pl, text_y, text_x, n.style.text)
-			nc.set_fg_default(pl)
-			nc.set_bg_default(pl)
-			if n.style.text_style != {} {
-				nc.clear_style(pl)
-			}
-		}
-		if n.style.fill_char != 0 {
-			if n.style.fg.channels.a > 0 {
-				apply_fg(pl, n.style.fg)
-			}
-			encoded, n_bytes := utf8.encode_rune(n.style.fill_char)
-			fill_buf := make([]u8, r.w * n_bytes, context.temp_allocator)
-			for i in 0 ..< r.w {
-				copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
-			}
-			nc.putstr_yx(pl, r.y, r.x, string(fill_buf))
-			if n.style.fg.channels.a > 0 {
-				nc.set_fg_default(pl)
-			}
-		}
-		if n.style.render_proc != nil {
-			n.style.render_proc(ctx, i, r, app)
+		if ctx.nodes[i].is_floating {
+			render_subtree(ctx, i, pl, app)
 		}
 	}
 }
@@ -94,8 +36,8 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			for dy in 0 ..< r.h {
 				nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
 			}
-			nc.set_bg_default(pl)
 		}
+		defer if s.bg.channels.a > 0 do nc.set_bg_default(pl)
 
 		if s.fill_char != 0 {
 			if s.fg.channels.a > 0 {
@@ -120,7 +62,12 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			if s.text_style != {} {
 				nc.set_style(pl, s.text_style)
 			}
+			defer if s.text_style != {} {
+				nc.clear_style(pl)
+			}
 			apply_fg(pl, s.fg)
+			defer nc.set_fg_default(pl)
+
 			text_x := r.x
 			switch s.align {
 			case .Right:
@@ -130,6 +77,7 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			case .Left:
 				text_x = r.x
 			}
+
 			text_y := r.y
 			switch s.valign {
 			case .Middle:
@@ -139,11 +87,8 @@ render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, ap
 			case .Top:
 				text_y = r.y
 			}
+
 			nc.putstr_yx(pl, text_y, text_x, s.text)
-			nc.set_fg_default(pl)
-			if s.text_style != {} {
-				nc.clear_style(pl)
-			}
 		}
 
 		if s.render_proc != nil {
@@ -703,17 +648,6 @@ measure_tui_text :: proc(text: string, avail_w: int) -> (width: int, height: int
 	width = min(vis_w, avail_w)
 	height = max(vis_w / avail_w + 1, 1)
 	return
-}
-
-modal_height :: proc(t: ModalType) -> int {
-	#partial switch t {
-	case .Download:
-		return 6
-	case .Delete:
-		return 7
-	case:
-		return 0
-	}
 }
 
 chat_info_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {

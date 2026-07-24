@@ -1,7 +1,6 @@
 package main
 
 import "core:fmt"
-import "core:strings"
 
 import tui "tui_layout"
 
@@ -74,52 +73,45 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 build_modal :: proc(app: ^App) {
 	if !app.modal.active {return}
 
-	h := app.modal.type == .Download ? 5 : 7
-	w := 36
-
-	id := tui.floating(&app.ui, "modal", .Center, w, h)
-	node := &app.ui.nodes[app.ui.node_count - 1]
-	node.style.bg = app.theme.modal_bg
-	node.style.render_proc = modal_render
-}
-
-modal_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
-	if !app.modal.active do return
-
-	apply_bg(app.pl, app.theme.modal_bg)
-	defer reset_bg(app.pl)
-
-	apply_fg(app.pl, app.theme.modal_title)
-	horiz, _ := strings.repeat("─", r.w - 2, context.temp_allocator)
-	nc.putstr_yx(app.pl, r.y, r.x, fmt.tprintf("┌%s┐", horiz))
-	nc.putstr_yx(app.pl, r.y + r.h - 1, r.x, fmt.tprintf("└%s┘", horiz))
-	for dy in 1 ..< r.h - 1 {
-		nc.putstr_yx(app.pl, r.y + dy, r.x, "│")
-		nc.putstr_yx(app.pl, r.y + dy, r.x + r.w - 1, "│")
+	lines: []struct{
+		text: string,
+		color: UI_Color,
 	}
-	reset_fg(app.pl)
-
 	switch app.modal.type {
 	case .Delete:
-		apply_fg(app.pl, app.theme.modal_title)
-		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "Delete this message?")
-		reset_fg(app.pl)
-
-		check := app.modal.revoke ? "✓" : " " 
-		apply_fg(app.pl, app.theme.modal_option)
-		nc.putstr_yx(app.pl, r.y + 3, r.x + 2, fmt.tprintf("[%s] Delete for everyone", check))
-		reset_fg(app.pl)
-
-		apply_fg(app.pl, app.theme.modal_hint)
-		nc.putstr_yx(app.pl, r.y + 5, r.x + 2, "y=yes  n=no  t=toggle")
-		reset_fg(app.pl)
+		check := app.modal.revoke ? "✓" : " "
+		option := fmt.tprintf("[%s] Delete for everyone", check)
+		lines = {
+			{text="Delete this message?", color=app.theme.modal_title},
+			{text=""},
+			{text=option, color=app.theme.modal_option},
+			{text=""},
+			{text="y=yes  n=no  t=toggle", color=app.theme.modal_hint},
+		}
 	case .Download:
-		apply_fg(app.pl, app.theme.modal_title)
-		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "Download this file?")
-		reset_fg(app.pl)
+		lines = {
+			{text="Download this file?", color=app.theme.modal_title},
+			{text=""},
+			{text="y=yes  n=no", color=app.theme.modal_hint}
+		}
+	}
 
-		apply_fg(app.pl, app.theme.modal_hint)
-		nc.putstr_yx(app.pl, r.y + 4, r.x + 2, "y=yes  n=no")
-		reset_fg(app.pl)
+	w := 0
+	for line in lines {
+		w = max(w, string_visual_width(line.text))
+	}
+	w += 4
+
+	tui.begin_floating(&app.ui, "modal", .Center, w, 0) // TODO: Make 'fit_v' more explicit
+ 	defer tui.end_floating(&app.ui)
+
+	node := tui.current_node(&app.ui)
+	node.style.bg = app.theme.modal_bg
+	node.style.fg = app.theme.modal_title
+	node.style.draw_border = true
+
+	for line, i in lines {
+		seed := fmt.tprintf("m_%d", i)
+		tui.text(&app.ui, seed, tui.fixed_h(1), line.text, line.color)
 	}
 }

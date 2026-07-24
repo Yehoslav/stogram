@@ -1,5 +1,7 @@
 package tui_layout
 
+import "core:fmt"
+
 init :: proc(ctx: ^Context($T)) {
 	ctx.node_count = 0
 	ctx.stack_top = 0
@@ -65,13 +67,13 @@ push_node :: proc(ctx: ^Context($T), id: UI_ID, is_group: bool, axis: Axis, size
 }
 
 begin_box :: proc(ctx: ^Context($T), seed: string, axis: Axis, size: Pane_Size) -> bool {
-	if ctx.stack_top == 0 {return false}
+	if ctx.stack_top == 0 do return false
 	parent_idx := ctx.stack[ctx.stack_top - 1]
 	parent_id := ctx.nodes[parent_idx].id
 	id := ui_id(seed, parent_id)
 
 	idx := push_node(ctx, id, true, axis, size)
-	if idx < 0 {return false}
+	if idx < 0 do return false
 
 	ctx.stack[ctx.stack_top] = idx
 	ctx.stack_top += 1
@@ -139,6 +141,51 @@ floating :: proc(
 	}
 	ctx.node_count += 1
 	return id
+}
+
+begin_floating :: proc(ctx: ^Context($T), seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0) {
+	id := ui_id(seed, UI_ID(0))
+	if ctx.node_count >= MAX_NODES {return}
+
+	idx := ctx.node_count
+	ctx.nodes[idx] = UI_Node(T) {
+		id           = id,
+		is_group     = true,
+		group_axis   = .Vertical,
+		is_floating  = true,
+		anchor       = anchor,
+		float_w      = w,
+		float_h      = h,
+		offset_x     = offset_x,
+		offset_y     = offset_y,
+		parent       = -1,
+		first_child  = -1,
+		next_sibling = -1,
+	}
+	ctx.node_count += 1
+
+	ctx.stack[ctx.stack_top] = idx
+	ctx.stack_top += 1
+}
+
+end_floating :: proc(ctx: ^Context($T)) {
+	if ctx.stack_top > 0 {
+		ctx.stack_top -= 1
+	}
+}
+
+text_lines :: proc(
+	ctx: ^Context($T),
+	seed: string,
+	lines: []string,
+	fg := UI_Color{},
+	bg := UI_Color{},
+	text_style := Text_Style{},
+) {
+	for line, i in lines {
+		line_seed := fmt.tprintf("%s_%d", seed, i)
+		text(ctx, line_seed, fixed_h(1), line, fg, bg, text_style)
+	}
 }
 
 current_node :: proc(ctx: ^Context($T)) -> ^UI_Node(T) {

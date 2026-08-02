@@ -356,6 +356,21 @@ build_display_rows :: proc(
 	return
 }
 
+anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo, disp_rows: #soa[dynamic]DisplayRow) -> int {
+	anchor_idx := -1
+	for i in 0 ..< len(ci.messages) {
+		if ci.messages[i].id == anchor_id {
+			anchor_idx = i
+			break
+		}
+	}
+	if anchor_idx < 0 {return -1}
+	for ri in 0 ..< len(disp_rows) {
+		if disp_rows[ri].msg_idx == anchor_idx do return ri
+	}
+	return -1
+}
+
 build_messages :: proc(app: ^App) {
 	if tui.begin_box(&app.ui, "msg_header", .Vertical, tui.fixed_h(1)) {
 		node := tui.current_node(&app.ui)
@@ -462,12 +477,29 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 	defer delete(disp_rows)
 	if len(disp_rows) == 0 {return}
 
+	max_off := max(len(disp_rows) - msg_rows, 0)
+
+	// Recompute the scroll offset from the previous frame's state so that
+	// newly loaded messages don't yank the viewport. The state is recorded at
+	// the end of this proc.
 	sv: ScrollView
-	if ci.msg_scroll < 0 || ci.msg_scroll > max(0, len(disp_rows) - msg_rows) {
-		ci.msg_scroll = max(len(disp_rows) - msg_rows, 0)
+	sv.avail_height = msg_rows
+	if ci.scroll_at_bottom {
+		// Was viewing the newest messages — stick to the bottom so incoming
+		// messages keep the view following.
+		ci.msg_scroll = max_off
+	} else if ci.scroll_anchor_valid && ci.scroll_anchor_id != 0 {
+		// Was scrolled into history — re-anchor the previously visible top row
+		// so newly loaded messages push content away instead of yanking the
+		// viewport (this covers the top of history too).
+		if ar := anchor_row_for(ci.scroll_anchor_id, ci, disp_rows); ar >= 0 {
+			ci.msg_scroll = ar + ci.scroll_anchor_dy
+		}
+	}
+	if ci.msg_scroll < 0 || ci.msg_scroll > max_off {
+		ci.msg_scroll = max_off
 	}
 	sv.offset = ci.msg_scroll
-	sv.avail_height = msg_rows
 
 	cursor_idx := get_cursor_idx(ci)
 	cursor_row := -1
@@ -477,7 +509,8 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 			break
 		}
 	}
-	if cursor_row >= 0 {
+	cursor_moved := ci.msg_cursor_id != ci.prev_cursor_id
+	if cursor_row >= 0 && (cursor_moved || !ci.scroll_anchor_valid) {
 		msg_h := 1
 		for ri := cursor_row + 1; ri < len(disp_rows); ri += 1 {
 			if disp_rows[ri].msg_idx != disp_rows[cursor_row].msg_idx {break}
@@ -485,10 +518,29 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 		}
 		scroll_ensure_visible(&sv, cursor_row, msg_h, 3)
 	}
-	max_off := max(len(disp_rows) - msg_rows, 0)
 	if sv.offset > max_off {sv.offset = max_off}
 	if sv.offset < 0 {sv.offset = 0}
 	ci.msg_scroll = sv.offset
+
+	// Record scroll state for the next frame.
+	ci.prev_cursor_id = ci.msg_cursor_id
+	ci.scroll_at_bottom = ci.msg_scroll == max_off
+	ci.scroll_anchor_valid = false
+	if !ci.scroll_at_bottom {
+		top_row := ci.msg_scroll
+		if top_row >= 0 && top_row < len(disp_rows) {
+			midx := disp_rows[top_row].msg_idx
+			if midx >= 0 && midx < len(ci.messages) {
+				ci.scroll_anchor_id = ci.messages[midx].id
+				dy := 0
+				for rr := top_row - 1; rr >= 0 && disp_rows[rr].msg_idx == midx; rr -= 1 {
+					dy += 1
+				}
+				ci.scroll_anchor_dy = dy
+				ci.scroll_anchor_valid = true
+			}
+		}
+	}
 
 	scroll_begin(&sv, msg_rows, .Bottom)
 	if len(disp_rows) < msg_rows {

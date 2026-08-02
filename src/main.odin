@@ -149,6 +149,7 @@ MAX_VIEWPORT_SIZE :: 500
 
 UserInfo :: struct {
 	id:           i64,
+	username:     string,
 	display_name: string,
 	online:       bool,
 	last_seen:    i64,
@@ -173,12 +174,15 @@ App :: struct {
 	input_box:              InputBox,
 	input_box_width:        int,
 	status_buf:             strings.Builder,
+	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
 	chat_sel:               int,
 	chat_scroll:            int,
 	active_idx:             int,
 	active_chat:            i64,
 	users:                  map[i64]UserInfo,
+	my_user_id:             i64,
+	my_username:            string,
 	sticker_planes:         [dynamic]^nc.Plane,
 	editor:                 Editor,
 	modal:                  Modal,
@@ -300,6 +304,7 @@ main :: proc() {
 	input_box_init(&app.input_box)
 	app.ui.measure_text_proc = measure_tui_text
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
+	strings.builder_init_len_cap(&app.title_buf, 0, 128)
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
 
@@ -319,6 +324,7 @@ main :: proc() {
 		for token, _ in app.pending_single_replies do delete(token)
 		delete(app.pending_single_replies)
 		strings.builder_destroy(&app.status_buf)
+		strings.builder_destroy(&app.title_buf)
 		strings.builder_destroy(&app.auth.info_buf)
 		strings.builder_destroy(&app.auth.prompt_buf)
 		delete(app.input_box.text)
@@ -580,9 +586,20 @@ draw :: proc(app: ^App) {
 	} else {
 		// Header row
 		if tui.begin_box(&app.ui, "header", .Horizontal, tui.fixed_h(1)) {
-			if tui.begin_box(&app.ui, "header_title", .Horizontal, tui.fixed_w(10)) {
+			if tui.begin_box(&app.ui, "header_title", .Horizontal, tui.fill()) {
 				node := tui.current_node(&app.ui)
-				node.style.text = "StoGram"
+				strings.builder_reset(&app.title_buf)
+				if app.my_username != "" {
+					strings.write_string(&app.title_buf, app.my_username)
+					strings.write_string(&app.title_buf, "@stogram")
+				} else {
+					strings.write_string(&app.title_buf, "StoGram")
+				}
+				if app.active_idx >= 0 {
+					strings.write_string(&app.title_buf, ":")
+					strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
+				}
+				node.style.text = strings.to_string(app.title_buf)
 				node.style.text_style = {.Bold}
 				node.style.fg = app.theme.accent
 				tui.end_box(&app.ui)

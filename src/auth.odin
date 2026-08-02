@@ -80,6 +80,8 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		req := tdlib.get_chats(50)
 		tdlib.send(app.td, req)
 
+		tdlib.send(app.td, tdlib.get_me("getMe"))
+
 	case .Closed:
 		app.auth.step = .Closing
 		write_sb(&app.status_buf, "Connection closed")

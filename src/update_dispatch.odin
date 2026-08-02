@@ -7,12 +7,37 @@ import "core:strings"
 
 import "tdlib"
 
+cache_my_user :: proc(app: ^App, user_obj: json.Object) {
+	uid, _ := tdlib.get_int(user_obj, "id")
+	if uid == 0 do return
+	app.my_user_id = uid
+
+	delete(app.my_username)
+	if username, ok := tdlib.get_string(user_obj, "username"); ok && username != "" {
+		app.my_username = strings.clone(username)
+		return
+	}
+
+	fn, _ := tdlib.get_string(user_obj, "first_name")
+	ln, _ := tdlib.get_string(user_obj, "last_name")
+	dn := fn
+	if ln != "" {
+		if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
+	}
+	if dn == "" {dn = fmt.tprintf("User%d", uid)}
+	app.my_username = strings.clone(dn)
+}
+
 handle_update :: proc(app: ^App, obj: json.Object) {
 	capture_frame(app, obj)
 	// History results are correlated through TDLib's application-defined @extra.
 	// This must happen before generic update/error handling because several history
 	// requests can be in flight at once.
 	if token, ok := tdlib.get_string(obj, "@extra"); ok {
+		if token == "getMe" {
+			cache_my_user(app, obj)
+			return
+		}
 		if request, pending := app.pending_history[token]; pending {
 			_, _ = delete_key(&app.pending_history, token)
 			delete(request.token)
@@ -234,6 +259,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		if !ok do return
 		uid, _ := tdlib.get_int(user_obj, "id")
 		if uid == 0 do return
+		username, _ := tdlib.get_string(user_obj, "username")
 		fn, _ := tdlib.get_string(user_obj, "first_name")
 		ln, _ := tdlib.get_string(user_obj, "last_name")
 		dn := fn
@@ -258,9 +284,13 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 		app.users[uid] = UserInfo {
 			id           = uid,
+			username     = username,
 			display_name = strings.clone(dn),
 			online       = online,
 			last_seen    = last_seen,
+		}
+		if uid == app.my_user_id {
+			cache_my_user(app, user_obj)
 		}
 		log.infof("Cached user %d: %s", uid, dn)
 

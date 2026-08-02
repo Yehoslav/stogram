@@ -183,6 +183,15 @@ get_user :: proc(user_id: i64) -> GetUser {
 	return GetUser{type_ = "getUser", user_id = user_id}
 }
 
+GetMe :: struct {
+	type_: string `json:"@type"`,
+	extra: string `json:"@extra"`,
+}
+
+get_me :: proc(extra: string = "") -> GetMe {
+	return GetMe{type_ = "getMe", extra = extra}
+}
+
 open_chat :: proc(chat_id: i64) -> OpenChat {
 	return OpenChat{type_ = "openChat", chat_id = chat_id}
 }

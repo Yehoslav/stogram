@@ -256,6 +256,8 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - **Layout system refactor**: replaced `FrameLayout` (4 hardcoded fields + string-keyed map) with enum-indexed `LayoutBuilder` (`Pane_ID` enum, `Fixed`/`Fill`/`Measured` size kinds, `Floating_Node` for overlays). Messages pane split into 3 sub-panes (`Msg_Header`, `Msg_Content`, `Msg_Input`). ChatInfo split into 2 sub-panes (`Chat_Info_Top`, `Chat_Info_Bottom`). Modal uses centered floating node. `draw_messages` takes 3 rects instead of 1. `input_box_measure` callback for dynamic sizing. Builder persists on `app.layout` — no alloc/free per frame.
 - **Structured theme-based color system**: `style.odin` defines `UI_Color` (r,g,b,a,mode), `UI_Style` (fg,bg,text_style), `UI_Theme` (40+ semantic color slots). `stoogram_theme` constant maps all slots to current RGB values. Helper procs `apply_fg`/`apply_bg` take `^nc.Plane, UI_Color`. All draw procs migrated from old `CYAN`/`GRAY_DIM` constants to `app.theme.accent`/`app.theme.text_dim` etc. `input_box_draw` signature changed to `(app, box, r, avail_w)`.
 - **Clay-like immediate-mode TUI layout system**: standalone `tui_layout` package with 3-phase pipeline. `types.odin` defines `UI_ID` (hash-based), `Rect`, `Pane_Size`, `Render_Command` (Text/Fill_Rect/Border), `UI_Node`, `Context` (fixed arrays, no heap alloc). `id.odin` generates stable FNV-1a IDs from seed strings. `builder.odin` provides immediate-mode API: `begin_frame`/`begin_box`/`end_box`/`leaf`/`floating`/`emit_text`/`emit_fill`/`emit_border`. `solver.odin` does 2-pass recursive layout with fill distribution. `scissor.odin` provides scissor stack & command clipping. `notcurses/render.odin` rasterizes clipped commands to ncplane. Hybrid integration: simple components emit render commands, complex ones (messages, input) draw directly with resolved rects.
+- **History loading reworked to rely on TDLib's own DB caching** (Telegram X pattern — no hand-rolled pagination): `getChatHistory` gains `only_local` param; `preview_chat` loads local-first (50), retries network from 0 on empty, marks `bot_loaded` on empty network page, chains `.Older` fill on short initial pages; scroll-triggered `.Older`/`.Newer` at viewport edges. Key insight: `GetChatHistoryRequest` uses `set_tries(4)` and TDLib asynchronously loads DB history ("Receive N history messages from database"), so repeated same-`from_message_id` requests drain the preload into results.
+- **Critical gotcha — `from_message_id` must be a real loaded message ID**: telegram message IDs are non-consecutive, so `oldest - 1` / `newest + 1` are invalid IDs → 400 "Invalid value of parameter from_message_id specified". All `.Older`/`.Newer`/`.Initial`-fill calls pass the actual oldest/newest loaded message ID (`.Newer` also keeps `-30,31` offset/limit per Telegram X: `GetChatHistory(bottomMsgId=newestLoadedId, offset=-30, limit=31)`).
 
 ### In Progress
 - (none)
@@ -266,6 +268,5 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 ## Next Steps
 1. More content types (photo, voice captions)
 2. Vim-like key mode system (normal/insert/visual/command)
-3. Load more on scroll – paginate older messages when `k` reaches oldest loaded
-4. Animated sticker formats (TGS Lottie, WebM)
-5. Lua/Umka configuration (post-prototype)
+3. Animated sticker formats (TGS Lottie, WebM)
+4. Lua/Umka configuration (post-prototype)

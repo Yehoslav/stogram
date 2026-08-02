@@ -59,7 +59,7 @@ viewport_append :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 }
 
 // viewport_replace replaces the entire viewport with new messages.
-// Used for jumps (AroundReply, ReplyPrefetch) and initial load.
+// Used for jumps (AroundReply) and initial load.
 viewport_replace :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 	for &m in ci.messages {destroy_message(&m)}
 	delete(ci.messages)

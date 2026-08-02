@@ -109,6 +109,15 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		if cursor_idx > 0 {
 			ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
 			mark_cursor_seen(app, ci)
+			// Scroll toward newer — load more if near the newest loaded message.
+			// Requesting from (newest + 1) with a negative offset makes TDLib
+			// resolve newer messages from its DB/server; it returns an empty
+			// page once the true end of history is reached.
+			if cursor_idx - 1 == 0 &&
+			   !ci.bot_loaded &&
+			   !history_request_pending(app, ci.id, .Newer) {
+				send_history_request(app, ci.id, 31, ci.messages[0].id, -30, .Newer)
+			}
 		}
 		return true
 	case 'k', nc.NCKEY_UP:
@@ -116,7 +125,9 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		if cursor_idx < len(ci.messages) - 1 {
 			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
 			mark_cursor_seen(app, ci)
-			// Scroll toward older — load more if near bottom of viewport
+			// Scroll toward older — load more if near bottom of viewport.
+			// Requesting from (oldest - 1) creates a cache gap that TDLib
+			// resolves from its message DB / the server.
 			if cursor_idx + 1 == len(ci.messages) - 1 &&
 			   !ci.top_loaded &&
 			   !history_request_pending(app, ci.id, .Older) {

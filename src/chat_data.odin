@@ -13,7 +13,6 @@ HistoryMode :: enum {
 	Older,
 	Newer,
 	AroundReply,
-	ReplyPrefetch,
 }
 
 HistoryRequest :: struct {
@@ -365,33 +364,23 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 	case .Initial:
 		viewport_replace(ci, new_msgs[:])
 		if len(new_msgs) == 0 && request.only_local {
-			// Local cache empty — retry from network
+			// Nothing cached locally — let TDLib load from its DB/server.
 			log.infof("History local-only empty, retrying from network chat=%d", chat_id)
 			send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = false)
-		} else if len(new_msgs) < 50 && request.only_local {
-			// Partial local result — fetch more from network
-			log.infof(
-				"History local-only partial (%d < 50), fetching more chat=%d",
-				len(new_msgs),
-				chat_id,
-			)
-			send_history_request(
-				app,
-				ci.id,
-				50 - i32(len(new_msgs)),
-				0,
-				0,
-				.Initial,
-				only_local = false,
-			)
-		} else if len(new_msgs) < 50 {
-			// Network returned fewer than limit — we have everything
+		} else if len(new_msgs) == 0 {
 			ci.bot_loaded = true
 		} else {
-			// Full page — chain an older load
+			// A from-the-end result includes the chat's latest message, so new
+			// messages can stream in via updateNewMessage from here on.
 			ci.bot_loaded = true
-			oldest := slice.last(ci.messages[:])
-			send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
+			// If the page is short, fill the window. Requesting from
+			// (oldest - 1) creates a cache gap that TDLib resolves from its
+			// own message database and/or the server.
+			if len(new_msgs) < 50 {
+				log.infof("History partial (%d < 50), filling from oldest-1 chat=%d", len(new_msgs), chat_id)
+				oldest := slice.last(ci.messages[:])
+				send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
+			}
 		}
 	case .Older:
 		viewport_append(ci, new_msgs[:])
@@ -407,8 +396,10 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		   !history_request_pending(app, ci.id, .Newer) {
 			ci.bot_loaded = true
 		}
-	case .AroundReply, .ReplyPrefetch:
+	case .AroundReply:
 		viewport_replace(ci, new_msgs[:])
+		// A jump into mid-history means newer messages may be missing.
+		ci.bot_loaded = false
 		if request.target_id != 0 {
 			ci.msg_cursor_id = request.target_id
 		}

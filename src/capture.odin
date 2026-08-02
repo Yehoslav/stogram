@@ -180,8 +180,6 @@ history_mode_string :: proc(mode: HistoryMode) -> string {
 		return "Newer"
 	case .AroundReply:
 		return "AroundReply"
-	case .ReplyPrefetch:
-		return "ReplyPrefetch"
 	}
 	return "Unknown"
 }

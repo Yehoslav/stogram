@@ -611,12 +611,17 @@ msg_content_overlays :: proc(app: ^App) {
 	msgs := ci.messages
 	rows := app.msg_disp_rows
 
+	// Rows are Bottom-aligned when content is shorter than the viewport: the
+	// solver pushes them down by scroll_base (mirror of content_h; rows are one
+	// leaf each). The visible window is [offset - base, offset - base + viewport).
+	base := max(r.h - len(rows), 0)
 	offset := ci.msg_scroll
-	vis_end := min(offset + r.h, len(rows))
-	for ri in offset ..< vis_end {
-		if ri < 0 {continue}
+	top := offset - base
+	if top < 0 {top = 0}
+	vis_end := min(top + r.h, len(rows))
+	for ri in top ..< vis_end {
 		row := rows[ri]
-		ty := r.y + ri - offset
+		ty := r.y + base + ri - offset
 
 		if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
 			edit_x := r.x + avail_w - 2
@@ -635,7 +640,12 @@ msg_content_overlays :: proc(app: ^App) {
 
 		if row.sticker == 1 && row.msg_idx >= 0 {
 			msg := &msgs[row.msg_idx]
-			if msg.file_local_path != "" && ty + NCSTICKER_ROWS <= r.y + r.h {
+			// Only draw the graphic when the sticker is fully inside the
+			// viewport — a partially-scrolled sticker would paint over the
+			// header or bleed off the pane (graphics planes aren't clipped).
+			if msg.file_local_path != "" &&
+			   ty >= r.y &&
+			   ty + NCSTICKER_ROWS <= r.y + r.h {
 				tui.emit_graphic(
 					&app.ui,
 					{r.x + 3, ty, content_w, NCSTICKER_ROWS},

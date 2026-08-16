@@ -515,6 +515,11 @@ msg_content_content :: proc(app: ^App) {
 			msg_h += 1
 		}
 		ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, cursor_row, msg_h, msg_rows, 3)
+		// ensure_visible can push offset above max_off when the cursor sits
+		// within `margin` rows of the bottom. Clamp so the overlay and the tree
+		// agree on the viewport offset (and scroll_at_bottom records correctly).
+		if ci.msg_scroll > max_off {ci.msg_scroll = max_off}
+		if ci.msg_scroll < 0 {ci.msg_scroll = 0}
 	}
 
 	// Record scroll state for the next frame.
@@ -615,7 +620,10 @@ msg_content_overlays :: proc(app: ^App) {
 	// solver pushes them down by scroll_base (mirror of content_h; rows are one
 	// leaf each). The visible window is [offset - base, offset - base + viewport).
 	base := max(r.h - len(rows), 0)
-	offset := ci.msg_scroll
+	// The solver clamps the container's scroll_offset to [0, content - viewport];
+	// use the same clamp here so overlay y matches the tree-emitted rows even if
+	// ci.msg_scroll briefly exceeds max_off (see msg_content_content).
+	offset := clamp(ci.msg_scroll, 0, max(len(rows) - r.h, 0))
 	top := offset - base
 	if top < 0 {top = 0}
 	vis_end := min(top + r.h, len(rows))

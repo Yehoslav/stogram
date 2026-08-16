@@ -54,7 +54,14 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 	return false
 }
 
-chat_list_emit :: proc(app: ^App) {
+// chat_list_content re-enters the chats scroll container (pass B) and appends
+// one row per chat. The selected row gets a highlight bg; the online dot keeps
+// its own color via a dedicated leaf.
+chat_list_content :: proc(app: ^App) {
+	id := tui.begin_scroll(&app.ui, {"body", "chats"})
+	if id == 0 {return}
+	defer tui.end_scroll(&app.ui)
+
 	r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
 	if r.w == 0 {return}
 
@@ -63,14 +70,11 @@ chat_list_emit :: proc(app: ^App) {
 
 	if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
 
-	// separator along right edge
-	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
-	tui.emit_fill(&app.ui, {r.x + r.w - 1, r.y, 1, r.h}, border_col, {}, '│')
-
 	if count == 0 {
-		tui.emit_putstr(
+		tui.text(
 			&app.ui,
-			{r.x + 2, r.y + 1, r.w, 1},
+			"no_chats",
+			tui.fixed_h(1),
 			"No chats",
 			app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
 			{},
@@ -79,53 +83,64 @@ chat_list_emit :: proc(app: ^App) {
 	}
 	if app.chat_sel >= count {app.chat_sel = count - 1}
 
-	sv: ScrollView
-	sv.offset = app.chat_scroll
-	sv.avail_height = r.h
-	scroll_ensure_visible(&sv, app.chat_sel, 1, 0)
-	scroll_begin(&sv, r.h)
+	app.chat_scroll = tui.scroll_ensure_visible(app.chat_scroll, app.chat_sel, 1, r.h, 0)
+	tui.set_scroll(&app.ui, id, app.chat_scroll)
 
 	now := time.to_unix_seconds(time.now())
 	max_w := r.w - 4
 	for i in 0 ..< count {
-		y := scroll_item(&sv, 1)
-		if y < 0 do continue
-		ty := r.y + y
 		ti := chats[i].title
+		ti = grapheme_truncate(ti, max_w)
 
 		// Online dot for private chats
-		online_char := " "
-		online_color := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
+		dot := " "
+		dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
 		if chats[i].user_id > 0 {
 			if user, ok := app.users[chats[i].user_id]; ok {
 				if user.online {
-					online_color = app.theme.online_green
-					online_char = "●"
+					dot_col = app.theme.online_green
+					dot = "●"
 				} else if user.last_seen == -1 ||
 				   (user.last_seen > 0 && now - user.last_seen <= 900) {
-					online_color = app.theme.online_yellow
-					online_char = "●"
+					dot_col = app.theme.online_yellow
+					dot = "●"
 				}
 			}
 		}
-		tui.emit_putstr(&app.ui, {r.x, ty, r.w, 1}, online_char, online_color, {})
 
-		ti = grapheme_truncate(ti, max_w)
-
-		title_x := r.x + 2
-		if i == app.chat_sel {
-			tui.emit_fill(&app.ui, {title_x, ty, max_w, 1}, {}, app.theme.chat_selected_bg)
-			tui.emit_putstr(&app.ui, {title_x, ty, max_w, 1}, ti, app.theme.text_primary, {})
-		} else {
-			tui.emit_putstr(
-				&app.ui,
-				{title_x, ty, max_w, 1},
-				ti,
-				app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-				{},
-			)
+		row_seed := fmt.tprintf("chat_%d", i)
+		if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
+			tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
+			if i == app.chat_sel {
+				tui.text(
+					&app.ui,
+					"title",
+					tui.fixed_w(max_w),
+					ti,
+					app.theme.text_primary,
+					app.theme.chat_selected_bg,
+				)
+			} else {
+				tui.text(
+					&app.ui,
+					"title",
+					tui.fixed_w(max_w),
+					ti,
+					app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+					{},
+				)
+			}
+			tui.end_box(&app.ui)
 		}
 	}
-	scroll_end(&sv)
-	app.chat_scroll = sv.offset
+}
+
+// chat_list_overlay draws the right-edge separator after tree emission so row
+// backgrounds never paint over it.
+chat_list_overlay :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
+	if r.w == 0 {return}
+
+	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
+	tui.emit_fill(&app.ui, {r.x + r.w - 1, r.y, 1, r.h}, border_col, {}, '│')
 }

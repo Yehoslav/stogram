@@ -42,7 +42,7 @@ build_notifications :: proc(app: ^App, cols: int) {
 
 		id := fmt.tprintf("notif_%d", i)
 		tui.floating(&app.ui, id, .Top_Right, w, 1, 0, y - 1)
-		node := &app.ui.nodes[app.ui.node_count - 1]
+		node := &app.ui.nodes[len(app.ui.nodes) - 1]
 		node.style.text = txt
 		node.style.fg = app.theme.status_accent
 		node.style.bg = app.theme.bg_elevated

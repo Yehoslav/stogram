@@ -203,9 +203,9 @@ build_display_rows :: proc(
 	app: ^App,
 	ci: ^ChatInfo,
 	content_w: int,
-) -> (
-	disp_rows: #soa[dynamic]DisplayRow,
+	disp_rows: ^#soa[dynamic]DisplayRow,
 ) {
+	clear(disp_rows)
 	msgs := ci.messages
 	count := len(msgs)
 	if count == 0 {return}
@@ -238,7 +238,7 @@ build_display_rows :: proc(
 
 
 			append(
-				&disp_rows,
+				disp_rows,
 				DisplayRow {
 					text = header_text,
 					curs = midx == cursor_idx,
@@ -267,7 +267,7 @@ build_display_rows :: proc(
 			}
 			if reply_snippet == "" {reply_snippet = "Unknown message"}
 			append(
-				&disp_rows,
+				disp_rows,
 				DisplayRow {
 					text = fmt.tprintf("│  ↱%s: %s", reply_who, reply_snippet),
 					curs = midx == cursor_idx,
@@ -289,7 +289,7 @@ build_display_rows :: proc(
 					if is_last {prefix = "   "} else {prefix = "│  "}
 				}
 				append(
-					&disp_rows,
+					disp_rows,
 					DisplayRow {
 						text = fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
 						curs = midx == cursor_idx,
@@ -338,7 +338,7 @@ build_display_rows :: proc(
 				}
 
 				append(
-					&disp_rows,
+					disp_rows,
 					DisplayRow {
 						text = fmt.tprintf("%s%s", prefix, wrapped[wi]),
 						curs = midx == cursor_idx,
@@ -388,6 +388,8 @@ build_messages :: proc(app: ^App) {
 	if app.active_idx < 0 {
 		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
 			node := tui.current_node(&app.ui)
+			node.scroll.vertical = true
+			node.scroll.align = .Bottom
 			node.style.text = "Select a chat"
 			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
@@ -398,9 +400,11 @@ build_messages :: proc(app: ^App) {
 	}
 
 	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
+		node := tui.current_node(&app.ui)
+		node.scroll.vertical = true
+		node.scroll.align = .Bottom
 		ci := &app.chats[app.active_idx]
 		if len(ci.messages) == 0 {
-			node := tui.current_node(&app.ui)
 			node.style.text = "No messages"
 			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
@@ -433,15 +437,14 @@ build_messages :: proc(app: ^App) {
 					tui.end_box(&app.ui)
 				}
 			}
-			// Input text
+			// Input text — scroll container sized by its wrapped lines
 			if tui.begin_box(
 				&app.ui,
 				"input_text",
 				.Vertical,
 				tui.fit_text(MAX_INPUT_VISIBLE_LINES),
 			) {
-				node := tui.current_node(&app.ui)
-				node.style.text = input_box_text(&app.input_box)
+				input_box_content(app)
 				tui.end_box(&app.ui)
 			}
 			tui.end_box(&app.ui)
@@ -449,7 +452,12 @@ build_messages :: proc(app: ^App) {
 	}
 }
 
-msg_content_emit :: proc(app: ^App) {
+// msg_content_content re-enters the msg_content scroll container (pass B),
+// computes the scroll offset from the previous frame's anchor state, and
+// appends one fixed-height leaf per display row. Row positions are fully
+// determined by the container rect + scroll offset, so overlays can recompute
+// them directly.
+msg_content_content :: proc(app: ^App) {
 	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_content"})
 	if r.w == 0 {return}
 	if app.active_idx < 0 {return}
@@ -457,7 +465,7 @@ msg_content_emit :: proc(app: ^App) {
 	msg_x := r.x
 	avail_w := r.w
 	msg_rows := r.h
-	if avail_w < 10 do return
+	if avail_w < 10 {return}
 
 	ci := &app.chats[app.active_idx]
 	msgs := ci.messages
@@ -466,8 +474,8 @@ msg_content_emit :: proc(app: ^App) {
 	content_w := min(avail_w - 4, 100)
 	if content_w < 1 {content_w = 1}
 
-	disp_rows := build_display_rows(app, ci, content_w)
-	defer delete(disp_rows)
+	disp_rows := &app.msg_disp_rows
+	build_display_rows(app, ci, content_w, disp_rows)
 	if len(disp_rows) == 0 {return}
 
 	max_off := max(len(disp_rows) - msg_rows, 0)
@@ -475,8 +483,6 @@ msg_content_emit :: proc(app: ^App) {
 	// Recompute the scroll offset from the previous frame's state so that
 	// newly loaded messages don't yank the viewport. The state is recorded at
 	// the end of this proc.
-	sv: ScrollView
-	sv.avail_height = msg_rows
 	if ci.scroll_at_bottom {
 		// Was viewing the newest messages — stick to the bottom so incoming
 		// messages keep the view following.
@@ -485,14 +491,13 @@ msg_content_emit :: proc(app: ^App) {
 		// Was scrolled into history — re-anchor the previously visible top row
 		// so newly loaded messages push content away instead of yanking the
 		// viewport (this covers the top of history too).
-		if ar := anchor_row_for(ci.scroll_anchor_id, ci, disp_rows); ar >= 0 {
+		if ar := anchor_row_for(ci.scroll_anchor_id, ci, disp_rows^); ar >= 0 {
 			ci.msg_scroll = ar + ci.scroll_anchor_dy
 		}
 	}
 	if ci.msg_scroll < 0 || ci.msg_scroll > max_off {
 		ci.msg_scroll = max_off
 	}
-	sv.offset = ci.msg_scroll
 
 	cursor_idx := get_cursor_idx(ci)
 	cursor_row := -1
@@ -509,11 +514,8 @@ msg_content_emit :: proc(app: ^App) {
 			if disp_rows[ri].msg_idx != disp_rows[cursor_row].msg_idx {break}
 			msg_h += 1
 		}
-		scroll_ensure_visible(&sv, cursor_row, msg_h, 3)
+		ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, cursor_row, msg_h, msg_rows, 3)
 	}
-	if sv.offset > max_off {sv.offset = max_off}
-	if sv.offset < 0 {sv.offset = 0}
-	ci.msg_scroll = sv.offset
 
 	// Record scroll state for the next frame.
 	ci.prev_cursor_id = ci.msg_cursor_id
@@ -535,84 +537,111 @@ msg_content_emit :: proc(app: ^App) {
 		}
 	}
 
-	scroll_begin(&sv, msg_rows, .Bottom)
-	if len(disp_rows) < msg_rows {
-		sv.base_y = msg_rows - len(disp_rows)
-	}
+	// Re-enter the container, clear any placeholder text, append rows.
+	id := tui.begin_scroll(&app.ui, {"body", "messages", "msg_content"})
+	if id == 0 {return}
+	defer tui.end_scroll(&app.ui)
+
+	tui.current_node(&app.ui).style.text = ""
+	tui.set_scroll(&app.ui, id, ci.msg_scroll)
 
 	for ri in 0 ..< len(disp_rows) {
-		if y := scroll_item(&sv, 1); y >= 0 {
-			row := disp_rows[ri]
-			ty := y + r.y
-			txt := row.text
+		row := disp_rows[ri]
+		txt := row.text
 
-			clipped := txt
-			if avail_w >= 1 {
-				clipped = grapheme_truncate(txt, avail_w)
-			}
+		clipped := txt
+		if avail_w >= 1 {
+			clipped = grapheme_truncate(txt, avail_w)
+		}
 
-			fg := app.theme.in_text
-			if row.reply {
-				if row.mine {
-					fg = app.theme.out_reply
-				} else {
-					fg = app.theme.in_reply
-				}
-			} else if row.forwarded {
-				fg = app.theme.forwarded_text
-			} else if row.head {
-				if row.mine {
-					fg = app.theme.out_name
-				} else {
-					fg = app.theme.in_name
-				}
+		fg := app.theme.in_text
+		if row.reply {
+			if row.mine {
+				fg = app.theme.out_reply
 			} else {
-				if row.mine {
-					fg = app.theme.out_text
-				} else {
-					fg = app.theme.in_text
-				}
-				if app.focus != .Messages {
-					fg = app.theme.text_dim
-				}
+				fg = app.theme.in_reply
 			}
-			if row.msg_idx >= 0 && msgs[row.msg_idx].pending {
+		} else if row.forwarded {
+			fg = app.theme.forwarded_text
+		} else if row.head {
+			if row.mine {
+				fg = app.theme.out_name
+			} else {
+				fg = app.theme.in_name
+			}
+		} else {
+			if row.mine {
+				fg = app.theme.out_text
+			} else {
+				fg = app.theme.in_text
+			}
+			if app.focus != .Messages {
 				fg = app.theme.text_dim
 			}
+		}
+		if row.msg_idx >= 0 && msgs[row.msg_idx].pending {
+			fg = app.theme.text_dim
+		}
 
-			if row.curs {
-				tui.emit_fill(&app.ui, {msg_x, ty, avail_w, 1}, {}, app.theme.cursor_bg)
+		bg := UI_Color{}
+		if row.curs {
+			bg = app.theme.cursor_bg
+		}
+
+		row_seed := fmt.tprintf("row_%d", ri)
+		tui.text(&app.ui, row_seed, tui.fixed_h(1), clipped, fg, bg)
+	}
+}
+
+// msg_content_overlays draws per-row status marks (edited/seen) and sticker
+// graphics on top of the tree-emitted rows. Row y positions are recomputed
+// directly from the container rect and scroll offset.
+msg_content_overlays :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_content"})
+	if r.w == 0 {return}
+	if app.active_idx < 0 {return}
+	defer clear(&app.msg_disp_rows)
+
+	avail_w := r.w
+	if avail_w < 10 {return}
+	content_w := min(avail_w - 4, 100)
+	if content_w < 1 {content_w = 1}
+
+	ci := &app.chats[app.active_idx]
+	msgs := ci.messages
+	rows := app.msg_disp_rows
+
+	offset := ci.msg_scroll
+	vis_end := min(offset + r.h, len(rows))
+	for ri in offset ..< vis_end {
+		if ri < 0 {continue}
+		row := rows[ri]
+		ty := r.y + ri - offset
+
+		if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
+			edit_x := r.x + avail_w - 2
+			seen_x := r.x + avail_w - 1
+			if len(row.edited_mark) > 0 {
+				tui.emit_putstr(&app.ui, {edit_x, ty, 1, 1}, row.edited_mark, app.theme.edited_text, {})
 			}
-			tui.emit_putstr(&app.ui, {msg_x, ty, avail_w, 1}, clipped, fg, {})
-
-			if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
-				edit_x := msg_x + avail_w - 2
-				seen_x := msg_x + avail_w - 1
-				if len(row.edited_mark) > 0 {
-					tui.emit_putstr(&app.ui, {edit_x, ty, 1, 1}, row.edited_mark, app.theme.edited_text, {})
+			if len(row.seen_mark) > 0 {
+				mark_col := app.theme.unread_dot
+				if row.seen_mark == "○" {
+					mark_col = app.theme.status_read
 				}
-				if len(row.seen_mark) > 0 {
-					mark_col := app.theme.unread_dot
-					if row.seen_mark == "○" {
-						mark_col = app.theme.status_read
-					}
-					tui.emit_putstr(&app.ui, {seen_x, ty, 1, 1}, row.seen_mark, mark_col, {})
-				}
+				tui.emit_putstr(&app.ui, {seen_x, ty, 1, 1}, row.seen_mark, mark_col, {})
 			}
+		}
 
-			if row.sticker == 1 && row.msg_idx >= 0 {
-				msg := &msgs[row.msg_idx]
-				if msg.file_local_path != "" && ty + NCSTICKER_ROWS <= r.y + r.h {
-					tui.emit_graphic(
-						&app.ui,
-						{msg_x + 3, ty, content_w, NCSTICKER_ROWS},
-						msg.file_local_path,
-					)
-				}
+		if row.sticker == 1 && row.msg_idx >= 0 {
+			msg := &msgs[row.msg_idx]
+			if msg.file_local_path != "" && ty + NCSTICKER_ROWS <= r.y + r.h {
+				tui.emit_graphic(
+					&app.ui,
+					{r.x + 3, ty, content_w, NCSTICKER_ROWS},
+					msg.file_local_path,
+				)
 			}
 		}
 	}
-
-	scroll_end(&sv)
-	scroll_render(&sv)
 }

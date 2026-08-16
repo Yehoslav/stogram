@@ -15,7 +15,7 @@ ui_id :: proc(seed: string, parent: UI_ID) -> UI_ID {
 }
 
 ui_id_index :: proc(ctx: ^Context, id: UI_ID) -> int {
-	for i in 0 ..< ctx.node_count {
+	for i in 0 ..< len(ctx.nodes) {
 		if ctx.nodes[i].id == id {
 			return i
 		}

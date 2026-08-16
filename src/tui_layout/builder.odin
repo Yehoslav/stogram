@@ -5,32 +5,35 @@ import "core:fmt"
 import nc "../notcurses"
 
 init :: proc(ctx: ^Context) {
-	ctx.node_count = 0
+	clear(&ctx.nodes)
 	ctx.stack_top = 0
 	ctx.scissor.count = 0
 	ctx.command_count = 0
 	ctx.graphic_plane_count = 0
 }
 
+destroy :: proc(ctx: ^Context) {
+	delete(ctx.nodes)
+	ctx.nodes = nil
+}
+
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
-	ctx.node_count = 0
+	clear(&ctx.nodes)
 	ctx.stack_top = 0
 	ctx.scissor.count = 0
 	ctx.root_rect = screen_rect
 	ctx.command_count = 0
 	ctx.graphic_plane_count = 0
 
-	idx := ctx.node_count
-	ctx.nodes[idx] = UI_Node {
+	append(&ctx.nodes, UI_Node {
 		id           = ui_id("root", UI_ID(0)),
 		is_group     = true,
 		group_axis   = .Vertical,
 		parent       = -1,
 		first_child  = -1,
 		next_sibling = -1,
-	}
-	ctx.node_count += 1
-	ctx.stack[ctx.stack_top] = idx
+	})
+	ctx.stack[ctx.stack_top] = 0
 	ctx.stack_top += 1
 }
 
@@ -51,11 +54,8 @@ destroy_graphic_planes :: proc(ctx: ^Context) {
 
 @(private)
 push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pane_Size) -> int {
-	if ctx.node_count >= MAX_NODES {
-		return -1
-	}
-	idx := ctx.node_count
-	ctx.nodes[idx] = UI_Node {
+	idx := len(ctx.nodes)
+	append(&ctx.nodes, UI_Node {
 		id           = id,
 		is_group     = is_group,
 		group_axis   = axis,
@@ -63,8 +63,7 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 		parent       = -1,
 		first_child  = -1,
 		next_sibling = -1,
-	}
-	ctx.node_count += 1
+	})
 
 	if ctx.stack_top > 0 {
 		parent_idx := ctx.stack[ctx.stack_top - 1]
@@ -112,7 +111,6 @@ leaf :: proc(ctx: ^Context, seed: string, size: Pane_Size) -> UI_ID {
 	push_node(ctx, id, false, .Horizontal, size)
 	return id
 }
-
 text :: proc(
 	ctx: ^Context,
 	seed: string,
@@ -123,7 +121,7 @@ text :: proc(
 	text_style := Text_Style{},
 ) -> UI_ID {
 	id := leaf(ctx, seed, size)
-	node := &ctx.nodes[ctx.node_count - 1]
+	node := &ctx.nodes[len(ctx.nodes) - 1]
 	node.style.text = content
 	node.style.fg = fg
 	node.style.bg = bg
@@ -140,10 +138,8 @@ floating :: proc(
 	offset_y := 0,
 ) -> UI_ID {
 	id := ui_id(seed, UI_ID(0))
-	if ctx.node_count >= MAX_NODES {return UI_ID(0)}
 
-	idx := ctx.node_count
-	ctx.nodes[idx] = UI_Node {
+	append(&ctx.nodes, UI_Node {
 		id           = id,
 		is_group     = false,
 		is_floating  = true,
@@ -155,17 +151,14 @@ floating :: proc(
 		parent       = -1,
 		first_child  = -1,
 		next_sibling = -1,
-	}
-	ctx.node_count += 1
+	})
 	return id
 }
 
 begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0) {
 	id := ui_id(seed, UI_ID(0))
-	if ctx.node_count >= MAX_NODES {return}
 
-	idx := ctx.node_count
-	ctx.nodes[idx] = UI_Node {
+	append(&ctx.nodes, UI_Node {
 		id           = id,
 		is_group     = true,
 		group_axis   = .Vertical,
@@ -178,8 +171,8 @@ begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, o
 		parent       = -1,
 		first_child  = -1,
 		next_sibling = -1,
-	}
-	ctx.node_count += 1
+	})
+	idx := len(ctx.nodes) - 1
 
 	ctx.stack[ctx.stack_top] = idx
 	ctx.stack_top += 1
@@ -191,27 +184,13 @@ end_floating :: proc(ctx: ^Context) {
 	}
 }
 
-text_lines :: proc(
-	ctx: ^Context,
-	seed: string,
-	lines: []string,
-	fg := UI_Color{},
-	bg := UI_Color{},
-	text_style := Text_Style{},
-) {
-	for line, i in lines {
-		line_seed := fmt.tprintf("%s_%d", seed, i)
-		text(ctx, line_seed, fixed_h(1), line, fg, bg, text_style)
-	}
-}
-
 current_node :: proc(ctx: ^Context) -> ^UI_Node {
 	if ctx.stack_top == 0 {return nil}
 	return &ctx.nodes[ctx.stack[ctx.stack_top - 1]]
 }
 
 get_node_rect :: proc(ctx: ^Context, id: UI_ID) -> Rect {
-	for i in 0 ..< ctx.node_count {
+	for i in 0 ..< len(ctx.nodes) {
 		if ctx.nodes[i].id == id {
 			return ctx.nodes[i].calculated_rect
 		}
@@ -219,14 +198,65 @@ get_node_rect :: proc(ctx: ^Context, id: UI_ID) -> Rect {
 	return {}
 }
 
-// get_node_rect_by_path resolves a node's rect by walking the seed path from
-// the root, e.g. {"messages", "msg_content"}. Returns {} if the node is absent.
-get_node_rect_by_path :: proc(ctx: ^Context, path: []string) -> Rect {
+@(private)
+path_to_id :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	id := ui_id("root", UI_ID(0))
 	for s in path {
 		id = ui_id(s, id)
 	}
-	return get_node_rect(ctx, id)
+	return id
+}
+
+@(private)
+find_node :: proc(ctx: ^Context, id: UI_ID) -> int {
+	for i in 0 ..< len(ctx.nodes) {
+		if ctx.nodes[i].id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// get_node_rect_by_path resolves a node's rect by walking the seed path from
+// the root, e.g. {"messages", "msg_content"}. Returns {} if the node is absent.
+get_node_rect_by_path :: proc(ctx: ^Context, path: []string) -> Rect {
+	return get_node_rect(ctx, path_to_id(ctx, path))
+}
+
+// begin_scroll re-enters an existing scroll container (created in the earlier
+// build pass) by path and pushes it onto the builder stack. Subsequent leaf
+// calls append rows to it. Returns the container's id, or UI_ID(0) on failure.
+begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
+	if ctx.stack_top >= MAX_DEPTH {return UI_ID(0)}
+	id := path_to_id(ctx, path)
+	idx := find_node(ctx, id)
+	if idx < 0 {return UI_ID(0)}
+	node := &ctx.nodes[idx]
+	if !node.is_group || !node.scroll.vertical {return UI_ID(0)}
+	ctx.stack[ctx.stack_top] = idx
+	ctx.stack_top += 1
+	return id
+}
+
+// end_scroll pops the stack after begin_scroll.
+end_scroll :: proc(ctx: ^Context) {
+	end_box(ctx)
+}
+
+// set_scroll persists the viewport offset for a scroll container. The solver
+// clamps it against the content height during the next solve.
+set_scroll :: proc(ctx: ^Context, id: UI_ID, offset: int) {
+	if idx := find_node(ctx, id); idx >= 0 {
+		ctx.nodes[idx].scroll_offset = offset
+	}
+}
+
+// get_scroll returns the last clamped viewport offset for a scroll container.
+get_scroll :: proc(ctx: ^Context, id: UI_ID) -> int {
+	if idx := find_node(ctx, id); idx >= 0 {
+		return ctx.nodes[idx].scroll_offset
+	}
+	return 0
 }
 
 // ── Render command emission ──

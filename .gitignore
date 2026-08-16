@@ -6,3 +6,4 @@ result
 *.log
 *.log.old
 tdlib_data*
+ltest/ltest

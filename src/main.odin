@@ -56,7 +56,7 @@ App :: struct {
 	cached_input_width:     int,
 	cached_root_width:      int,
 	input_box:              InputBox,
-	input_box_width:        int,
+	msg_disp_rows:          #soa[dynamic]DisplayRow, // scratch between content & overlay phases
 	status_buf:             strings.Builder,
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
@@ -184,7 +184,6 @@ main :: proc() {
 			}),
 	}
 	input_box_init(&app.input_box)
-	app.ui.measure_text_proc = measure_tui_text
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
 	strings.builder_init_len_cap(&app.title_buf, 0, 128)
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
@@ -196,6 +195,8 @@ main :: proc() {
 		for &chat in &app.chats do destroy_chat(&chat)
 		delete(app.chats)
 		tui.destroy_graphic_planes(&app.ui)
+		tui.destroy(&app.ui)
+		delete(app.msg_disp_rows)
 		for _, user in app.users do delete(user.display_name)
 		delete(app.users)
 		for token, _ in app.pending_history do delete(token)
@@ -456,6 +457,7 @@ draw :: proc(app: ^App) {
 	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
 
+	// ── Pass A: static shell (+ small dynamic content: input lines) ──
 	if app.focus == .Auth {
 		build_auth(app)
 	} else {
@@ -493,6 +495,7 @@ draw :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Chat list
 			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25)) {
+				tui.current_node(&app.ui).scroll.vertical = true
 				tui.end_box(&app.ui)
 			}
 
@@ -519,30 +522,31 @@ draw :: proc(app: ^App) {
 	// Notifications
 	build_notifications(app, cols)
 
-	// Solve geometry
+	// Pass A solve: resolve the static shell, then read the rects the dynamic
+	// content builders need (content width for wrapping, viewport heights for
+	// scroll math).
 	tui.solve(&app.ui)
 
 	app.cached_root_width = cols
 	app.cached_input_width = tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input"}).w
 
-	// Clip, then emit the command list and rasterize it
+	// ── Pass B: scroll container content (chat rows, message rows) ──
+	if app.focus != .Auth {
+		chat_list_content(app)
+		msg_content_content(app)
+	}
+
+	// Final solve applies the scroll offsets; clip and emit.
+	tui.solve(&app.ui)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
-	chat_list_emit(app)
-	msg_content_emit(app)
-	input_box_emit(app)
+	msg_content_overlays(app)
+	input_box_overlay(app)
 	chat_info_emit(app)
 	auth_emit(app)
+	chat_list_overlay(app)
 	tui.emit_floating(&app.ui)
 	tui.render_commands(&app.ui, app.pl, app.ncs)
-}
-
-measure_tui_text :: proc(text: string, avail_w: int) -> (width: int, height: int) {
-	if avail_w <= 0 || len(text) == 0 {return 0, 1}
-	vis_w := string_visual_width(text)
-	width = min(vis_w, avail_w)
-	height = max(vis_w / avail_w + 1, 1)
-	return
 }
 
 chat_info_emit :: proc(app: ^App) {

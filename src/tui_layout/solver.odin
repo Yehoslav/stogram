@@ -3,11 +3,12 @@ package tui_layout
 import "core:unicode/utf8"
 
 solve :: proc(ctx: ^Context) {
-	if ctx.node_count == 0 {return}
+	if len(ctx.nodes) == 0 {return}
 
 	resolve_widths(ctx, 0, ctx.root_rect.w)
 	resolve_heights_bottom_up(ctx, 0)
 	resolve_heights_top_down(ctx, 0, ctx.root_rect.h)
+	resolve_scroll(ctx)
 	resolve_positions(ctx, 0, ctx.root_rect)
 	resolve_floating(ctx)
 }
@@ -98,13 +99,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				node.resolved_h = 1
 			}
 		case .Fit_Text:
-			if ctx.measure_text_proc != nil && len(node.style.text) > 0 {
-				_, h := ctx.measure_text_proc(node.style.text, node.resolved_w)
-				if node.size.h > 0 {h = min(h, node.size.h)}
-				node.resolved_h = max(h, 1)
-			} else {
-				node.resolved_h = 1
-			}
+			node.resolved_h = 1
 		case .Content:
 			node.resolved_h = 1
 		case .Fill:
@@ -121,28 +116,9 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 
 	if node.is_floating {return}
 
-	if node.size.kind == .Fixed {
-		if node.size.h > 0 {
-			node.resolved_h = node.size.h
-			return
-		}
-	}
-
-	if node.size.kind == .Fit_Text {
-		if ctx.measure_text_proc != nil && len(node.style.text) > 0 {
-			_, h := ctx.measure_text_proc(node.style.text, node.resolved_w)
-			if node.size.h > 0 {
-				h = min(h, node.size.h)
-			}
-			node.resolved_h = max(h, 1)
-		} else {
-			node.resolved_h = 1
-		}
-		return
-	}
-
+	// Compute content_h for all groups first; size-kind resolution below may
+	// need it (Fit_Text cap, scroll clamp).
 	axis := node.group_axis
-
 	if axis == .Vertical {
 		total := 0
 		child = node.first_child
@@ -150,7 +126,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			total += ctx.nodes[child].resolved_h
 			child = ctx.nodes[child].next_sibling
 		}
-		node.resolved_h = total
+		node.content_h = total
 	} else {
 		max_h := 0
 		child = node.first_child
@@ -158,7 +134,32 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			max_h = max(max_h, ctx.nodes[child].resolved_h)
 			child = ctx.nodes[child].next_sibling
 		}
-		node.resolved_h = max_h
+		node.content_h = max_h
+	}
+
+	switch node.size.kind {
+	case .Fixed:
+		if node.size.h > 0 {
+			node.resolved_h = node.size.h
+		} else {
+			// fixed_w only: missing axis fills the available height (top-down).
+			node.resolved_h = 0
+		}
+	case .Content:
+		node.resolved_h = node.content_h
+	case .Fit_Text:
+		// Content height capped at size.h (max_height). A scroll container
+		// sized this way shows at most max_height rows.
+		if node.size.h > 0 {
+			node.resolved_h = min(node.content_h, node.size.h)
+		} else {
+			node.resolved_h = node.content_h
+		}
+		if node.resolved_h < 1 {
+			node.resolved_h = 1
+		}
+	case .Fill:
+		node.resolved_h = 0
 	}
 }
 
@@ -248,6 +249,26 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 	}
 }
 
+// resolve_scroll clamps each scroll container's persisted offset to its valid
+// range [0, max(content_h - viewport_h, 0)] now that both are known. It also
+// computes scroll_base: when content is shorter than the viewport and the
+// container is Bottom-aligned (chat messages), rows are pushed to the bottom
+// of the viewport instead of the top.
+@(private)
+resolve_scroll :: proc(ctx: ^Context) {
+	for i in 0 ..< len(ctx.nodes) {
+		node := &ctx.nodes[i]
+		if !node.scroll.vertical {continue}
+		max_off := max(node.content_h - node.resolved_h, 0)
+		node.scroll_offset = clamp(node.scroll_offset, 0, max_off)
+		if node.scroll.align == .Bottom {
+			node.scroll_base = max(node.resolved_h - node.content_h, 0)
+		} else {
+			node.scroll_base = 0
+		}
+	}
+}
+
 @(private)
 resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
 	node := &ctx.nodes[node_idx]
@@ -258,6 +279,9 @@ resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
 	border := node.style.draw_border ? 1 : 0
 	axis := node.group_axis
 	cursor := axis == .Horizontal ? r.x + border : r.y + border
+	if node.scroll.vertical {
+		cursor += node.scroll_base - node.scroll_offset
+	}
 
 	child := node.first_child
 	for child != -1 {
@@ -276,7 +300,7 @@ resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
 
 @(private)
 resolve_floating :: proc(ctx: ^Context) {
-	for i in 0 ..< ctx.node_count {
+	for i in 0 ..< len(ctx.nodes) {
 		node := &ctx.nodes[i]
 		if !node.is_floating {continue}
 
@@ -351,7 +375,7 @@ emit_tree :: proc(ctx: ^Context) {
 }
 
 emit_floating :: proc(ctx: ^Context) {
-	for i in 0 ..< ctx.node_count {
+	for i in 0 ..< len(ctx.nodes) {
 		if ctx.nodes[i].is_floating {
 			emit_subtree(ctx, i)
 		}

@@ -87,10 +87,14 @@ fit_text :: proc(max_height := 0) -> Pane_Size {
 	return {kind = .Fit_Text, h = max_height}
 }
 
-Measure_Text_Proc :: proc(text: string, avail_w: int) -> (width: int, height: int)
+Scroll_Align :: enum {
+	Top,
+	Bottom,
+}
 
 Scroll_Config :: struct {
 	vertical: bool,
+	align:    Scroll_Align,
 }
 
 Node_Style :: struct {
@@ -104,7 +108,6 @@ Node_Style :: struct {
 	valign:      VAlign,
 }
 
-MAX_NODES :: 64
 MAX_DEPTH :: 8
 MAX_SCISSOR :: 16
 MAX_COMMANDS :: 4096
@@ -119,6 +122,9 @@ UI_Node :: struct {
 	scroll:             Scroll_Config,
 	resolved_w:         int,
 	resolved_h:         int,
+	content_h:          int, // scroll containers: total content height (sum of children)
+	scroll_offset:      int, // scroll containers: clamped viewport offset
+	scroll_base:        int, // scroll containers: bottom-align shift when content < viewport
 	calculated_rect:    Rect,
 	parent:             int,
 	first_child:        int,
@@ -155,15 +161,13 @@ Render_Command :: struct {
 }
 
 Context :: struct {
-	measure_text_proc: Measure_Text_Proc,
-	nodes:             [MAX_NODES]UI_Node,
-	node_count:        int,
-	stack:             [MAX_DEPTH]int,
-	stack_top:         int,
-	scissor:           Scissor_Stack,
-	root_rect:         Rect,
-	commands:          [MAX_COMMANDS]Render_Command,
-	command_count:     int,
-	graphic_planes:    [MAX_GRAPHIC_PLANES]^nc.Plane,
-	graphic_plane_count: int,
+	nodes:                [dynamic]UI_Node,
+	stack:                [MAX_DEPTH]int,
+	stack_top:            int,
+	scissor:              Scissor_Stack,
+	root_rect:            Rect,
+	commands:             [MAX_COMMANDS]Render_Command,
+	command_count:        int,
+	graphic_planes:       [MAX_GRAPHIC_PLANES]^nc.Plane,
+	graphic_plane_count:  int,
 }

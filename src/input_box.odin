@@ -461,34 +461,30 @@ input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 
 // ── Drawing ──
 
-input_box_emit :: proc(app: ^App) {
-	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input", "input_text"})
-	if r.w == 0 {return}
+// input_box_content appends one leaf per wrapped line to the input_text scroll
+// container (pass A). It runs during tree building so the container's height
+// (Fit_Text cap) and the messages viewport are correct in the same solve.
+input_box_content :: proc(app: ^App) {
 	box := &app.input_box
-	avail_w := r.w
+	node := tui.current_node(&app.ui)
+	node.scroll.vertical = true
+	node.scroll_offset = box.scroll_offset
 
-	if !box.is_typing do return
-
-	tui.emit_fill(&app.ui, r, {}, app.theme.input_bg)
-
-	// Wrapped text with scrolling and cursor
+	avail_w := app.cached_input_width
 	line_w := avail_w - INPUT_PREFIX_WIDTH
-	if line_w < 1 do line_w = 1
+	if line_w < 1 {line_w = 1}
+
 	lines := input_wrap(box.text[:], line_w)
+	defer delete(lines)
 
-	// Ensure scroll is valid
 	max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
-	if box.scroll_offset > max_scroll do box.scroll_offset = max_scroll
-	if box.scroll_offset < 0          do box.scroll_offset = 0
-
+	if box.scroll_offset > max_scroll {box.scroll_offset = max_scroll}
+	if box.scroll_offset < 0 {box.scroll_offset = 0}
 	input_box_ensure_cursor_visible(box, line_w)
-	cursor_line, cursor_col := input_cursor_to_display(box.text[:], box.cursor_pos, line_w)
+	node.scroll_offset = box.scroll_offset
 
-	for vi in 0 ..< MAX_INPUT_VISIBLE_LINES {
-		li := vi + box.scroll_offset
-		if li >= len(lines) do break
-
-		line := lines[li]
+	for vi in 0 ..< len(lines) {
+		line := lines[vi]
 		line_text := ""
 		if line.start < line.end && line.end <= len(box.text) {
 			line_text = utf8.runes_to_string(box.text[line.start:line.end])
@@ -497,53 +493,77 @@ input_box_emit :: proc(app: ^App) {
 		// Prefix
 		prefix := line.continuation ? "· " : "> "
 
-		row := r.y + vi
-		tui.emit_putstr(
+		line_seed := fmt.tprintf("il_%d", vi)
+		tui.text(
 			&app.ui,
-			{r.x, row, avail_w, 1},
+			line_seed,
+			tui.fixed_h(1),
 			fmt.tprintf("%s%s", prefix, line_text),
 			app.theme.input_fg,
 			app.theme.input_bg,
 		)
-
-		// Draw cursor
-		if li == cursor_line {
-			if cursor_col < line.vis_w {
-				graphemes, _, _, _ := utf8.decode_grapheme_clusters(line_text, true, context.temp_allocator)
-				ng := len(graphemes)
-				byte_off := 0
-				vis := 0
-				gh_bytes := 0
-				for i := 0; i < ng; i += 1 {
-					g := graphemes[i]
-					if vis + g.width > cursor_col {
-						byte_off = g.byte_index
-						gh_bytes = (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(line_text) - g.byte_index)
-						break
-					}
-					vis += g.width
-				}
-				if gh_bytes > 0 && byte_off + gh_bytes <= len(line_text) {
-					cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
-					tui.emit_putstr(
-						&app.ui,
-						{cx, row, 1, 1},
-						line_text[byte_off:byte_off + gh_bytes],
-						app.theme.input_bg,
-						app.theme.accent,
-					)
-				}
-			} else {
-				// Cursor at end of line — draw block
-				cx := r.x + INPUT_PREFIX_WIDTH + line.vis_w
-				tui.emit_putstr(&app.ui, {cx, row, 1, 1}, "█", app.theme.accent, app.theme.accent)
-			}
-		}
 	}
 }
 
-rune_count :: proc(s: string) -> int {
-	n := 0
-	for _ in s {n += 1}
-	return n
+// input_box_overlay draws the cursor block over the tree-emitted input lines.
+input_box_overlay :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input", "input_text"})
+	if r.w == 0 {return}
+	box := &app.input_box
+
+	if !box.is_typing {return}
+
+	line_w := r.w - INPUT_PREFIX_WIDTH
+	if line_w < 1 {line_w = 1}
+	lines := input_wrap(box.text[:], line_w)
+	defer delete(lines)
+
+	cursor_line, cursor_col := input_cursor_to_display(box.text[:], box.cursor_pos, line_w)
+
+	off := box.scroll_offset
+	max_off := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
+	if off > max_off {off = max_off}
+	if off < 0 {off = 0}
+
+	vi := cursor_line - off
+	if vi < 0 || vi >= MAX_INPUT_VISIBLE_LINES {return}
+	row := r.y + vi
+
+	if cursor_line < 0 || cursor_line >= len(lines) {return}
+	line := lines[cursor_line]
+	line_text := ""
+	if line.start < line.end && line.end <= len(box.text) {
+		line_text = utf8.runes_to_string(box.text[line.start:line.end])
+	}
+
+	if cursor_col < line.vis_w {
+		graphemes, _, _, _ := utf8.decode_grapheme_clusters(line_text, true, context.temp_allocator)
+		ng := len(graphemes)
+		byte_off := 0
+		vis := 0
+		gh_bytes := 0
+		for i := 0; i < ng; i += 1 {
+			g := graphemes[i]
+			if vis + g.width > cursor_col {
+				byte_off = g.byte_index
+				gh_bytes = (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(line_text) - g.byte_index)
+				break
+			}
+			vis += g.width
+		}
+		if gh_bytes > 0 && byte_off + gh_bytes <= len(line_text) {
+			cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
+			tui.emit_putstr(
+				&app.ui,
+				{cx, row, 1, 1},
+				line_text[byte_off:byte_off + gh_bytes],
+				app.theme.input_bg,
+				app.theme.accent,
+			)
+		}
+	} else {
+		// Cursor at end of line — draw block
+		cx := r.x + INPUT_PREFIX_WIDTH + line.vis_w
+		tui.emit_putstr(&app.ui, {cx, row, 1, 1}, "█", app.theme.accent, app.theme.accent)
+	}
 }

@@ -65,7 +65,13 @@ MouseEvents :: enum u32 {
 	DragEvents = 2,
 }
 
-Ncvisual :: struct {}
+Ncvisual :: struct {
+	details:    rawptr,
+	data:       ^u32,
+	pixx, pixy: c.uint,
+	rowstride:  c.uint,
+	owndata:    bool,
+}
 
 NcvisualOptions :: struct {
 	n:              ^Plane,
@@ -115,6 +121,18 @@ NcvisualOption :: enum u64 {
 	AddAlpha      = 0x0010,
 	ChildPlane    = 0x0020,
 	NoInterpolate = 0x0040,
+}
+
+Ncvgeom :: struct {
+	pixy, pixx:      c.uint,
+	cdimy, cdimx:    c.uint,
+	rpixy, rpixx:    c.uint,
+	rcelly, rcellx:  c.uint,
+	scaley, scalex:  c.uint,
+	begy, begx:      c.uint,
+	leny, lenx:      c.uint,
+	maxpixely, maxpixelx: c.uint,
+	blitter:         Ncblitter,
 }
 
 NcplaneOptions :: struct {
@@ -209,11 +227,17 @@ foreign lib {
 	@(link_name = "ncvisual_from_file")
 	_visual_from_file :: proc(file: cstring) -> ^Ncvisual ---
 
+	@(link_name = "ncvisual_from_rgba")
+	_visual_from_rgba :: proc(rgba: rawptr, rows: c.int, rowstride: c.int, cols: c.int) -> ^Ncvisual ---
+
 	@(link_name = "ncvisual_decode")
 	_visual_decode :: proc(ncv: ^Ncvisual) -> c.int ---
 
 	@(link_name = "ncvisual_blit")
 	_visual_blit :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions) -> ^Plane ---
+
+	@(link_name = "ncvisual_geom")
+	_visual_geom :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions, geom: ^Ncvgeom) -> c.int ---
 
 	@(link_name = "ncvisual_destroy")
 	_visual_destroy :: proc(ncv: ^Ncvisual) ---

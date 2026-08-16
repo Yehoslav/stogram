@@ -280,6 +280,6 @@ emit_border :: proc(ctx: ^Context, rect: Rect, fg, bg: UI_Color) {
 	emit_command(ctx, Render_Command{kind = .Border, rect = rect, fg = fg, bg = bg})
 }
 
-emit_graphic :: proc(ctx: ^Context, rect: Rect, path: string) {
-	emit_command(ctx, Render_Command{kind = .Render_Graphic, rect = rect, text = path})
+emit_graphic :: proc(ctx: ^Context, rect: Rect, clip: Rect, path: string) {
+	emit_command(ctx, Render_Command{kind = .Render_Graphic, rect = rect, clip = clip, text = path})
 }

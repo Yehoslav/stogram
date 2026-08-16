@@ -153,6 +153,7 @@ Render_Command_Kind :: enum {
 Render_Command :: struct {
 	kind:       Render_Command_Kind,
 	rect:       Rect, // final post-clip box; PutStr draws at rect.x,rect.y clipped to w/h
+	clip:       Rect, // Render_Graphic: viewport to clip the graphic to (w/h<=0 = no clip)
 	text:       string, // PutStr: the text; Render_Graphic: file path
 	fg:         UI_Color,
 	bg:         UI_Color,

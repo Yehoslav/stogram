@@ -648,15 +648,17 @@ msg_content_overlays :: proc(app: ^App) {
 
 		if row.sticker == 1 && row.msg_idx >= 0 {
 			msg := &msgs[row.msg_idx]
-			// Only draw the graphic when the sticker is fully inside the
-			// viewport — a partially-scrolled sticker would paint over the
-			// header or bleed off the pane (graphics planes aren't clipped).
-			if msg.file_local_path != "" &&
-			   ty >= r.y &&
-			   ty + NCSTICKER_ROWS <= r.y + r.h {
+			if msg.file_local_path != "" {
+				// Shrink the clip rect at the bottom by a few rows so
+				// partially-visible stickers don't paint over the input
+				// box.  This is a temporary margin; a proper solution
+				// would clip sprixels to the pane in the renderer.
+				sticker_clip := r
+				sticker_clip.h = max(r.h - 1, 0)
 				tui.emit_graphic(
 					&app.ui,
 					{r.x + 3, ty, content_w, NCSTICKER_ROWS},
+					sticker_clip,
 					msg.file_local_path,
 				)
 			}

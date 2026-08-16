@@ -130,6 +130,10 @@ visual_from_file :: proc(file: string) -> (^Ncvisual, bool) {
 	return v, v != nil
 }
 
+visual_from_rgba :: proc(data: ^u32, rows, rowstride, cols: int) -> ^Ncvisual {
+	return _visual_from_rgba(cast(rawptr) data, c.int(rows), c.int(rowstride), c.int(cols))
+}
+
 visual_decode :: proc(ncv: ^Ncvisual) -> bool {
 	return _visual_decode(ncv) == 0
 }
@@ -137,6 +141,15 @@ visual_decode :: proc(ncv: ^Ncvisual) -> bool {
 visual_blit :: proc(nc: ^Notcurses, ncv: ^Ncvisual, vopts: ^NcvisualOptions) -> (^Plane, bool) {
 	p := _visual_blit(nc, ncv, vopts)
 	return p, p != nil
+}
+
+visual_geom :: proc(ncv: ^Ncvisual) -> (Ncvgeom, bool) {
+	geom: Ncvgeom
+	// nc==nil fills only pixy/pixx with the true pixel geometry of ncv
+	if _visual_geom(nil, ncv, nil, &geom) != 0 {
+		return geom, false
+	}
+	return geom, true
 }
 
 visual_destroy :: proc(ncv: ^Ncvisual) {

@@ -122,35 +122,97 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 	path := cmd.text
 	if len(path) == 0 {return}
 
+	vis := cmd.rect
+	if cmd.clip.w > 0 && cmd.clip.h > 0 {
+		vis = intersect_rect(cmd.rect, cmd.clip)
+	}
+	if vis.w <= 0 || vis.h <= 0 {return}
+	if vis.x < 0 || vis.y < 0 {return}
+
 	v, v_ok := nc.visual_from_file(path)
 	if !v_ok {return}
 
 	child := nc.plane_create(
 		pl,
 		&nc.NcplaneOptions {
-			y    = c.int(cmd.rect.y),
-			x    = c.int(cmd.rect.x),
-			rows = c.uint(cmd.rect.h),
-			cols = c.uint(cmd.rect.w),
+			y    = c.int(vis.y),
+			x    = c.int(vis.x),
+			rows = c.uint(vis.h),
+			cols = c.uint(vis.w),
 		},
 	)
 	if child != nil {
-		vopts: nc.NcvisualOptions
-		if nc.can_pixel(ncs) {
-			vopts = nc.NcvisualOptions {
-				n       = child,
-				scaling = c.int(nc.Ncscale.Scale),
-				blitter = c.int(nc.Ncblitter.Pixel),
-				flags   = u64(nc.NcvisualOption.NoDegrade),
+		if vis == cmd.rect {
+			vopts: nc.NcvisualOptions
+			if nc.can_pixel(ncs) {
+				vopts = nc.NcvisualOptions {
+					n       = child,
+					scaling = c.int(nc.Ncscale.Scale),
+					blitter = c.int(nc.Ncblitter.Pixel),
+					flags   = u64(nc.NcvisualOption.NoDegrade),
+				}
+			} else {
+				vopts = nc.NcvisualOptions {
+					n       = child,
+					scaling = c.int(nc.Ncscale.Scale),
+					blitter = c.int(nc.Ncblitter.Default),
+				}
 			}
+			nc.visual_blit(ncs, v, &vopts)
 		} else {
-			vopts = nc.NcvisualOptions {
-				n       = child,
-				scaling = c.int(nc.Ncscale.Scale),
-				blitter = c.int(nc.Ncblitter.Default),
+			// Partial visibility: crop the visible rows from the source image
+			// and blit the cropped portion.  The subregion (begy/begx/leny/lenx)
+			// fields in ncvisual_options are applied *after* scale_visual resizes
+			// the image to the plane, so they can't be used for viewport
+			// clipping.  We extract the visible rows manually and blit the
+			// result with SCALE, which maps the cropped data to the vis cells.
+			pixx := int(v.pixx)
+			pixy := int(v.pixy)
+			if pixx > 0 && pixy > 0 && v.data != nil {
+				px_per_row := int(v.rowstride) / 4
+				full_h := cmd.rect.h
+				if full_h > 0 {
+					vis_top := vis.y - cmd.rect.y
+					vis_h := vis.h
+					begy_px := vis_top * pixy / full_h
+					endy_px := (vis_top + vis_h) * pixy / full_h
+					if begy_px < 0 { begy_px = 0 }
+					if endy_px > pixy { endy_px = pixy }
+					if endy_px > begy_px {
+						crop_h := endy_px - begy_px
+						dst := make([]u32, pixx * crop_h, context.temp_allocator)
+						src := transmute([^]u32)v.data
+						for row in 0 ..< crop_h {
+							si := (begy_px + row) * px_per_row
+							di := row * pixx
+							for k in 0 ..< pixx {
+								dst[di + k] = src[si + k]
+							}
+						}
+						cropped := nc.visual_from_rgba(&dst[0], crop_h, pixx * 4, pixx)
+						if cropped != nil {
+							defer nc.visual_destroy(cropped)
+							vopts: nc.NcvisualOptions
+							if nc.can_pixel(ncs) {
+								vopts = nc.NcvisualOptions {
+									n       = child,
+									scaling = c.int(nc.Ncscale.Scale),
+									blitter = c.int(nc.Ncblitter.Pixel),
+									flags   = u64(nc.NcvisualOption.NoDegrade),
+								}
+							} else {
+								vopts = nc.NcvisualOptions {
+									n       = child,
+									scaling = c.int(nc.Ncscale.Scale),
+									blitter = c.int(nc.Ncblitter.Default),
+								}
+							}
+							nc.visual_blit(ncs, cropped, &vopts)
+						}
+					}
+				}
 			}
 		}
-		nc.visual_blit(ncs, v, &vopts)
 		if ctx.graphic_plane_count < MAX_GRAPHIC_PLANES {
 			ctx.graphic_planes[ctx.graphic_plane_count] = child
 			ctx.graphic_plane_count += 1

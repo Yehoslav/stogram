@@ -54,25 +54,27 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 	return false
 }
 
-chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+chat_list_emit :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
+	if r.w == 0 {return}
+
 	chats := app.chats
 	count := len(chats)
 
 	if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
 
 	// separator along right edge
-	if app.focus == .Messages {
-		apply_fg(app.pl, app.theme.border_focused)
-	} else {
-		apply_fg(app.pl, app.theme.border)
-	}
-	for y in r.y ..< r.y + r.h {
-		nc.putstr_yx(app.pl, y, r.x + r.w - 1, "│")
-	}
-	apply_fg(app.pl, app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary)
+	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
+	tui.emit_fill(&app.ui, {r.x + r.w - 1, r.y, 1, r.h}, border_col, {}, '│')
 
 	if count == 0 {
-		nc.putstr_yx(app.pl, r.y + 1, r.x + 2, "No chats")
+		tui.emit_putstr(
+			&app.ui,
+			{r.x + 2, r.y + 1, r.w, 1},
+			"No chats",
+			app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+			{},
+		)
 		return
 	}
 	if app.chat_sel >= count {app.chat_sel = count - 1}
@@ -93,38 +95,37 @@ chat_list_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 
 		// Online dot for private chats
 		online_char := " "
+		online_color := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
 		if chats[i].user_id > 0 {
 			if user, ok := app.users[chats[i].user_id]; ok {
 				if user.online {
-					apply_fg(app.pl, app.theme.online_green)
+					online_color = app.theme.online_green
 					online_char = "●"
 				} else if user.last_seen == -1 ||
 				   (user.last_seen > 0 && now - user.last_seen <= 900) {
-					apply_fg(app.pl, app.theme.online_yellow)
+					online_color = app.theme.online_yellow
 					online_char = "●"
 				}
 			}
 		}
-		nc.putstr_yx(app.pl, ty, r.x, online_char)
-		reset_fg(app.pl)
+		tui.emit_putstr(&app.ui, {r.x, ty, r.w, 1}, online_char, online_color, {})
 
 		ti = grapheme_truncate(ti, max_w)
 
 		title_x := r.x + 2
 		if i == app.chat_sel {
-			apply_bg(app.pl, app.theme.chat_selected_bg)
-			nc.putstr_yx(app.pl, ty, title_x, fmt.tprintf("%*s", max_w, " "))
-			nc.putstr_yx(app.pl, ty, title_x, ti)
-			reset_bg(app.pl)
+			tui.emit_fill(&app.ui, {title_x, ty, max_w, 1}, {}, app.theme.chat_selected_bg)
+			tui.emit_putstr(&app.ui, {title_x, ty, max_w, 1}, ti, app.theme.text_primary, {})
 		} else {
-			apply_fg(
-				app.pl,
+			tui.emit_putstr(
+				&app.ui,
+				{title_x, ty, max_w, 1},
+				ti,
 				app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+				{},
 			)
-			nc.putstr_yx(app.pl, ty, title_x, ti)
 		}
 	}
 	scroll_end(&sv)
 	app.chat_scroll = sv.offset
-
 }

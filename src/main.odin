@@ -13,122 +13,6 @@ import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
-render_to_plane :: proc(ctx: ^tui.Context(^App), pl: ^nc.Plane, app: ^App) {
-	render_subtree(ctx, 0, pl, app)
-
-	// Render floating nodes — not in the main tree
-	for i in 0 ..< ctx.node_count {
-		if ctx.nodes[i].is_floating {
-			render_subtree(ctx, i, pl, app)
-		}
-	}
-}
-
-@(private)
-render_subtree :: proc(ctx: ^tui.Context(^App), node_idx: int, pl: ^nc.Plane, app: ^App) {
-	node := &ctx.nodes[node_idx]
-	r := node.calculated_rect
-	s := &node.style
-
-	if r.w > 0 && r.h > 0 {
-		if s.bg.channels.a > 0 {
-			apply_bg(pl, s.bg)
-			for dy in 0 ..< r.h {
-				nc.putstr_yx(pl, r.y + dy, r.x, fmt.tprintf("%*s", r.w, " "))
-			}
-		}
-		defer if s.bg.channels.a > 0 do nc.set_bg_default(pl)
-
-		if s.fill_char != 0 {
-			if s.fg.channels.a > 0 {
-				apply_fg(pl, s.fg)
-			}
-			encoded, n_bytes := utf8.encode_rune(s.fill_char)
-			fill_buf := make([]u8, r.w * n_bytes, context.temp_allocator)
-			for i in 0 ..< r.w {
-				copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
-			}
-			nc.putstr_yx(pl, r.y, r.x, string(fill_buf))
-			if s.fg.channels.a > 0 {
-				nc.set_fg_default(pl)
-			}
-		}
-
-		if s.draw_border {
-			render_border_clipped(pl, r, s.fg, s.bg)
-		}
-
-		if len(s.text) > 0 {
-			if s.text_style != {} {
-				nc.set_style(pl, s.text_style)
-			}
-			defer if s.text_style != {} {
-				nc.clear_style(pl)
-			}
-			apply_fg(pl, s.fg)
-			defer nc.set_fg_default(pl)
-
-			text_x := r.x
-			switch s.align {
-			case .Right:
-				text_x = r.x + r.w - string_visual_width(s.text)
-			case .Center:
-				text_x = r.x + (r.w - string_visual_width(s.text)) / 2
-			case .Left:
-				text_x = r.x
-			}
-
-			text_y := r.y
-			switch s.valign {
-			case .Middle:
-				text_y = r.y + r.h / 2
-			case .Bottom:
-				text_y = r.y + r.h - 1
-			case .Top:
-				text_y = r.y
-			}
-
-			nc.putstr_yx(pl, text_y, text_x, s.text)
-		}
-
-		if s.render_proc != nil {
-			s.render_proc(ctx, node_idx, r, app)
-		}
-	}
-
-	child := node.first_child
-	for child != -1 {
-		render_subtree(ctx, child, pl, app)
-		child = ctx.nodes[child].next_sibling
-	}
-}
-
-@(private)
-render_border_clipped :: proc(pl: ^nc.Plane, r: tui.Rect, fg, bg: UI_Color) {
-	if r.w < 2 || r.h < 2 {return}
-
-	apply_fg(pl, fg)
-	if bg.channels.a > 0 {
-		apply_bg(pl, bg)
-	}
-
-	for x in r.x ..< r.x + r.w {
-		nc.putstr_yx(pl, r.y, x, "─")
-		nc.putstr_yx(pl, r.y + r.h - 1, x, "─")
-	}
-	for y in r.y ..< r.y + r.h {
-		nc.putstr_yx(pl, y, r.x, "│")
-		nc.putstr_yx(pl, y, r.x + r.w - 1, "│")
-	}
-	nc.putstr_yx(pl, r.y, r.x, "┌")
-	nc.putstr_yx(pl, r.y, r.x + r.w - 1, "┐")
-	nc.putstr_yx(pl, r.y + r.h - 1, r.x, "└")
-	nc.putstr_yx(pl, r.y + r.h - 1, r.x + r.w - 1, "┘")
-
-	nc.set_fg_default(pl)
-	nc.set_bg_default(pl)
-}
-
 TDLibEvent :: struct {
 	obj: json.Object,
 }
@@ -168,7 +52,7 @@ App :: struct {
 	theme:                  UI_Theme,
 	auth:                   Auth,
 	focus:                  FocusPane,
-	ui:                     tui.Context(^App),
+	ui:                     tui.Context,
 	cached_input_width:     int,
 	cached_root_width:      int,
 	input_box:              InputBox,
@@ -183,7 +67,6 @@ App :: struct {
 	users:                  map[i64]UserInfo,
 	my_user_id:             i64,
 	my_username:            string,
-	sticker_planes:         [dynamic]^nc.Plane,
 	editor:                 Editor,
 	modal:                  Modal,
 	show_chat_info:         bool,
@@ -299,7 +182,6 @@ main :: proc() {
 				chat_id:          i64,
 				referring_msg_id: i64,
 			}),
-		sticker_planes         = make([dynamic]^nc.Plane),
 	}
 	input_box_init(&app.input_box)
 	app.ui.measure_text_proc = measure_tui_text
@@ -313,10 +195,7 @@ main :: proc() {
 		stop_session()
 		for &chat in &app.chats do destroy_chat(&chat)
 		delete(app.chats)
-		for p in app.sticker_planes {
-			nc.plane_destroy(p)
-		}
-		delete(app.sticker_planes)
+		tui.destroy_graphic_planes(&app.ui)
 		for _, user in app.users do delete(user.display_name)
 		delete(app.users)
 		for token, _ in app.pending_history do delete(token)
@@ -574,15 +453,11 @@ draw :: proc(app: ^App) {
 	rows, cols := nc.dim_yx(app.pl)
 
 	screen := tui.Rect{0, 0, cols, rows}
+	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
 
 	if app.focus == .Auth {
-		// Auth mode: single full-screen node with render proc
-		if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
-			node := tui.current_node(&app.ui)
-			node.style.render_proc = auth_render
-			tui.end_box(&app.ui)
-		}
+		build_auth(app)
 	} else {
 		// Header row
 		if tui.begin_box(&app.ui, "header", .Horizontal, tui.fixed_h(1)) {
@@ -618,8 +493,6 @@ draw :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Chat list
 			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25)) {
-				node := tui.current_node(&app.ui)
-				node.style.render_proc = chat_list_render
 				tui.end_box(&app.ui)
 			}
 
@@ -632,8 +505,6 @@ draw :: proc(app: ^App) {
 			// Chat info (debug)
 			if app.show_chat_info {
 				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) {
-					node := tui.current_node(&app.ui)
-					node.style.render_proc = chat_info_render
 					tui.end_box(&app.ui)
 				}
 			}
@@ -648,15 +519,22 @@ draw :: proc(app: ^App) {
 	// Notifications
 	build_notifications(app, cols)
 
-	// Solve geometry (3-pass)
+	// Solve geometry
 	tui.solve(&app.ui)
 
 	app.cached_root_width = cols
-	app.cached_input_width = tui.get_node_rect_by_seed(&app.ui, "msg_input", screen).w
+	app.cached_input_width = tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input"}).w
 
-	// Clip + Render
+	// Clip, then emit the command list and rasterize it
 	tui.clip_all(&app.ui)
-	render_to_plane(&app.ui, app.pl, app)
+	tui.emit_tree(&app.ui)
+	chat_list_emit(app)
+	msg_content_emit(app)
+	input_box_emit(app)
+	chat_info_emit(app)
+	auth_emit(app)
+	tui.emit_floating(&app.ui)
+	tui.render_commands(&app.ui, app.pl, app.ncs)
 }
 
 measure_tui_text :: proc(text: string, avail_w: int) -> (width: int, height: int) {
@@ -667,13 +545,12 @@ measure_tui_text :: proc(text: string, avail_w: int) -> (width: int, height: int
 	return
 }
 
-chat_info_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+chat_info_emit :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "chat_info"})
+	if r.w == 0 {return}
+
 	// separator along left edge
-	apply_fg(app.pl, app.theme.border)
-	for y in r.y ..< r.y + r.h {
-		nc.putstr_yx(app.pl, y, r.x, "│")
-	}
-	reset_fg(app.pl)
+	tui.emit_fill(&app.ui, {r.x, r.y, 1, r.h}, app.theme.border, {}, '│')
 
 	if app.active_idx < 0 {return}
 	ci := &app.chats[app.active_idx]
@@ -681,51 +558,39 @@ chat_info_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 	half := r.h / 2
 
 	// ── top half: chat info ──
-	apply_fg(app.pl, app.theme.accent)
-	nc.putstr_yx(app.pl, r.y, r.x + 2, "Chat Info")
-	reset_fg(app.pl)
-
-	apply_fg(app.pl, app.theme.text_secondary)
-	nc.putstr_yx(app.pl, r.y + 2, r.x + 2, fmt.tprintf("ID: %d", ci.id))
-	nc.putstr_yx(
-		app.pl,
-		r.y + 3,
-		r.x + 2,
+	tui.emit_putstr(&app.ui, {r.x + 2, r.y, r.w, 1}, "Chat Info", app.theme.accent, {})
+	tui.emit_putstr(&app.ui, {r.x + 2, r.y + 2, r.w, 1}, fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary, {})
+	tui.emit_putstr(
+		&app.ui,
+		{r.x + 2, r.y + 3, r.w, 1},
 		fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
+		app.theme.text_secondary,
+		{},
 	)
-	nc.putstr_yx(
-		app.pl,
-		r.y + 4,
-		r.x + 2,
+	tui.emit_putstr(
+		&app.ui,
+		{r.x + 2, r.y + 4, r.w, 1},
 		fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
+		app.theme.text_secondary,
+		{},
 	)
-	nc.putstr_yx(app.pl, r.y + 5, r.x + 2, fmt.tprintf("unread:      %d", ci.unread_count))
-	reset_fg(app.pl)
+	tui.emit_putstr(&app.ui, {r.x + 2, r.y + 5, r.w, 1}, fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary, {})
 
 	// ── bottom half: message under cursor ──
 	bottom_y := r.y + half + 1
-	apply_fg(app.pl, app.theme.accent)
-	nc.putstr_yx(app.pl, bottom_y, r.x + 2, "Cursor Message")
-	reset_fg(app.pl)
+	tui.emit_putstr(&app.ui, {r.x + 2, bottom_y, r.w, 1}, "Cursor Message", app.theme.accent, {})
 
 	cursor_idx := get_cursor_idx(ci)
 	if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 		msg := &ci.messages[cursor_idx]
-		apply_fg(app.pl, app.theme.text_secondary)
-		nc.putstr_yx(app.pl, bottom_y + 2, r.x + 2, fmt.tprintf("ID:      %d", msg.id))
-		nc.putstr_yx(app.pl, bottom_y + 3, r.x + 2, fmt.tprintf("date:    %d", msg.date))
-		nc.putstr_yx(app.pl, bottom_y + 4, r.x + 2, fmt.tprintf("sender:  %d", msg.sender_id))
-		nc.putstr_yx(app.pl, bottom_y + 5, r.x + 2, fmt.tprintf("outgoing: %v", msg.outgoing))
-		nc.putstr_yx(app.pl, bottom_y + 6, r.x + 2, fmt.tprintf("edited:   %v", msg.edited))
-		nc.putstr_yx(app.pl, bottom_y + 7, r.x + 2, fmt.tprintf("forwarded:%v", msg.forwarded))
-		nc.putstr_yx(
-			app.pl,
-			bottom_y + 8,
-			r.x + 2,
-			fmt.tprintf("reply_to: %d", msg.reply_to_msg_id),
-		)
-		nc.putstr_yx(app.pl, bottom_y + 9, r.x + 2, fmt.tprintf("pending:  %v", msg.pending))
-		reset_fg(app.pl)
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 2, r.w, 1}, fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 3, r.w, 1}, fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 4, r.w, 1}, fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 5, r.w, 1}, fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 6, r.w, 1}, fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 7, r.w, 1}, fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 8, r.w, 1}, fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary, {})
+		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 9, r.w, 1}, fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary, {})
 	}
 }
 

@@ -461,13 +461,15 @@ input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 
 // ── Drawing ──
 
-input_box_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+input_box_emit :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input", "input_text"})
+	if r.w == 0 {return}
 	box := &app.input_box
 	avail_w := r.w
 
 	if !box.is_typing do return
 
-	apply_bg(app.pl, app.theme.input_bg)
+	tui.emit_fill(&app.ui, r, {}, app.theme.input_bg)
 
 	// Wrapped text with scrolling and cursor
 	line_w := avail_w - INPUT_PREFIX_WIDTH
@@ -495,11 +497,14 @@ input_box_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 		// Prefix
 		prefix := line.continuation ? "· " : "> "
 
-		// Fill the full width
 		row := r.y + vi
-		nc.putstr_yx(app.pl, row, r.x, fmt.tprintf("%*s", avail_w, " "))
-		nc.putstr_yx(app.pl, row, r.x, prefix)
-		nc.putstr_yx(app.pl, row, r.x + INPUT_PREFIX_WIDTH, line_text)
+		tui.emit_putstr(
+			&app.ui,
+			{r.x, row, avail_w, 1},
+			fmt.tprintf("%s%s", prefix, line_text),
+			app.theme.input_fg,
+			app.theme.input_bg,
+		)
 
 		// Draw cursor
 		if li == cursor_line {
@@ -520,24 +525,21 @@ input_box_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, ap
 				}
 				if gh_bytes > 0 && byte_off + gh_bytes <= len(line_text) {
 					cx := r.x + INPUT_PREFIX_WIDTH + cursor_col
-					apply_fg(app.pl, app.theme.input_bg)
-					apply_bg(app.pl, app.theme.accent)
-					nc.putstr_yx(app.pl, row, cx, line_text[byte_off:byte_off + gh_bytes])
-					reset_fg(app.pl)
-					apply_bg(app.pl, app.theme.input_bg)
+					tui.emit_putstr(
+						&app.ui,
+						{cx, row, 1, 1},
+						line_text[byte_off:byte_off + gh_bytes],
+						app.theme.input_bg,
+						app.theme.accent,
+					)
 				}
 			} else {
 				// Cursor at end of line — draw block
 				cx := r.x + INPUT_PREFIX_WIDTH + line.vis_w
-				apply_fg(app.pl, app.theme.accent)
-				apply_bg(app.pl, app.theme.accent)
-				nc.putstr_yx(app.pl, row, cx, "█")
-				apply_bg(app.pl, app.theme.input_bg)
-				reset_fg(app.pl)
+				tui.emit_putstr(&app.ui, {cx, row, 1, 1}, "█", app.theme.accent, app.theme.accent)
 			}
 		}
 	}
-	reset_bg(app.pl)
 }
 
 rune_count :: proc(s: string) -> int {

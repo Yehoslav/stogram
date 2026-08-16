@@ -132,23 +132,21 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 
 build_auth :: proc(app: ^App) {
 	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
-		node := tui.current_node(&app.ui)
-		node.style.render_proc = auth_render
 		tui.end_box(&app.ui)
 	}
 }
 
-auth_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+auth_emit :: proc(app: ^App) {
 	if app.auth.step == .Ready {return}
+	r := tui.get_node_rect_by_path(&app.ui, {"auth"})
+	if r.w == 0 {return}
 	rows := r.h
 	if info := strings.to_string(app.auth.info_buf); info != "" {
-		apply_fg(app.pl, app.theme.text_secondary)
-		nc.putstr_yx(app.pl, r.y + rows - 2, r.x, info)
-		reset_fg(app.pl)
+		tui.emit_putstr(&app.ui, {r.x, r.y + rows - 2, r.w, 1}, info, app.theme.text_secondary, {})
 	}
 	if prompt := strings.to_string(app.auth.prompt_buf); prompt != "" {
-		nc.putstr_yx(app.pl, r.y + rows / 2 - 1, r.x + 2, prompt)
+		tui.emit_putstr(&app.ui, {r.x + 2, r.y + rows / 2 - 1, r.w, 1}, prompt, app.theme.text_primary, {})
 		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
-		nc.putstr_yx(app.pl, r.y + rows / 2, r.x + 2, input_line)
+		tui.emit_putstr(&app.ui, {r.x + 2, r.y + rows / 2, r.w, 1}, input_line, app.theme.text_primary, {})
 	}
 }

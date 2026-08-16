@@ -1,6 +1,5 @@
 package main
 
-import "core:c"
 import "core:fmt"
 import "core:log"
 import "core:os"
@@ -270,7 +269,7 @@ build_display_rows :: proc(
 			append(
 				&disp_rows,
 				DisplayRow {
-					text = fmt.tprintf("│  ↳%s: %s", reply_who, reply_snippet),
+					text = fmt.tprintf("│  ↱%s: %s", reply_who, reply_snippet),
 					curs = midx == cursor_idx,
 					mine = msg.outgoing,
 					reply = true,
@@ -386,12 +385,6 @@ build_messages :: proc(app: ^App) {
 		tui.end_box(&app.ui)
 	}
 
-	// Sticker cleanup (every frame)
-	for p in app.sticker_planes {
-		nc.plane_destroy(p)
-	}
-	clear(&app.sticker_planes)
-
 	if app.active_idx < 0 {
 		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
 			node := tui.current_node(&app.ui)
@@ -412,9 +405,6 @@ build_messages :: proc(app: ^App) {
 			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
 			node.style.valign = .Middle
-		} else {
-			node := tui.current_node(&app.ui)
-			node.style.render_proc = msg_content_render
 		}
 		tui.end_box(&app.ui)
 	}
@@ -452,7 +442,6 @@ build_messages :: proc(app: ^App) {
 			) {
 				node := tui.current_node(&app.ui)
 				node.style.text = input_box_text(&app.input_box)
-				node.style.render_proc = input_box_render
 				tui.end_box(&app.ui)
 			}
 			tui.end_box(&app.ui)
@@ -460,7 +449,11 @@ build_messages :: proc(app: ^App) {
 	}
 }
 
-msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, app: ^App) {
+msg_content_emit :: proc(app: ^App) {
+	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_content"})
+	if r.w == 0 {return}
+	if app.active_idx < 0 {return}
+
 	msg_x := r.x
 	avail_w := r.w
 	msg_rows := r.h
@@ -547,11 +540,6 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 		sv.base_y = msg_rows - len(disp_rows)
 	}
 
-	DrawStickerJob :: struct {
-		y, midx: int,
-	}
-	sticker_jobs := make([dynamic]DrawStickerJob)
-	defer delete(sticker_jobs)
 	for ri in 0 ..< len(disp_rows) {
 		if y := scroll_item(&sv, 1); y >= 0 {
 			row := disp_rows[ri]
@@ -563,112 +551,68 @@ msg_content_render :: proc(ctx: ^tui.Context(^App), node_idx: int, r: tui.Rect, 
 				clipped = grapheme_truncate(txt, avail_w)
 			}
 
-			if row.curs {
-				apply_bg(app.pl, app.theme.cursor_bg)
-			}
+			fg := app.theme.in_text
 			if row.reply {
 				if row.mine {
-					apply_fg(app.pl, app.theme.out_reply)
+					fg = app.theme.out_reply
 				} else {
-					apply_fg(app.pl, app.theme.in_reply)
+					fg = app.theme.in_reply
 				}
 			} else if row.forwarded {
-				apply_fg(app.pl, app.theme.forwarded_text)
+				fg = app.theme.forwarded_text
 			} else if row.head {
 				if row.mine {
-					apply_fg(app.pl, app.theme.out_name)
+					fg = app.theme.out_name
 				} else {
-					apply_fg(app.pl, app.theme.in_name)
+					fg = app.theme.in_name
 				}
 			} else {
 				if row.mine {
-					apply_fg(app.pl, app.theme.out_text)
+					fg = app.theme.out_text
 				} else {
-					apply_fg(app.pl, app.theme.in_text)
+					fg = app.theme.in_text
 				}
 				if app.focus != .Messages {
-					apply_fg(app.pl, app.theme.text_dim)
+					fg = app.theme.text_dim
 				}
 			}
 			if row.msg_idx >= 0 && msgs[row.msg_idx].pending {
-				apply_fg(app.pl, app.theme.text_dim)
+				fg = app.theme.text_dim
 			}
 
 			if row.curs {
-				nc.putstr_yx(app.pl, ty, msg_x, fmt.tprintf("%*s", avail_w, " "))
+				tui.emit_fill(&app.ui, {msg_x, ty, avail_w, 1}, {}, app.theme.cursor_bg)
 			}
-			nc.putstr_yx(app.pl, ty, msg_x, clipped)
+			tui.emit_putstr(&app.ui, {msg_x, ty, avail_w, 1}, clipped, fg, {})
 
 			if len(row.edited_mark) > 0 || len(row.seen_mark) > 0 {
 				edit_x := msg_x + avail_w - 2
 				seen_x := msg_x + avail_w - 1
 				if len(row.edited_mark) > 0 {
-					apply_fg(app.pl, app.theme.edited_text)
-					nc.putstr_yx(app.pl, ty, edit_x, row.edited_mark)
+					tui.emit_putstr(&app.ui, {edit_x, ty, 1, 1}, row.edited_mark, app.theme.edited_text, {})
 				}
 				if len(row.seen_mark) > 0 {
-					if row.seen_mark == "●" {
-						apply_fg(app.pl, app.theme.unread_dot)
-					} else if row.seen_mark == "○" {
-						apply_fg(app.pl, app.theme.status_read)
-					} else {
-						apply_fg(app.pl, app.theme.unread_dot)
+					mark_col := app.theme.unread_dot
+					if row.seen_mark == "○" {
+						mark_col = app.theme.status_read
 					}
-					nc.putstr_yx(app.pl, ty, seen_x, row.seen_mark)
+					tui.emit_putstr(&app.ui, {seen_x, ty, 1, 1}, row.seen_mark, mark_col, {})
 				}
-				reset_fg(app.pl)
-			}
-			if row.curs {
-				reset_bg(app.pl)
 			}
 
 			if row.sticker == 1 && row.msg_idx >= 0 {
-				append(&sticker_jobs, DrawStickerJob{ty, row.msg_idx})
+				msg := &msgs[row.msg_idx]
+				if msg.file_local_path != "" && ty + NCSTICKER_ROWS <= r.y + r.h {
+					tui.emit_graphic(
+						&app.ui,
+						{msg_x + 3, ty, content_w, NCSTICKER_ROWS},
+						msg.file_local_path,
+					)
+				}
 			}
 		}
 	}
 
 	scroll_end(&sv)
 	scroll_render(&sv)
-
-	has_pixel := nc.can_pixel(app.ncs)
-
-	for job in sticker_jobs {
-		if job.y + 1 + NCSTICKER_ROWS > r.y + r.h {continue}
-		msg := &msgs[job.midx]
-		if msg.file_local_path == "" {continue}
-		if !os.exists(msg.file_local_path) {continue}
-		v, v_ok := nc.visual_from_file(msg.file_local_path)
-		if !v_ok {continue}
-
-		child := nc.plane_create(
-			app.pl,
-			&nc.NcplaneOptions {
-				y = c.int(job.y),
-				x = c.int(msg_x + 3),
-				rows = c.uint(NCSTICKER_ROWS),
-				cols = c.uint(content_w),
-			},
-		)
-		if child != nil {
-			vopts: nc.NcvisualOptions
-			if has_pixel {
-				vopts = nc.NcvisualOptions {
-					n       = child,
-					scaling = c.int(nc.Ncscale.Scale),
-					blitter = c.int(nc.Ncblitter.Pixel),
-					flags   = u64(nc.NcvisualOption.NoDegrade),
-				}
-			} else {
-				vopts = nc.NcvisualOptions {
-					n       = child,
-					scaling = c.int(nc.Ncscale.Scale),
-					blitter = c.int(nc.Ncblitter.Default),
-				}
-			}
-			nc.visual_blit(app.ncs, v, &vopts)
-			append(&app.sticker_planes, child)
-		}
-		nc.visual_destroy(v)
-	}
 }

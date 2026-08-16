@@ -59,7 +59,7 @@ VAlign :: enum {
 
 Pane_Size :: struct {
 	kind: Size_Kind,
-	w:    int, // Fixed: width constraint (0 = unset)
+	w:    int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
 	h:    int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
 }
 
@@ -89,12 +89,15 @@ fit_text :: proc(max_height := 0) -> Pane_Size {
 
 Measure_Text_Proc :: proc(text: string, avail_w: int) -> (width: int, height: int)
 
-Node_Style :: struct($T: typeid) {
+Scroll_Config :: struct {
+	vertical: bool,
+}
+
+Node_Style :: struct {
 	fg:          UI_Color,
 	bg:          UI_Color,
 	text:        string,
 	draw_border: bool,
-	render_proc: proc(ctx: ^Context(T), node_idx: int, r: Rect, app: T),
 	fill_char:   rune,
 	text_style:  Text_Style,
 	align:       Align,
@@ -104,13 +107,16 @@ Node_Style :: struct($T: typeid) {
 MAX_NODES :: 64
 MAX_DEPTH :: 8
 MAX_SCISSOR :: 16
+MAX_COMMANDS :: 4096
+MAX_GRAPHIC_PLANES :: 32
 
-UI_Node :: struct($T: typeid) {
+UI_Node :: struct {
 	id:                 UI_ID,
 	is_group:           bool,
 	group_axis:         Axis,
 	size:               Pane_Size,
-	style:              Node_Style(T),
+	style:              Node_Style,
+	scroll:             Scroll_Config,
 	resolved_w:         int,
 	resolved_h:         int,
 	calculated_rect:    Rect,
@@ -128,12 +134,36 @@ Scissor_Stack :: struct {
 	count: int,
 }
 
-Context :: struct($T: typeid) {
+Render_Command_Kind :: enum {
+	PutStr,
+	Fill_Rect,
+	Border,
+	Render_Graphic,
+}
+
+// Render_Command is a self-contained drawing signal. The solver (and app-side
+// content emitters) produce these with fully resolved geometry; the renderer
+// only rasterizes them to notcurses. It never does layout math.
+Render_Command :: struct {
+	kind:       Render_Command_Kind,
+	rect:       Rect, // final post-clip box; PutStr draws at rect.x,rect.y clipped to w/h
+	text:       string, // PutStr: the text; Render_Graphic: file path
+	fg:         UI_Color,
+	bg:         UI_Color,
+	text_style: Text_Style,
+	fill_char:  rune, // Fill_Rect: 0 = plain background fill
+}
+
+Context :: struct {
 	measure_text_proc: Measure_Text_Proc,
-	nodes:             [MAX_NODES]UI_Node(T),
+	nodes:             [MAX_NODES]UI_Node,
 	node_count:        int,
 	stack:             [MAX_DEPTH]int,
 	stack_top:         int,
 	scissor:           Scissor_Stack,
 	root_rect:         Rect,
+	commands:          [MAX_COMMANDS]Render_Command,
+	command_count:     int,
+	graphic_planes:    [MAX_GRAPHIC_PLANES]^nc.Plane,
+	graphic_plane_count: int,
 }

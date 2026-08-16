@@ -1,0 +1,182 @@
+package tui_layout
+
+import "core:c"
+import "core:fmt"
+import "core:unicode/utf8"
+
+import nc "../notcurses"
+
+// render_commands rasterizes the flat Render_Command list to a plane. It only
+// draws what it is told; all geometry and alignment decisions were made by the
+// solver or content emitters upstream.
+render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
+	for i in 0 ..< ctx.command_count {
+		cmd := ctx.commands[i]
+		switch cmd.kind {
+		case .PutStr:
+			render_putstr(pl, cmd)
+		case .Fill_Rect:
+			render_fill(pl, cmd)
+		case .Border:
+			render_border(pl, cmd)
+		case .Render_Graphic:
+			render_graphic(ctx, pl, ncs, cmd)
+		}
+	}
+}
+
+@(private)
+render_putstr :: proc(pl: ^nc.Plane, c: Render_Command) {
+	if c.rect.w <= 0 || c.rect.h <= 0 {return}
+	if c.rect.x < 0 || c.rect.y < 0 {return}
+	text := truncate_to_width(c.text, c.rect.w)
+	if len(text) == 0 {return}
+
+	if c.fg.channels.a > 0 {
+		nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+	}
+	if c.bg.channels.a > 0 {
+		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+	}
+	if c.text_style != {} {
+		nc.set_style(pl, c.text_style)
+	}
+
+	nc.putstr_yx(pl, c.rect.y, c.rect.x, text)
+
+	if c.text_style != {} {
+		nc.clear_style(pl)
+	}
+	if c.fg.channels.a > 0 {
+		nc.set_fg_default(pl)
+	}
+	if c.bg.channels.a > 0 {
+		nc.set_bg_default(pl)
+	}
+}
+
+@(private)
+render_fill :: proc(pl: ^nc.Plane, c: Render_Command) {
+	if c.rect.w <= 0 || c.rect.h <= 0 {return}
+	if c.rect.x < 0 || c.rect.y < 0 {return}
+
+	if c.fill_char == 0 {
+		if c.bg.channels.a <= 0 {return}
+		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+		for dy in 0 ..< c.rect.h {
+			nc.putstr_yx(pl, c.rect.y + dy, c.rect.x, fmt.tprintf("%*s", c.rect.w, " "))
+		}
+		nc.set_bg_default(pl)
+		return
+	}
+
+	if c.fg.channels.a <= 0 {return}
+	nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+	encoded, n_bytes := utf8.encode_rune(c.fill_char)
+	fill_buf := make([]u8, c.rect.w * n_bytes, context.temp_allocator)
+	for i in 0 ..< c.rect.w {
+		copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
+	}
+	nc.putstr_yx(pl, c.rect.y, c.rect.x, string(fill_buf))
+	nc.set_fg_default(pl)
+}
+
+@(private)
+render_border :: proc(pl: ^nc.Plane, c: Render_Command) {
+	r := c.rect
+	if r.w < 2 || r.h < 2 {return}
+	if r.x < 0 || r.y < 0 {return}
+
+	if c.fg.channels.a > 0 {
+		nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+	}
+	if c.bg.channels.a > 0 {
+		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+	}
+
+	for x in r.x ..< r.x + r.w {
+		nc.putstr_yx(pl, r.y, x, "─")
+		nc.putstr_yx(pl, r.y + r.h - 1, x, "─")
+	}
+	for y in r.y ..< r.y + r.h {
+		nc.putstr_yx(pl, y, r.x, "│")
+		nc.putstr_yx(pl, y, r.x + r.w - 1, "│")
+	}
+	nc.putstr_yx(pl, r.y, r.x, "┌")
+	nc.putstr_yx(pl, r.y, r.x + r.w - 1, "┐")
+	nc.putstr_yx(pl, r.y + r.h - 1, r.x, "└")
+	nc.putstr_yx(pl, r.y + r.h - 1, r.x + r.w - 1, "┘")
+
+	if c.fg.channels.a > 0 {
+		nc.set_fg_default(pl)
+	}
+	if c.bg.channels.a > 0 {
+		nc.set_bg_default(pl)
+	}
+}
+
+@(private)
+render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Render_Command) {
+	if cmd.rect.w <= 0 || cmd.rect.h <= 0 {return}
+	if cmd.rect.x < 0 || cmd.rect.y < 0 {return}
+	path := cmd.text
+	if len(path) == 0 {return}
+
+	v, v_ok := nc.visual_from_file(path)
+	if !v_ok {return}
+
+	child := nc.plane_create(
+		pl,
+		&nc.NcplaneOptions {
+			y    = c.int(cmd.rect.y),
+			x    = c.int(cmd.rect.x),
+			rows = c.uint(cmd.rect.h),
+			cols = c.uint(cmd.rect.w),
+		},
+	)
+	if child != nil {
+		vopts: nc.NcvisualOptions
+		if nc.can_pixel(ncs) {
+			vopts = nc.NcvisualOptions {
+				n       = child,
+				scaling = c.int(nc.Ncscale.Scale),
+				blitter = c.int(nc.Ncblitter.Pixel),
+				flags   = u64(nc.NcvisualOption.NoDegrade),
+			}
+		} else {
+			vopts = nc.NcvisualOptions {
+				n       = child,
+				scaling = c.int(nc.Ncscale.Scale),
+				blitter = c.int(nc.Ncblitter.Default),
+			}
+		}
+		nc.visual_blit(ncs, v, &vopts)
+		if ctx.graphic_plane_count < MAX_GRAPHIC_PLANES {
+			ctx.graphic_planes[ctx.graphic_plane_count] = child
+			ctx.graphic_plane_count += 1
+		}
+	}
+	nc.visual_destroy(v)
+}
+
+// truncate_to_width returns a slice of s that fits within max_w visual cells.
+// It never allocates: the result aliases s (graphemes are decoded on a temp
+// allocator only when truncation is actually needed).
+@(private)
+truncate_to_width :: proc(s: string, max_w: int) -> string {
+	if max_w < 1 || len(s) == 0 {return ""}
+	_, _, w := utf8.grapheme_count(s)
+	if w <= max_w {return s}
+
+	graphemes, _, _, _ := utf8.decode_grapheme_clusters(s, true, context.temp_allocator)
+	byte_pos := 0
+	vis := 0
+	for i := 0; i < len(graphemes); i += 1 {
+		g := graphemes[i]
+		if vis + g.width > max_w {break}
+		vis += g.width
+		gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < len(graphemes) else (len(s) - g.byte_index)
+		byte_pos += gb
+	}
+	return s[:byte_pos]
+}

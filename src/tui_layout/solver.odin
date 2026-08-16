@@ -1,6 +1,8 @@
 package tui_layout
 
-solve :: proc(ctx: ^Context($T)) {
+import "core:unicode/utf8"
+
+solve :: proc(ctx: ^Context) {
 	if ctx.node_count == 0 {return}
 
 	resolve_widths(ctx, 0, ctx.root_rect.w)
@@ -11,7 +13,13 @@ solve :: proc(ctx: ^Context($T)) {
 }
 
 @(private)
-resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
+visual_width :: proc(s: string) -> int {
+	_, _, w := utf8.grapheme_count(s)
+	return w
+}
+
+@(private)
+resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 	node := &ctx.nodes[node_idx]
 	node.resolved_w = avail_w
 
@@ -78,7 +86,7 @@ resolve_widths :: proc(ctx: ^Context($T), node_idx: int, avail_w: int) {
 }
 
 @(private)
-resolve_heights_bottom_up :: proc(ctx: ^Context($T), node_idx: int) {
+resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 	node := &ctx.nodes[node_idx]
 
 	if !node.is_group {
@@ -155,7 +163,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context($T), node_idx: int) {
 }
 
 @(private)
-resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int) {
+resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 	node := &ctx.nodes[node_idx]
 
 	if node_idx == 0 {
@@ -241,7 +249,7 @@ resolve_heights_top_down :: proc(ctx: ^Context($T), node_idx: int, avail_h: int)
 }
 
 @(private)
-resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
+resolve_positions :: proc(ctx: ^Context, node_idx: int, r: Rect) {
 	node := &ctx.nodes[node_idx]
 	node.calculated_rect = {r.x, r.y, node.resolved_w, node.resolved_h}
 
@@ -267,7 +275,7 @@ resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
 }
 
 @(private)
-	resolve_floating :: proc(ctx: ^Context($T)) {
+resolve_floating :: proc(ctx: ^Context) {
 	for i in 0 ..< ctx.node_count {
 		node := &ctx.nodes[i]
 		if !node.is_floating {continue}
@@ -329,5 +337,76 @@ resolve_positions :: proc(ctx: ^Context($T), node_idx: int, r: Rect) {
 			resolve_heights_top_down(ctx, i, r.h)
 			resolve_positions(ctx, i, r)
 		}
+	}
+}
+
+// ── Command emission ──
+//
+// The solver emits the flat Render_Command list from the resolved tree. All
+// geometry — including text alignment/valignment — is computed here and baked
+// into command rects. The renderer never does layout math.
+
+emit_tree :: proc(ctx: ^Context) {
+	emit_subtree(ctx, 0)
+}
+
+emit_floating :: proc(ctx: ^Context) {
+	for i in 0 ..< ctx.node_count {
+		if ctx.nodes[i].is_floating {
+			emit_subtree(ctx, i)
+		}
+	}
+}
+
+@(private)
+emit_subtree :: proc(ctx: ^Context, node_idx: int) {
+	node := &ctx.nodes[node_idx]
+	r := node.calculated_rect
+	s := &node.style
+
+	if r.w > 0 && r.h > 0 {
+		if s.bg.channels.a > 0 {
+			emit_fill(ctx, r, s.fg, s.bg)
+		}
+
+		if s.fill_char != 0 && s.fg.channels.a > 0 {
+			emit_fill(ctx, r, s.fg, s.bg, s.fill_char)
+		}
+
+		if s.draw_border {
+			emit_border(ctx, r, s.fg, s.bg)
+		}
+
+		if len(s.text) > 0 {
+			tw := visual_width(s.text)
+			text_x := r.x
+			switch s.align {
+			case .Right:
+				text_x = r.x + r.w - tw
+			case .Center:
+				text_x = r.x + (r.w - tw) / 2
+			case .Left:
+				text_x = r.x
+			}
+
+			text_y := r.y
+			switch s.valign {
+			case .Middle:
+				text_y = r.y + r.h / 2
+			case .Bottom:
+				text_y = r.y + r.h - 1
+			case .Top:
+				text_y = r.y
+			}
+
+			clip_w := max(r.x + r.w - text_x, 0)
+			emit_putstr(ctx, {text_x, text_y, clip_w, r.h}, s.text, s.fg, s.bg, s.text_style)
+		}
+	}
+
+	child := node.first_child
+	for child != -1 {
+		emit_subtree(ctx, child)
+		child = ctx.nodes[child].next_sibling
 	}
 }

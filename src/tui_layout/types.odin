@@ -39,6 +39,7 @@ Size_Kind :: enum {
 	Fill,
 	Content,
 	Fit_Text,
+	Elastic,
 }
 Anchor :: enum {
 	Center,
@@ -85,6 +86,10 @@ content :: proc() -> Pane_Size {
 
 fit_text :: proc(max_height := 0) -> Pane_Size {
 	return {kind = .Fit_Text, h = max_height}
+}
+
+elastic :: proc() -> Pane_Size {
+	return {kind = .Elastic}
 }
 
 Scroll_Align :: enum {

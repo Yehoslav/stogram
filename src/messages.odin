@@ -254,7 +254,7 @@ anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo) -> int {
 	return -1
 }
 
-build_messages :: proc(app: ^App) {
+build_messages :: proc(app: ^App, msg_content_h: int) {
 	if tui.begin_box(&app.ui, "msg_header", .Horizontal, tui.fixed_h(1), opts={fill_char='─'}) {
 		if app.focus == .Messages {
 			tui.text(&app.ui, "label", tui.fill(), "Messages ◀", app.theme.accent, {}, {.Bold})
@@ -280,7 +280,12 @@ build_messages :: proc(app: ^App) {
 			text_align=.Center,
 			text_valign=.Middle,
 			text_style={}
-	}) { }
+	}) {
+		// Emit message rows inline
+		chat_info_w := app.show_chat_info ? 30 : 0
+		msg_w := app.cached_root_width - 25 - chat_info_w
+		build_message_content(app, msg_w, msg_content_h)
+	}
 
 	// Input box — only create when typing
 	if !app.editor.waiting && app.input_box.is_typing {
@@ -307,17 +312,10 @@ build_messages :: proc(app: ^App) {
 	}
 }
 
-// msg_content_content re-enters the msg_content scroll container (pass B),
-// computes the scroll offset from the previous frame's anchor state, and
-// emits tree nodes directly: horizontal boxes for text rows (with status marks),
-// graphic leaves for stickers, plain text for headers and replies.
-msg_content_content :: proc(app: ^App) {
-	r := tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_content"})
-	if r.w == 0 do return
+// build_message_content emits message rows directly inside the msg_content
+// scroll container (single-pass, no begin_scroll re-entry).
+build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	if app.active_idx < 0 do return
-
-	avail_w := r.w
-	msg_rows := r.h
 	if avail_w < 10 do return
 
 	ci := &app.chats[app.active_idx]
@@ -386,20 +384,20 @@ msg_content_content :: proc(app: ^App) {
 		}
 	}
 
-	if id := tui.begin_scroll(&app.ui, {"body", "messages", "msg_content"}); id != 0 {
-		tui.set_scroll(&app.ui, id, ci.msg_scroll)
+	// Set scroll offset
+	id := tui.path_to_id(&app.ui, {"body", "messages", "msg_content"})
+	tui.set_scroll(&app.ui, id, ci.msg_scroll)
 
-		sticker_clip := r
-		sticker_clip.h = max(r.h - 1, 0)
+	sticker_clip := tui.Rect{0, 0, avail_w, msg_rows}
+	sticker_clip.h = max(msg_rows - 1, 0)
 
-		MAX_WIN_MSGS :: 300
-		half := MAX_WIN_MSGS / 2
-		from := min(cursor_idx + half, count - 1)
-		to := max(cursor_idx - half, 0)
+	MAX_WIN_MSGS :: 300
+	half := MAX_WIN_MSGS / 2
+	from := min(cursor_idx + half, count - 1)
+	to := max(cursor_idx - half, 0)
 
-		for midx := from; midx >= to; midx -= 1 {
-			build_message(app, midx, sticker_clip, content_w)
-		}
+	for midx := from; midx >= to; midx -= 1 {
+		build_message(app, midx, sticker_clip, content_w)
 	}
 }
 
@@ -544,17 +542,23 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 	lig := strings.join(lig_lines[:], "\n", context.temp_allocator)
 
 	content_seed := fmt.tprintf("cnt_%d", midx)
-	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.fixed_h(content_h)) {
+	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
 		tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
 		if is_graphic {
-			tui.graphic_leaf(
-				&app.ui, "img",
-				tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
-				msg.file_local_path,
-				sticker_clip,
-			)
+			if tui.begin_box(&app.ui, "col", .Vertical, tui.elastic()) {
+				tui.graphic_leaf(
+					&app.ui, "img",
+					tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
+					msg.file_local_path,
+					sticker_clip,
+				)
+			}
 		} else {
-			tui.text(&app.ui, "content", tui.fill(), strings.join(wrapped[:], "\n"), app.theme.ligature, bg)
+			if tui.begin_box(&app.ui, "col", .Vertical, tui.elastic()) {
+				for wi in 0 ..< len(wrapped) {
+					tui.text(&app.ui, fmt.tprintf("ln_%d", wi), tui.fixed_h(1), wrapped[wi], app.theme.ligature, bg)
+				}
+			}
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 		tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)

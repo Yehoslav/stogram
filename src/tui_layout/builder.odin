@@ -136,7 +136,15 @@ text :: proc(
 	align := Align{},
 	valign := VAlign{},
 ) -> UI_ID {
-	id := leaf(ctx, seed, size)
+	effective_size := size
+	if size.kind == .Fixed && size.h == 0 && len(content) > 0 {
+		lines := 1
+		for i in 0 ..< len(content) {
+			if content[i] == '\n' {lines += 1}
+		}
+		effective_size.h = lines
+	}
+	id := leaf(ctx, seed, effective_size)
 	node := &ctx.nodes[len(ctx.nodes) - 1]
 	node.style.text = content
 	node.style.fg = fg

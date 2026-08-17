@@ -456,7 +456,24 @@ draw :: proc(app: ^App) {
 	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
 
-	// ── Pass A: static shell (+ small dynamic content: input lines) ──
+	app.cached_root_width = cols
+
+	// ── Compute viewport dims upfront ──
+	chat_info_w := app.show_chat_info ? 30 : 0
+	msg_pane_w := cols - 25 - chat_info_w
+	app.cached_input_width = msg_pane_w
+
+	input_h := 0
+	if !app.editor.waiting && app.input_box.is_typing {
+		input_line_w := msg_pane_w - INPUT_PREFIX_WIDTH
+		if input_line_w < 1 {input_line_w = 1}
+		input_lines := input_wrap(app.input_box.text[:], input_line_w)
+		input_h = 1 + min(len(input_lines), MAX_INPUT_VISIBLE_LINES)
+		delete(input_lines)
+	}
+	msg_content_h := max(rows - 2 - input_h, 0)
+
+	// ── Build tree with content rows inline ──
 	if app.focus == .Auth {
 		build_auth(app)
 	} else {
@@ -485,11 +502,13 @@ draw :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Chat list
 			border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
-			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) { }
+			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) {
+				chat_list_content(app, rows - 1)
+			}
 
 			// Messages
 			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
-				build_messages(app)
+				build_messages(app, msg_content_h)
 			}
 
 			// Chat info
@@ -510,21 +529,7 @@ draw :: proc(app: ^App) {
 	// Notifications
 	build_notifications(app, cols)
 
-	// Pass A solve: resolve the static shell, then read the rects the dynamic
-	// content builders need (content width for wrapping, viewport heights for
-	// scroll math).
-	tui.solve(&app.ui)
-
-	app.cached_root_width = cols
-	app.cached_input_width = tui.get_node_rect_by_path(&app.ui, {"body", "messages", "msg_input"}).w
-
-	// ── Pass B: scroll container content (chat rows, message rows) ──
-	if app.focus != .Auth {
-		chat_list_content(app)
-		msg_content_content(app)
-	}
-
-	// Final solve applies the scroll offsets; clip and emit.
+	// Single solve: content is already in the tree.
 	tui.solve(&app.ui)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)

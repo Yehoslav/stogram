@@ -54,7 +54,7 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 			used += inner_w
 		case .Content:
 			used += inner_w
-		case .Fill:
+		case .Fill, .Elastic:
 			fill_count += 1
 		}
 		child = c.next_sibling
@@ -78,7 +78,7 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 			w = inner_w
 		case .Content:
 			w = inner_w
-		case .Fill:
+		case .Fill, .Elastic:
 			w = fill_w
 		}
 		resolve_widths(ctx, child, w)
@@ -100,7 +100,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			}
 		case .Fit_Text:
 			node.resolved_h = 1
-		case .Content:
+		case .Content, .Elastic:
 			node.resolved_h = 1
 		case .Fill:
 			node.resolved_h = 0
@@ -145,7 +145,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			// fixed_w only: missing axis fills the available height (top-down).
 			node.resolved_h = 0
 		}
-	case .Content:
+	case .Content, .Elastic:
 		node.resolved_h = node.content_h
 	case .Fit_Text:
 		// Content height capped at size.h (max_height). A scroll container
@@ -205,7 +205,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 		child := node.first_child
 		for child != -1 {
 			c := &ctx.nodes[child]
-			if c.size.kind == .Fill {
+			if c.size.kind == .Fill || c.size.kind == .Elastic {
 				fill_count += 1
 			} else {
 				used += c.resolved_h
@@ -220,7 +220,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 			child = node.first_child
 			for child != -1 {
 				c := &ctx.nodes[child]
-				if c.size.kind == .Fill {
+				if c.size.kind == .Fill || c.size.kind == .Elastic {
 					h := base_h
 					if extra > 0 {
 						h += 1
@@ -246,7 +246,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 			c := &ctx.nodes[child]
 			// In horizontal groups, non-Fill leaves inherit the group's height
 			// so that tall cells (e.g. sticker ligature) span the full row.
-			if !c.is_group && c.size.kind != .Fill {
+			if !c.is_group && c.size.kind != .Fill && c.size.kind != .Elastic {
 				c.resolved_h = avail_h
 			}
 			resolve_heights_top_down(ctx, child, avail_h)

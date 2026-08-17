@@ -164,13 +164,16 @@ Render_Command :: struct {
 }
 
 Context :: struct {
-	nodes:                [dynamic]UI_Node,
-	stack:                [MAX_DEPTH]int,
-	stack_top:            int,
-	scissor:              Scissor_Stack,
-	root_rect:            Rect,
-	commands:             [MAX_COMMANDS]Render_Command,
-	command_count:        int,
-	graphic_planes:       [MAX_GRAPHIC_PLANES]^nc.Plane,
-	graphic_plane_count:  int,
+	nodes: [dynamic]UI_Node,
 }
+
+// Package-private state: not part of Context so the consumer's stack frame
+// stays small.  Only tui_layout procs touch these directly.
+_ctx_root_rect:           Rect
+_ctx_stack:               [MAX_DEPTH]int
+_ctx_stack_top:           int
+_ctx_scissor:             Scissor_Stack
+_ctx_commands:            [MAX_COMMANDS]Render_Command
+_ctx_command_count:       int
+_ctx_graphic_planes:      [MAX_GRAPHIC_PLANES]^nc.Plane
+_ctx_graphic_plane_count: int

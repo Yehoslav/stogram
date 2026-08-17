@@ -39,7 +39,7 @@ current_scissor :: proc(s: ^Scissor_Stack) -> Rect {
 clip_all :: proc(ctx: ^Context) {
 	sc: Scissor_Stack
 	sc.count = 0
-	push_scissor(&sc, ctx.root_rect)
+	push_scissor(&sc, _ctx_root_rect)
 	clip_subtree(ctx, 0, &sc)
 }
 

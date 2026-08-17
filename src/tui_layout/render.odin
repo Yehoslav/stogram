@@ -10,8 +10,8 @@ import nc "../notcurses"
 // draws what it is told; all geometry and alignment decisions were made by the
 // solver or content emitters upstream.
 render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
-	for i in 0 ..< ctx.command_count {
-		cmd := ctx.commands[i]
+	for i in 0 ..< _ctx_command_count {
+		cmd := _ctx_commands[i]
 		switch cmd.kind {
 		case .PutStr:
 			render_putstr(pl, cmd)
@@ -213,9 +213,9 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 				}
 			}
 		}
-		if ctx.graphic_plane_count < MAX_GRAPHIC_PLANES {
-			ctx.graphic_planes[ctx.graphic_plane_count] = child
-			ctx.graphic_plane_count += 1
+		if _ctx_graphic_plane_count < MAX_GRAPHIC_PLANES {
+			_ctx_graphic_planes[_ctx_graphic_plane_count] = child
+			_ctx_graphic_plane_count += 1
 		}
 	}
 	nc.visual_destroy(v)

@@ -6,10 +6,10 @@ import nc "../notcurses"
 
 init :: proc(ctx: ^Context) {
 	clear(&ctx.nodes)
-	ctx.stack_top = 0
-	ctx.scissor.count = 0
-	ctx.command_count = 0
-	ctx.graphic_plane_count = 0
+	_ctx_stack_top = 0
+	_ctx_scissor.count = 0
+	_ctx_command_count = 0
+	_ctx_graphic_plane_count = 0
 }
 
 destroy :: proc(ctx: ^Context) {
@@ -19,11 +19,11 @@ destroy :: proc(ctx: ^Context) {
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	clear(&ctx.nodes)
-	ctx.stack_top = 0
-	ctx.scissor.count = 0
-	ctx.root_rect = screen_rect
-	ctx.command_count = 0
-	ctx.graphic_plane_count = 0
+	_ctx_stack_top = 0
+	_ctx_scissor.count = 0
+	_ctx_root_rect = screen_rect
+	_ctx_command_count = 0
+	_ctx_graphic_plane_count = 0
 
 	append(&ctx.nodes, UI_Node {
 		id           = ui_id("root", UI_ID(0)),
@@ -33,23 +33,23 @@ begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 		first_child  = -1,
 		next_sibling = -1,
 	})
-	ctx.stack[ctx.stack_top] = 0
-	ctx.stack_top += 1
+	_ctx_stack[_ctx_stack_top] = 0
+	_ctx_stack_top += 1
 }
 
 end_frame :: proc(ctx: ^Context) {
-	ctx.stack_top = 0
+	_ctx_stack_top = 0
 }
 
 // Destroys and clears graphic planes produced by Render_Graphic commands in the
 // previous frame. Call at the start of the draw pass, before begin_frame.
 destroy_graphic_planes :: proc(ctx: ^Context) {
-	for i in 0 ..< ctx.graphic_plane_count {
-		if ctx.graphic_planes[i] != nil {
-			nc.plane_destroy(ctx.graphic_planes[i])
+	for i in 0 ..< _ctx_graphic_plane_count {
+		if _ctx_graphic_planes[i] != nil {
+			nc.plane_destroy(_ctx_graphic_planes[i])
 		}
 	}
-	ctx.graphic_plane_count = 0
+	_ctx_graphic_plane_count = 0
 }
 
 @(private)
@@ -65,8 +65,8 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 		next_sibling = -1,
 	})
 
-	if ctx.stack_top > 0 {
-		parent_idx := ctx.stack[ctx.stack_top - 1]
+	if _ctx_stack_top > 0 {
+		parent_idx := _ctx_stack[_ctx_stack_top - 1]
 		ctx.nodes[idx].parent = parent_idx
 		p := &ctx.nodes[parent_idx]
 		if p.first_child == -1 {
@@ -83,28 +83,28 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 }
 
 begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size) -> bool {
-	if ctx.stack_top == 0 do return false
-	parent_idx := ctx.stack[ctx.stack_top - 1]
+	if _ctx_stack_top == 0 do return false
+	parent_idx := _ctx_stack[_ctx_stack_top - 1]
 	parent_id := ctx.nodes[parent_idx].id
 	id := ui_id(seed, parent_id)
 
 	idx := push_node(ctx, id, true, axis, size)
 	if idx < 0 do return false
 
-	ctx.stack[ctx.stack_top] = idx
-	ctx.stack_top += 1
+	_ctx_stack[_ctx_stack_top] = idx
+	_ctx_stack_top += 1
 	return true
 }
 
 end_box :: proc(ctx: ^Context) {
-	if ctx.stack_top > 1 {
-		ctx.stack_top -= 1
+	if _ctx_stack_top > 1 {
+		_ctx_stack_top -= 1
 	}
 }
 
 leaf :: proc(ctx: ^Context, seed: string, size: Pane_Size) -> UI_ID {
-	if ctx.stack_top == 0 {return UI_ID(0)}
-	parent_idx := ctx.stack[ctx.stack_top - 1]
+	if _ctx_stack_top == 0 {return UI_ID(0)}
+	parent_idx := _ctx_stack[_ctx_stack_top - 1]
 	parent_id := ctx.nodes[parent_idx].id
 	id := ui_id(seed, parent_id)
 
@@ -188,19 +188,19 @@ begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, o
 	})
 	idx := len(ctx.nodes) - 1
 
-	ctx.stack[ctx.stack_top] = idx
-	ctx.stack_top += 1
+	_ctx_stack[_ctx_stack_top] = idx
+	_ctx_stack_top += 1
 }
 
 end_floating :: proc(ctx: ^Context) {
-	if ctx.stack_top > 0 {
-		ctx.stack_top -= 1
+	if _ctx_stack_top > 0 {
+		_ctx_stack_top -= 1
 	}
 }
 
 current_node :: proc(ctx: ^Context) -> ^UI_Node {
-	if ctx.stack_top == 0 {return nil}
-	return &ctx.nodes[ctx.stack[ctx.stack_top - 1]]
+	if _ctx_stack_top == 0 {return nil}
+	return &ctx.nodes[_ctx_stack[_ctx_stack_top - 1]]
 }
 
 get_node_rect :: proc(ctx: ^Context, id: UI_ID) -> Rect {
@@ -241,14 +241,14 @@ get_node_rect_by_path :: proc(ctx: ^Context, path: []string) -> Rect {
 // build pass) by path and pushes it onto the builder stack. Subsequent leaf
 // calls append rows to it. Returns the container's id, or UI_ID(0) on failure.
 begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
-	if ctx.stack_top >= MAX_DEPTH {return UI_ID(0)}
+	if _ctx_stack_top >= MAX_DEPTH {return UI_ID(0)}
 	id := path_to_id(ctx, path)
 	idx := find_node(ctx, id)
 	if idx < 0 {return UI_ID(0)}
 	node := &ctx.nodes[idx]
 	if !node.is_group || !node.scroll.vertical {return UI_ID(0)}
-	ctx.stack[ctx.stack_top] = idx
-	ctx.stack_top += 1
+	_ctx_stack[_ctx_stack_top] = idx
+	_ctx_stack_top += 1
 	return id
 }
 
@@ -277,9 +277,9 @@ get_scroll :: proc(ctx: ^Context, id: UI_ID) -> int {
 
 @(private)
 emit_command :: proc(ctx: ^Context, c: Render_Command) {
-	if ctx.command_count >= MAX_COMMANDS {return}
-	ctx.commands[ctx.command_count] = c
-	ctx.command_count += 1
+	if _ctx_command_count >= MAX_COMMANDS {return}
+	_ctx_commands[_ctx_command_count] = c
+	_ctx_command_count += 1
 }
 
 emit_putstr :: proc(ctx: ^Context, rect: Rect, text: string, fg, bg: UI_Color, text_style := Text_Style{}) {

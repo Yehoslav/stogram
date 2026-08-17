@@ -5,11 +5,11 @@ import "core:unicode/utf8"
 solve :: proc(ctx: ^Context) {
 	if len(ctx.nodes) == 0 {return}
 
-	resolve_widths(ctx, 0, ctx.root_rect.w)
+	resolve_widths(ctx, 0, _ctx_root_rect.w)
 	resolve_heights_bottom_up(ctx, 0)
-	resolve_heights_top_down(ctx, 0, ctx.root_rect.h)
+	resolve_heights_top_down(ctx, 0, _ctx_root_rect.h)
 	resolve_scroll(ctx)
-	resolve_positions(ctx, 0, ctx.root_rect)
+	resolve_positions(ctx, 0, _ctx_root_rect)
 	resolve_floating(ctx)
 }
 
@@ -307,7 +307,7 @@ resolve_floating :: proc(ctx: ^Context) {
 		auto_fit_v := node.is_group && node.first_child != -1 && node.float_h == 0
 
 		if auto_fit_v {
-			resolve_widths(ctx, i, ctx.root_rect.w)
+			resolve_widths(ctx, i, _ctx_root_rect.w)
 			resolve_heights_bottom_up(ctx, i)
 
 			total := 0
@@ -323,29 +323,29 @@ resolve_floating :: proc(ctx: ^Context) {
 		switch node.anchor {
 		case .Center:
 			r = {
-				ctx.root_rect.x + ctx.root_rect.w / 2 - node.float_w / 2,
-				ctx.root_rect.y + ctx.root_rect.h / 2 - node.float_h / 2,
+				_ctx_root_rect.x + _ctx_root_rect.w / 2 - node.float_w / 2,
+				_ctx_root_rect.y + _ctx_root_rect.h / 2 - node.float_h / 2,
 				node.float_w,
 				node.float_h,
 			}
 		case .Top_Right:
 			r = {
-				ctx.root_rect.x + ctx.root_rect.w - node.float_w - node.offset_x,
-				ctx.root_rect.y + 1 + node.offset_y,
+				_ctx_root_rect.x + _ctx_root_rect.w - node.float_w - node.offset_x,
+				_ctx_root_rect.y + 1 + node.offset_y,
 				node.float_w,
 				node.float_h,
 			}
 		case .Top_Left:
 			r = {
-				ctx.root_rect.x + node.offset_x,
-				ctx.root_rect.y + node.offset_y,
+				_ctx_root_rect.x + node.offset_x,
+				_ctx_root_rect.y + node.offset_y,
 				node.float_w,
 				node.float_h,
 			}
 		case .Bottom_Left:
 			r = {
-				ctx.root_rect.x + node.offset_x,
-				ctx.root_rect.y + ctx.root_rect.h - node.float_h - node.offset_y,
+				_ctx_root_rect.x + node.offset_x,
+				_ctx_root_rect.y + _ctx_root_rect.h - node.float_h - node.offset_y,
 				node.float_w,
 				node.float_h,
 			}

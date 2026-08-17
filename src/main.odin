@@ -484,7 +484,8 @@ draw :: proc(app: ^App) {
 		// Body: horizontal layout
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Chat list
-			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}}) { }
+			border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
+			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) { }
 
 			// Messages
 			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
@@ -493,7 +494,12 @@ draw :: proc(app: ^App) {
 
 			// Chat info
 			if app.show_chat_info {
-				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) { }
+				if tui.begin_box(&app.ui, "chat_info", .Horizontal, tui.fixed_w(30)) {
+					tui.text(&app.ui, "sep", tui.fixed_w(1), "│", app.theme.border)
+					if tui.begin_box(&app.ui, "info_content", .Vertical, tui.fill()) {
+						build_chat_info(app)
+					}
+				}
 			}
 		}
 	}
@@ -523,60 +529,36 @@ draw :: proc(app: ^App) {
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
 	input_box_overlay(app)
-	chat_info_emit(app)
-	auth_emit(app)
-	chat_list_overlay(app)
 	tui.emit_floating(&app.ui)
 
 	tui.render_commands(&app.ui, app.pl, app.ncs)
 }
 
-chat_info_emit :: proc(app: ^App) {
-	r := tui.get_node_rect_by_path(&app.ui, {"body", "chat_info"})
-	if r.w == 0 {return}
-
-	// separator along left edge
-	tui.emit_fill(&app.ui, {r.x, r.y, 1, r.h}, app.theme.border, {}, '│')
-
+build_chat_info :: proc(app: ^App) {
 	if app.active_idx < 0 {return}
 	ci := &app.chats[app.active_idx]
 
-	half := r.h / 2
+	tui.text(&app.ui, "hdr1", tui.fixed_h(1), "Chat Info", app.theme.accent)
+	tui.text(&app.ui, "id", tui.fixed_h(1), fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary)
+	tui.text(&app.ui, "ri", tui.fixed_h(1), fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id), app.theme.text_secondary)
+	tui.text(&app.ui, "ro", tui.fixed_h(1), fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id), app.theme.text_secondary)
+	tui.text(&app.ui, "ur", tui.fixed_h(1), fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary)
 
-	// ── top half: chat info ──
-	tui.emit_putstr(&app.ui, {r.x + 2, r.y, r.w, 1}, "Chat Info", app.theme.accent, {})
-	tui.emit_putstr(&app.ui, {r.x + 2, r.y + 2, r.w, 1}, fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary, {})
-	tui.emit_putstr(
-		&app.ui,
-		{r.x + 2, r.y + 3, r.w, 1},
-		fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
-		app.theme.text_secondary,
-		{},
-	)
-	tui.emit_putstr(
-		&app.ui,
-		{r.x + 2, r.y + 4, r.w, 1},
-		fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
-		app.theme.text_secondary,
-		{},
-	)
-	tui.emit_putstr(&app.ui, {r.x + 2, r.y + 5, r.w, 1}, fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary, {})
+	tui.leaf(&app.ui, "spacer", tui.fill())
 
-	// ── bottom half: message under cursor ──
-	bottom_y := r.y + half + 1
-	tui.emit_putstr(&app.ui, {r.x + 2, bottom_y, r.w, 1}, "Cursor Message", app.theme.accent, {})
+	tui.text(&app.ui, "hdr2", tui.fixed_h(1), "Cursor Message", app.theme.accent)
 
 	cursor_idx := get_cursor_idx(ci)
 	if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
 		msg := &ci.messages[cursor_idx]
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 2, r.w, 1}, fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 3, r.w, 1}, fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 4, r.w, 1}, fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 5, r.w, 1}, fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 6, r.w, 1}, fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 7, r.w, 1}, fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 8, r.w, 1}, fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary, {})
-		tui.emit_putstr(&app.ui, {r.x + 2, bottom_y + 9, r.w, 1}, fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary, {})
+		tui.text(&app.ui, "mid", tui.fixed_h(1), fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary)
+		tui.text(&app.ui, "mdate", tui.fixed_h(1), fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary)
+		tui.text(&app.ui, "msend", tui.fixed_h(1), fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary)
+		tui.text(&app.ui, "mout", tui.fixed_h(1), fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary)
+		tui.text(&app.ui, "medt", tui.fixed_h(1), fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary)
+		tui.text(&app.ui, "mfwd", tui.fixed_h(1), fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary)
+		tui.text(&app.ui, "mrep", tui.fixed_h(1), fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary)
+		tui.text(&app.ui, "mpnd", tui.fixed_h(1), fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary)
 	}
 }
 

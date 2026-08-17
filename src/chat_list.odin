@@ -132,13 +132,3 @@ chat_list_content :: proc(app: ^App) {
 		}
 	}
 }
-
-// chat_list_overlay draws the right-edge separator after tree emission so row
-// backgrounds never paint over it.
-chat_list_overlay :: proc(app: ^App) {
-	r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
-	if r.w == 0 {return}
-
-	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
-	tui.emit_fill(&app.ui, {r.x + r.w - 1, r.y, 1, r.h}, border_col, {}, '│')
-}

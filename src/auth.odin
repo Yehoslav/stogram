@@ -131,21 +131,21 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 }
 
 build_auth :: proc(app: ^App) {
-	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
-	}
-}
-
-auth_emit :: proc(app: ^App) {
 	if app.auth.step == .Ready {return}
-	r := tui.get_node_rect_by_path(&app.ui, {"auth"})
-	if r.w == 0 {return}
-	rows := r.h
-	if info := strings.to_string(app.auth.info_buf); info != "" {
-		tui.emit_putstr(&app.ui, {r.x, r.y + rows - 2, r.w, 1}, info, app.theme.text_secondary, {})
-	}
-	if prompt := strings.to_string(app.auth.prompt_buf); prompt != "" {
-		tui.emit_putstr(&app.ui, {r.x + 2, r.y + rows / 2 - 1, r.w, 1}, prompt, app.theme.text_primary, {})
-		input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
-		tui.emit_putstr(&app.ui, {r.x + 2, r.y + rows / 2, r.w, 1}, input_line, app.theme.text_primary, {})
+	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
+		tui.leaf(&app.ui, "top_spacer", tui.fill())
+
+		prompt := strings.to_string(app.auth.prompt_buf)
+		if prompt != "" {
+			tui.text(&app.ui, "prompt", tui.fixed_h(1), prompt, app.theme.text_primary)
+			input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
+			tui.text(&app.ui, "input", tui.fixed_h(1), input_line, app.theme.text_primary)
+		}
+
+		tui.leaf(&app.ui, "bot_spacer", tui.fill())
+
+		if info := strings.to_string(app.auth.info_buf); info != "" {
+			tui.text(&app.ui, "info", tui.fixed_h(1), info, app.theme.text_secondary)
+		}
 	}
 }

@@ -435,4 +435,8 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 		emit_subtree(ctx, child)
 		child = ctx.nodes[child].next_sibling
 	}
+
+	if s.border_right && r.w > 0 && r.h > 0 && s.border_right_fg.channels.a > 0 {
+		emit_fill(ctx, {r.x + r.w - 1, r.y, 1, r.h}, s.border_right_fg, {}, '│')
+	}
 }

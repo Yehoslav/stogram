@@ -102,6 +102,8 @@ begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size, opts
 	node.style.align = opts.text_align
 	node.style.valign = opts.text_valign
 	node.style.text_style = opts.text_style
+	node.style.border_right = opts.border_right
+	node.style.border_right_fg = opts.border_right_fg
 
 	_ctx_stack[_ctx_stack_top] = idx
 	_ctx_stack_top += 1

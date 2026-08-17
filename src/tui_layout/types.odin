@@ -98,15 +98,17 @@ Scroll_Config :: struct {
 }
 
 Box_Options :: struct {
-	scroll:       Scroll_Config,
-	fill_char:    rune,
-	draw_border:  bool,
-	fg:           UI_Color,
-	bg:           UI_Color,
-	text:         string,
-	text_align:   Align,
-	text_valign:  VAlign,
-	text_style:   Text_Style,
+	scroll:          Scroll_Config,
+	fill_char:       rune,
+	draw_border:     bool,
+	fg:              UI_Color,
+	bg:              UI_Color,
+	text:            string,
+	text_align:      Align,
+	text_valign:     VAlign,
+	text_style:      Text_Style,
+	border_right:    bool,
+	border_right_fg: UI_Color,
 }
 
 Floating_Options :: struct {
@@ -116,14 +118,16 @@ Floating_Options :: struct {
 }
 
 Node_Style :: struct {
-	fg:          UI_Color,
-	bg:          UI_Color,
-	text:        string,
-	draw_border: bool,
-	fill_char:   rune,
-	text_style:  Text_Style,
-	align:       Align,
-	valign:      VAlign,
+	fg:              UI_Color,
+	bg:              UI_Color,
+	text:            string,
+	draw_border:     bool,
+	fill_char:       rune,
+	text_style:      Text_Style,
+	align:           Align,
+	valign:          VAlign,
+	border_right:    bool,
+	border_right_fg: UI_Color,
 }
 
 MAX_DEPTH :: 8

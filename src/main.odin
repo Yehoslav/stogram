@@ -463,7 +463,6 @@ draw :: proc(app: ^App) {
 		// Header row
 		if tui.begin_box(&app.ui, "header", .Horizontal, tui.fixed_h(1)) {
 			if tui.begin_box(&app.ui, "header_title", .Horizontal, tui.fill()) {
-				node := tui.current_node(&app.ui)
 				strings.builder_reset(&app.title_buf)
 				if app.my_username != "" {
 					strings.write_string(&app.title_buf, app.my_username)
@@ -475,34 +474,26 @@ draw :: proc(app: ^App) {
 					strings.write_string(&app.title_buf, ":")
 					strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
 				}
-				node.style.text = strings.to_string(app.title_buf)
-				node.style.text_style = {.Bold}
-				node.style.fg = app.theme.accent
+				tui.text(&app.ui, "title", tui.fill(), strings.to_string(app.title_buf), app.theme.accent, {}, {.Bold})
 			}
 			if tui.begin_box(&app.ui, "header_status", .Horizontal, tui.fill()) {
-				node := tui.current_node(&app.ui)
-				node.style.text = strings.to_string(app.status_buf)
-				node.style.fg = app.theme.text_secondary
-				node.style.align = .Right
+				tui.text(&app.ui, "status", tui.fill(), strings.to_string(app.status_buf), app.theme.text_secondary, {}, {}, .Right)
 			}
 		}
 
 		// Body: horizontal layout
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Chat list
-			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25)) {
-				tui.current_node(&app.ui).scroll.vertical = true
-			}
+			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}}) { }
 
 			// Messages
 			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
 				build_messages(app)
 			}
 
-			// Chat info (debug)
+			// Chat info
 			if app.show_chat_info {
-				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) {
-				}
+				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) { }
 			}
 		}
 	}
@@ -536,6 +527,7 @@ draw :: proc(app: ^App) {
 	auth_emit(app)
 	chat_list_overlay(app)
 	tui.emit_floating(&app.ui)
+
 	tui.render_commands(&app.ui, app.pl, app.ncs)
 }
 

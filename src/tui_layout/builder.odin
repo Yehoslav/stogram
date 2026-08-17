@@ -83,7 +83,7 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 }
 
 @(require_results, deferred_none = end_box)
-begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size) -> bool {
+begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size, opts := Box_Options{}) -> bool {
 	if _ctx_stack_top == 0 do return false
 	parent_idx := _ctx_stack[_ctx_stack_top - 1]
 	parent_id := ctx.nodes[parent_idx].id
@@ -91,6 +91,17 @@ begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size) -> b
 
 	idx := push_node(ctx, id, true, axis, size)
 	if idx < 0 do return false
+
+	node := &ctx.nodes[idx]
+	node.scroll = opts.scroll
+	node.style.fill_char = opts.fill_char
+	node.style.draw_border = opts.draw_border
+	node.style.fg = opts.fg
+	node.style.bg = opts.bg
+	node.style.text = opts.text
+	node.style.align = opts.text_align
+	node.style.valign = opts.text_valign
+	node.style.text_style = opts.text_style
 
 	_ctx_stack[_ctx_stack_top] = idx
 	_ctx_stack_top += 1
@@ -120,6 +131,8 @@ text :: proc(
 	fg := UI_Color{},
 	bg := UI_Color{},
 	text_style := Text_Style{},
+	align := Align{},
+	valign := VAlign{},
 ) -> UI_ID {
 	id := leaf(ctx, seed, size)
 	node := &ctx.nodes[len(ctx.nodes) - 1]
@@ -127,6 +140,8 @@ text :: proc(
 	node.style.fg = fg
 	node.style.bg = bg
 	node.style.text_style = text_style
+	node.style.align = align
+	node.style.valign = valign
 	return id
 }
 
@@ -171,7 +186,7 @@ floating :: proc(
 }
 
 @(deferred_none = end_floating)
-begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0) {
+begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0, opts := Floating_Options{}) {
 	id := ui_id(seed, UI_ID(0))
 
 	append(&ctx.nodes, UI_Node {
@@ -184,6 +199,7 @@ begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, o
 		float_h      = h,
 		offset_x     = offset_x,
 		offset_y     = offset_y,
+		style        = {fg = opts.fg, bg = opts.bg, draw_border = opts.draw_border},
 		parent       = -1,
 		first_child  = -1,
 		next_sibling = -1,
@@ -249,6 +265,7 @@ begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	if idx < 0 {return UI_ID(0)}
 	node := &ctx.nodes[idx]
 	if !node.is_group || !node.scroll.vertical {return UI_ID(0)}
+	node.style.text = ""  // clear empty-state text on re-entry
 	_ctx_stack[_ctx_stack_top] = idx
 	_ctx_stack_top += 1
 	return id

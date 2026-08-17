@@ -255,75 +255,52 @@ anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo) -> int {
 }
 
 build_messages :: proc(app: ^App) {
-	if tui.begin_box(&app.ui, "msg_header", .Vertical, tui.fixed_h(1)) {
-		node := tui.current_node(&app.ui)
-		node.style.fg = app.theme.text_secondary
-		node.style.fill_char = '─'
+	if tui.begin_box(&app.ui, "msg_header", .Horizontal, tui.fixed_h(1), opts={fill_char='─'}) {
 		if app.focus == .Messages {
-			node.style.text = "Messages ◀"
-			node.style.text_style = {.Bold}
-			node.style.fg = app.theme.accent
+			tui.text(&app.ui, "label", tui.fill(), "Messages ◀", app.theme.accent, {}, {.Bold})
 		} else {
-			node.style.text = "Messages"
+			tui.text(&app.ui, "label", tui.fill(), "Messages", app.theme.text_secondary)
 		}
 	}
 
 	if app.active_idx < 0 {
-		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
-			node := tui.current_node(&app.ui)
-			node.scroll.vertical = true
-			node.scroll.align = .Bottom
-			node.style.text = "Select a chat"
-			node.style.fg = app.theme.text_dim
-			node.style.align = .Center
-			node.style.valign = .Middle
-		}
+		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
+			scroll={vertical=true, align=.Bottom},
+			text="Select a chat",
+			text_align=.Center,
+			text_valign=.Middle,
+			text_style={}
+		}) { }
 		return
 	}
 
-	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill()) {
-		node := tui.current_node(&app.ui)
-		node.scroll.vertical = true
-		node.scroll.align = .Bottom
-		ci := &app.chats[app.active_idx]
-		if len(ci.messages) == 0 {
-			node.style.text = "No messages"
-			node.style.fg = app.theme.text_dim
-			node.style.align = .Center
-			node.style.valign = .Middle
-		}
-	}
+	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
+			scroll={vertical=true, align=.Bottom},
+			text="No messages",
+			text_align=.Center,
+			text_valign=.Middle,
+			text_style={}
+	}) { }
 
 	// Input box — only create when typing
 	if !app.editor.waiting && app.input_box.is_typing {
 		if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
 			// Context bar (reply or edit)
 			if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
-				if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1)) {
-					node := tui.current_node(&app.ui)
-					node.style.fg = app.theme.accent
-					node.style.bg = app.theme.input_bg
+				if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
 					if app.input_box.editing_msg_id != 0 {
-						node.style.text = "─ Editing message..."
+						tui.text(&app.ui, "ctx", tui.fill(), "─ Editing message...", app.theme.accent, app.theme.input_bg)
 					} else if app.input_box.reply_target.msg_id != 0 {
 						avail_w := max(app.cached_root_width - 25, 40)
 						max_vis_w := max(avail_w - 8, 1)
 						snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
-						node.style.text = fmt.tprintf(
-							"─  ↳%s: %s",
-							app.input_box.reply_target.sender,
-							snippet,
-						)
+						reply_line := fmt.tprintf("─  ↳%s: %s", app.input_box.reply_target.sender, snippet)
+						tui.text(&app.ui, "ctx", tui.fill(), reply_line, app.theme.accent, app.theme.input_bg)
 					}
 				}
 			}
 			// Input text — scroll container sized by its wrapped lines
-			if tui.begin_box(
-				&app.ui,
-				"input_text",
-				.Vertical,
-				tui.fit_text(MAX_INPUT_VISIBLE_LINES),
-			) {
+			if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
 				input_box_content(app)
 			}
 		}
@@ -412,7 +389,6 @@ msg_content_content :: proc(app: ^App) {
 	// ── Emit pass ──
 	if id := tui.begin_scroll(&app.ui, {"body", "messages", "msg_content"}); id != 0 {
 
-		tui.current_node(&app.ui).style.text = ""
 		tui.set_scroll(&app.ui, id, ci.msg_scroll)
 
 		sticker_clip := r
@@ -427,174 +403,174 @@ msg_content_content :: proc(app: ^App) {
 			msg := &msgs[midx]
 
 			is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
-		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
-		if msg.forwarded {is_first = true}
+			is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
+			if msg.forwarded {is_first = true}
 
-		is_cursor := midx == cursor_idx
-		bg := UI_Color{}
-		if is_cursor {bg = app.theme.cursor_bg}
+			is_cursor := midx == cursor_idx
+			bg := UI_Color{}
+			if is_cursor {bg = app.theme.cursor_bg}
 
-		// ── Header row ──
-		if is_first {
-			header_text: string
-			if msg.forwarded {
-				header_text = fmt.tprintf("↻  %s", msg.forward_from_name)
-			} else {
-				who := get_sender_name(app, msg)
-				header_text = fmt.tprintf("○  %s %s", format_time(msg.date), who)
-			}
-			fg := app.theme.in_name
-			if msg.outgoing {
-				fg = app.theme.out_name
-			}
-			if msg.forwarded {
-				fg = app.theme.forwarded_text
-			}
-			if !is_cursor && app.focus != .Messages {
-				fg = app.theme.text_dim
-			}
-			tui.text(&app.ui, fmt.tprintf("hdr_%d", midx), tui.fixed_h(1), header_text, fg, bg)
-		}
-
-		// ── Reply row ──
-		if msg.reply_to_msg_id != 0 {
-			reply_who := "Unknown"
-			reply_snippet := ""
-			if msg.reply_to_content != "" {
-				reply_who = msg.reply_to_sender
-				reply_snippet = msg.reply_to_content
-			} else if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
-				reply_who = get_sender_name(app, rmsg)
-				reply_snippet = rmsg.content
-			}
-			if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
-				reply_snippet = reply_snippet[:nl]
-			}
-			if reply_snippet == "" {reply_snippet = "Unknown message"}
-			fg := app.theme.in_reply
-			if msg.outgoing {fg = app.theme.out_reply}
-			if !is_cursor && app.focus != .Messages {
-				fg = app.theme.text_dim
-			}
-			tui.text(
-				&app.ui,
-				fmt.tprintf("rpl_%d", midx),
-				tui.fixed_h(1),
-				fmt.tprintf("│  ↱%s: %s", reply_who, reply_snippet),
-				fg,
-				bg,
-			)
-		}
-
-		// ── Sticker ──
-		if msg.media_type == .Sticker {
-			emoji := msg.content
-			if emoji == "" {emoji = "🖼️"}
-			if msg.file_local_path != "" {
-				tui.graphic_leaf(
-					&app.ui,
-					fmt.tprintf("stk_%d", midx),
-					tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
-					msg.file_local_path,
-					sticker_clip,
-				)
-				// Add NCSTICKER_ROWS-1 empty entries to msg_row_map so the
-				// counting pass and emit pass stay in sync — the counting
-				// pass already added them.
-			} else {
-				for ri in 1 ..= NCSTICKER_ROWS {
-					prefix: string
-					if ri == 1 {
-						if is_last {prefix = "╰─ "} else {prefix = "├─ "}
-					} else {
-						if is_last {prefix = "   "} else {prefix = "│  "}
-					}
-					fg := app.theme.in_text
-					if msg.outgoing {fg = app.theme.out_text}
-					if !is_cursor && app.focus != .Messages {
-						fg = app.theme.text_dim
-					}
-					tui.text(
-						&app.ui,
-						fmt.tprintf("stk_%d_%d", midx, ri),
-						tui.fixed_h(1),
-						fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
-						fg,
-						bg,
-					)
-				}
-			}
-		} else {
-			// ── Text message ──
-			txt := msg.content
-			if txt == "" {txt = "[non-text message]"}
-			if msg.media_type != .Text && msg.media_type != .Other {
-				if msg.file_id != 0 &&
-				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-					txt = fmt.tprintf("⬇ %s", txt)
-				}
-			}
-
-			wrapped := wrap_text(txt, content_w - 2)
-
-			for wi := 0; wi < len(wrapped); wi += 1 {
-				prefix: string
-				if wi == 0 {
-					if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+			// ── Header row ──
+			if is_first {
+				header_text: string
+				if msg.forwarded {
+					header_text = fmt.tprintf("↻  %s", msg.forward_from_name)
 				} else {
-					if is_last {prefix = "   "} else {prefix = "│  "}
+					who := get_sender_name(app, msg)
+					header_text = fmt.tprintf("○  %s %s", format_time(msg.date), who)
 				}
-
-				fg := app.theme.in_text
+				fg := app.theme.in_name
 				if msg.outgoing {
-					fg = app.theme.out_text
+					fg = app.theme.out_name
+				}
+				if msg.forwarded {
+					fg = app.theme.forwarded_text
 				}
 				if !is_cursor && app.focus != .Messages {
 					fg = app.theme.text_dim
 				}
-				if msg.pending {
+				tui.text(&app.ui, fmt.tprintf("hdr_%d", midx), tui.fixed_h(1), header_text, fg, bg)
+			}
+
+			// ── Reply row ──
+			if msg.reply_to_msg_id != 0 {
+				reply_who := "Unknown"
+				reply_snippet := ""
+				if msg.reply_to_content != "" {
+					reply_who = msg.reply_to_sender
+					reply_snippet = msg.reply_to_content
+				} else if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
+					reply_who = get_sender_name(app, rmsg)
+					reply_snippet = rmsg.content
+				}
+				if nl := strings.index_byte(reply_snippet, '\n'); nl >= 0 {
+					reply_snippet = reply_snippet[:nl]
+				}
+				if reply_snippet == "" {reply_snippet = "Unknown message"}
+				fg := app.theme.in_reply
+				if msg.outgoing {fg = app.theme.out_reply}
+				if !is_cursor && app.focus != .Messages {
 					fg = app.theme.text_dim
 				}
+				tui.text(
+					&app.ui,
+					fmt.tprintf("rpl_%d", midx),
+					tui.fixed_h(1),
+					fmt.tprintf("│  ↱%s: %s", reply_who, reply_snippet),
+					fg,
+					bg,
+				)
+			}
 
-				clipped := fmt.tprintf("%s%s", prefix, wrapped[wi])
-				if avail_w >= 1 {
-					clipped = grapheme_truncate(clipped, avail_w)
-				}
-
-				// Status marks (first line only)
-				edited_mark := " "
-				edited_fg := fg
-				seen_mark := " "
-				seen_fg := fg
-				if wi == 0 {
-					if msg.edited {
-						edited_mark = "✎"
-						edited_fg = app.theme.edited_text
-					}
-					if msg.outgoing {
-						if msg.id <= ci.last_read_outbox_msg_id {
-							seen_mark = "●"
-							seen_fg = app.theme.unread_dot
+			// ── Sticker ──
+			if msg.media_type == .Sticker {
+				emoji := msg.content
+				if emoji == "" {emoji = "🖼️"}
+				if msg.file_local_path != "" {
+					tui.graphic_leaf(
+						&app.ui,
+						fmt.tprintf("stk_%d", midx),
+						tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
+						msg.file_local_path,
+						sticker_clip,
+					)
+					// Add NCSTICKER_ROWS-1 empty entries to msg_row_map so the
+					// counting pass and emit pass stay in sync — the counting
+					// pass already added them.
+				} else {
+					for ri in 1 ..= NCSTICKER_ROWS {
+						prefix: string
+						if ri == 1 {
+							if is_last {prefix = "╰─ "} else {prefix = "├─ "}
 						} else {
-							seen_mark = "○"
-							seen_fg = app.theme.status_read
+							if is_last {prefix = "   "} else {prefix = "│  "}
 						}
-					} else {
-						if ci.last_read_inbox_msg_id > 0 && msg.id > ci.last_read_inbox_msg_id {
-							seen_mark = "+"
-							seen_fg = app.theme.unread_dot
+						fg := app.theme.in_text
+						if msg.outgoing {fg = app.theme.out_text}
+						if !is_cursor && app.focus != .Messages {
+							fg = app.theme.text_dim
 						}
+						tui.text(
+							&app.ui,
+							fmt.tprintf("stk_%d_%d", midx, ri),
+							tui.fixed_h(1),
+							fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
+							fg,
+							bg,
+						)
+					}
+				}
+			} else {
+				// ── Text message ──
+				txt := msg.content
+				if txt == "" {txt = "[non-text message]"}
+				if msg.media_type != .Text && msg.media_type != .Other {
+					if msg.file_id != 0 &&
+					   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+						txt = fmt.tprintf("⬇ %s", txt)
 					}
 				}
 
-				row_seed := fmt.tprintf("row_%d_%d", midx, wi)
-				if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
-					tui.text(&app.ui, "t", tui.fill(), clipped, fg, bg)
-					tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
-					tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
+				wrapped := wrap_text(txt, content_w - 2)
+
+				for wi := 0; wi < len(wrapped); wi += 1 {
+					prefix: string
+					if wi == 0 {
+						if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+					} else {
+						if is_last {prefix = "   "} else {prefix = "│  "}
+					}
+
+					fg := app.theme.in_text
+					if msg.outgoing {
+						fg = app.theme.out_text
+					}
+					if !is_cursor && app.focus != .Messages {
+						fg = app.theme.text_dim
+					}
+					if msg.pending {
+						fg = app.theme.text_dim
+					}
+
+					clipped := fmt.tprintf("%s%s", prefix, wrapped[wi])
+					if avail_w >= 1 {
+						clipped = grapheme_truncate(clipped, avail_w)
+					}
+
+					// Status marks (first line only)
+					edited_mark := " "
+					edited_fg := fg
+					seen_mark := " "
+					seen_fg := fg
+					if wi == 0 {
+						if msg.edited {
+							edited_mark = "✎"
+							edited_fg = app.theme.edited_text
+						}
+						if msg.outgoing {
+							if msg.id <= ci.last_read_outbox_msg_id {
+								seen_mark = "●"
+								seen_fg = app.theme.unread_dot
+							} else {
+								seen_mark = "○"
+								seen_fg = app.theme.status_read
+							}
+						} else {
+							if ci.last_read_inbox_msg_id > 0 && msg.id > ci.last_read_inbox_msg_id {
+								seen_mark = "+"
+								seen_fg = app.theme.unread_dot
+							}
+						}
+					}
+
+					row_seed := fmt.tprintf("row_%d_%d", midx, wi)
+					if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
+						tui.text(&app.ui, "t", tui.fill(), clipped, fg, bg)
+						tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
+						tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
+					}
 				}
 			}
 		}
 	}
-}
 }

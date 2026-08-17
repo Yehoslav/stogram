@@ -97,6 +97,24 @@ Scroll_Config :: struct {
 	align:    Scroll_Align,
 }
 
+Box_Options :: struct {
+	scroll:       Scroll_Config,
+	fill_char:    rune,
+	draw_border:  bool,
+	fg:           UI_Color,
+	bg:           UI_Color,
+	text:         string,
+	text_align:   Align,
+	text_valign:  VAlign,
+	text_style:   Text_Style,
+}
+
+Floating_Options :: struct {
+	bg:          UI_Color,
+	fg:          UI_Color,
+	draw_border: bool,
+}
+
 Node_Style :: struct {
 	fg:          UI_Color,
 	bg:          UI_Color,

@@ -21,9 +21,15 @@ Modal :: struct {
 }
 
 handle_modal_key :: proc(app: ^App, key: rune) -> bool {
-	if !app.modal.active {return false}
-	if key == 27 || key == 'n' {app.modal.active = false; return true}
-	if app.modal.type == .Delete && key == 't' {app.modal.revoke = !app.modal.revoke; return true}
+	if !app.modal.active do return false
+	if key == 27 || key == 'n' {
+		app.modal.active = false; 
+		return true
+	}
+	if app.modal.type == .Delete && key == 't' {
+		app.modal.revoke = !app.modal.revoke; 
+		return true
+	}
 	if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
 		#partial switch app.modal.type {
 		case .Delete:
@@ -102,12 +108,7 @@ build_modal :: proc(app: ^App) {
 	}
 	w += 4
 
-	tui.begin_floating(&app.ui, "modal", .Center, w, 0) // TODO: Make 'fit_v' more explicit
-
-	node := tui.current_node(&app.ui)
-	node.style.bg = app.theme.modal_bg
-	node.style.fg = app.theme.modal_title
-	node.style.draw_border = true
+	tui.begin_floating(&app.ui, "modal", .Center, w, 0, opts={bg=app.theme.modal_bg, fg=app.theme.modal_title, draw_border=true})
 
 	for line, i in lines {
 		seed := fmt.tprintf("m_%d", i)

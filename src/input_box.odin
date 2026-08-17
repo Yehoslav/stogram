@@ -466,9 +466,7 @@ input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 // (Fit_Text cap) and the messages viewport are correct in the same solve.
 input_box_content :: proc(app: ^App) {
 	box := &app.input_box
-	node := tui.current_node(&app.ui)
-	node.scroll.vertical = true
-	node.scroll_offset = box.scroll_offset
+	input_id := tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"})
 
 	avail_w := app.cached_input_width
 	line_w := avail_w - INPUT_PREFIX_WIDTH
@@ -481,7 +479,7 @@ input_box_content :: proc(app: ^App) {
 	if box.scroll_offset > max_scroll {box.scroll_offset = max_scroll}
 	if box.scroll_offset < 0 {box.scroll_offset = 0}
 	input_box_ensure_cursor_visible(box, line_w)
-	node.scroll_offset = box.scroll_offset
+	tui.set_scroll(&app.ui, input_id, box.scroll_offset)
 
 	for vi in 0 ..< len(lines) {
 		line := lines[vi]

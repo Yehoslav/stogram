@@ -22,14 +22,12 @@ main :: proc() {
 	// ── Pass A: static shell ──
 	tui.begin_frame(&ctx, screen)
 	if tui.begin_box(&ctx, "body", .Horizontal, tui.fill()) {
-		if tui.begin_box(&ctx, "chats", .Vertical, tui.fixed_w(25)) {
-			tui.current_node(&ctx).scroll.vertical = true
+		if tui.begin_box(&ctx, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}}) {
 		}
 		if tui.begin_box(&ctx, "messages", .Vertical, tui.fill()) {
 			if tui.begin_box(&ctx, "msg_header", .Vertical, tui.fixed_h(1)) {
 			}
-			if tui.begin_box(&ctx, "msg_content", .Vertical, tui.fill()) {
-				tui.current_node(&ctx).scroll.vertical = true
+			if tui.begin_box(&ctx, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true}}) {
 			}
 		}
 	}
@@ -100,12 +98,10 @@ main :: proc() {
 	// ── Fit_Text cap: input box with 6 lines, cap 3 ──
 	tui.begin_frame(&ctx, screen)
 	if tui.begin_box(&ctx, "messages", .Vertical, tui.fill()) {
-		if tui.begin_box(&ctx, "msg_content", .Vertical, tui.fill()) {
-			tui.current_node(&ctx).scroll.vertical = true
+		if tui.begin_box(&ctx, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true}}) {
 		}
 		if tui.begin_box(&ctx, "msg_input", .Vertical, tui.content()) {
-			if tui.begin_box(&ctx, "input_text", .Vertical, tui.fit_text(3)) {
-				tui.current_node(&ctx).scroll.vertical = true
+			if tui.begin_box(&ctx, "input_text", .Vertical, tui.fit_text(3), opts={scroll={vertical=true}}) {
 				for i in 0 ..< 6 {
 					seed := fmt.tprintf("l%d", i)
 					tui.text(&ctx, seed, tui.fixed_h(1), fmt.tprintf("line %d", i))
@@ -134,9 +130,7 @@ main :: proc() {
 
 	// ── Bottom-align: few rows in a large viewport stick to the bottom ──
 	tui.begin_frame(&ctx, screen)
-	if tui.begin_box(&ctx, "bals", .Vertical, tui.fill()) {
-		tui.current_node(&ctx).scroll.vertical = true
-		tui.current_node(&ctx).scroll.align = .Bottom
+	if tui.begin_box(&ctx, "bals", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
 	}
 	tui.end_frame(&ctx)
 	tui.solve(&ctx)

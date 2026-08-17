@@ -266,7 +266,6 @@ build_messages :: proc(app: ^App) {
 		} else {
 			node.style.text = "Messages"
 		}
-		tui.end_box(&app.ui)
 	}
 
 	if app.active_idx < 0 {
@@ -278,7 +277,6 @@ build_messages :: proc(app: ^App) {
 			node.style.fg = app.theme.text_dim
 			node.style.align = .Center
 			node.style.valign = .Middle
-			tui.end_box(&app.ui)
 		}
 		return
 	}
@@ -294,7 +292,6 @@ build_messages :: proc(app: ^App) {
 			node.style.align = .Center
 			node.style.valign = .Middle
 		}
-		tui.end_box(&app.ui)
 	}
 
 	// Input box — only create when typing
@@ -318,7 +315,6 @@ build_messages :: proc(app: ^App) {
 							snippet,
 						)
 					}
-					tui.end_box(&app.ui)
 				}
 			}
 			// Input text — scroll container sized by its wrapped lines
@@ -329,9 +325,7 @@ build_messages :: proc(app: ^App) {
 				tui.fit_text(MAX_INPUT_VISIBLE_LINES),
 			) {
 				input_box_content(app)
-				tui.end_box(&app.ui)
 			}
-			tui.end_box(&app.ui)
 		}
 	}
 }
@@ -416,25 +410,23 @@ msg_content_content :: proc(app: ^App) {
 	}
 
 	// ── Emit pass ──
-	id := tui.begin_scroll(&app.ui, {"body", "messages", "msg_content"})
-	if id == 0 {return}
-	defer tui.end_scroll(&app.ui)
+	if id := tui.begin_scroll(&app.ui, {"body", "messages", "msg_content"}); id != 0 {
 
-	tui.current_node(&app.ui).style.text = ""
-	tui.set_scroll(&app.ui, id, ci.msg_scroll)
+		tui.current_node(&app.ui).style.text = ""
+		tui.set_scroll(&app.ui, id, ci.msg_scroll)
 
-	sticker_clip := r
-	sticker_clip.h = max(r.h - 1, 0)
+		sticker_clip := r
+		sticker_clip.h = max(r.h - 1, 0)
 
-	MAX_WIN_MSGS :: 300
-	half := MAX_WIN_MSGS / 2
-	from := min(cursor_idx + half, count - 1)
-	to := max(cursor_idx - half, 0)
+		MAX_WIN_MSGS :: 300
+		half := MAX_WIN_MSGS / 2
+		from := min(cursor_idx + half, count - 1)
+		to := max(cursor_idx - half, 0)
 
-	for midx := from; midx >= to; midx -= 1 {
-		msg := &msgs[midx]
+		for midx := from; midx >= to; midx -= 1 {
+			msg := &msgs[midx]
 
-		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
+			is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
 		is_last := midx <= 0 || !same_group(msg, &msgs[midx - 1])
 		if msg.forwarded {is_first = true}
 
@@ -600,9 +592,9 @@ msg_content_content :: proc(app: ^App) {
 					tui.text(&app.ui, "t", tui.fill(), clipped, fg, bg)
 					tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 					tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
-					tui.end_box(&app.ui)
 				}
 			}
 		}
 	}
+}
 }

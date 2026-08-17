@@ -82,6 +82,7 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 	return idx
 }
 
+@(require_results, deferred_none = end_box)
 begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size) -> bool {
 	if _ctx_stack_top == 0 do return false
 	parent_idx := _ctx_stack[_ctx_stack_top - 1]
@@ -96,7 +97,7 @@ begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size) -> b
 	return true
 }
 
-end_box :: proc(ctx: ^Context) {
+end_box :: proc() {
 	if _ctx_stack_top > 1 {
 		_ctx_stack_top -= 1
 	}
@@ -169,6 +170,7 @@ floating :: proc(
 	return id
 }
 
+@(deferred_none = end_floating)
 begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0) {
 	id := ui_id(seed, UI_ID(0))
 
@@ -192,7 +194,7 @@ begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, o
 	_ctx_stack_top += 1
 }
 
-end_floating :: proc(ctx: ^Context) {
+end_floating :: proc() {
 	if _ctx_stack_top > 0 {
 		_ctx_stack_top -= 1
 	}
@@ -212,7 +214,6 @@ get_node_rect :: proc(ctx: ^Context, id: UI_ID) -> Rect {
 	return {}
 }
 
-@(private)
 path_to_id :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	id := ui_id("root", UI_ID(0))
 	for s in path {
@@ -240,6 +241,7 @@ get_node_rect_by_path :: proc(ctx: ^Context, path: []string) -> Rect {
 // begin_scroll re-enters an existing scroll container (created in the earlier
 // build pass) by path and pushes it onto the builder stack. Subsequent leaf
 // calls append rows to it. Returns the container's id, or UI_ID(0) on failure.
+@(require_results, deferred_none = end_scroll)
 begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	if _ctx_stack_top >= MAX_DEPTH {return UI_ID(0)}
 	id := path_to_id(ctx, path)
@@ -253,8 +255,8 @@ begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
 }
 
 // end_scroll pops the stack after begin_scroll.
-end_scroll :: proc(ctx: ^Context) {
-	end_box(ctx)
+end_scroll :: proc() {
+	end_box()
 }
 
 // set_scroll persists the viewport offset for a scroll container. The solver

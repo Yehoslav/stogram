@@ -132,7 +132,6 @@ update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
 
 build_auth :: proc(app: ^App) {
 	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
-		tui.end_box(&app.ui)
 	}
 }
 

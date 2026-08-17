@@ -58,79 +58,77 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 // one row per chat. The selected row gets a highlight bg; the online dot keeps
 // its own color via a dedicated leaf.
 chat_list_content :: proc(app: ^App) {
-	id := tui.begin_scroll(&app.ui, {"body", "chats"})
-	if id == 0 {return}
-	defer tui.end_scroll(&app.ui)
+	if id := tui.begin_scroll(&app.ui, {"body", "chats"}); id != 0 {
 
-	r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
-	if r.w == 0 {return}
+		r := tui.get_node_rect_by_path(&app.ui, {"body", "chats"})
+		if r.w == 0 {return}
 
-	chats := app.chats
-	count := len(chats)
+		chats := app.chats
+		count := len(chats)
 
-	if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
+		if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
 
-	if count == 0 {
-		tui.text(
-			&app.ui,
-			"no_chats",
-			tui.fixed_h(1),
-			"No chats",
-			app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-			{},
-		)
-		return
-	}
-	if app.chat_sel >= count {app.chat_sel = count - 1}
+		if count == 0 {
+			tui.text(
+				&app.ui,
+				"no_chats",
+				tui.fixed_h(1),
+				"No chats",
+				app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+				{},
+			)
+			return
+		}
+		if app.chat_sel >= count {app.chat_sel = count - 1}
 
-	app.chat_scroll = tui.scroll_ensure_visible(app.chat_scroll, app.chat_sel, 1, r.h, 0)
-	tui.set_scroll(&app.ui, id, app.chat_scroll)
+		app.chat_scroll = tui.scroll_ensure_visible(app.chat_scroll, app.chat_sel, 1, r.h, 0)
+		tui.set_scroll(&app.ui, id, app.chat_scroll)
 
-	now := time.to_unix_seconds(time.now())
-	max_w := r.w - 4
-	for i in 0 ..< count {
-		ti := chats[i].title
-		ti = grapheme_truncate(ti, max_w)
+		now := time.to_unix_seconds(time.now())
+		max_w := r.w - 4
+		for i in 0 ..< count {
+			ti := chats[i].title
+			ti = grapheme_truncate(ti, max_w)
 
-		// Online dot for private chats
-		dot := " "
-		dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
-		if chats[i].user_id > 0 {
-			if user, ok := app.users[chats[i].user_id]; ok {
-				if user.online {
-					dot_col = app.theme.online_green
-					dot = "●"
-				} else if user.last_seen == -1 ||
-				   (user.last_seen > 0 && now - user.last_seen <= 900) {
-					dot_col = app.theme.online_yellow
-					dot = "●"
+			// Online dot for private chats
+			dot := " "
+			dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
+			if chats[i].user_id > 0 {
+				if user, ok := app.users[chats[i].user_id]; ok {
+					if user.online {
+						dot_col = app.theme.online_green
+						dot = "●"
+					} else if user.last_seen == -1 ||
+					   (user.last_seen > 0 && now - user.last_seen <= 900) {
+						dot_col = app.theme.online_yellow
+						dot = "●"
+					}
 				}
 			}
-		}
 
-		row_seed := fmt.tprintf("chat_%d", i)
-		if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
-			tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
-			if i == app.chat_sel {
-				tui.text(
-					&app.ui,
-					"title",
-					tui.fixed_w(max_w),
-					ti,
-					app.theme.text_primary,
-					app.theme.chat_selected_bg,
-				)
-			} else {
-				tui.text(
-					&app.ui,
-					"title",
-					tui.fixed_w(max_w),
-					ti,
-					app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-					{},
-				)
+			row_seed := fmt.tprintf("chat_%d", i)
+			if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
+				tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
+				if i == app.chat_sel {
+					tui.text(
+						&app.ui,
+						"title",
+						tui.fixed_w(max_w),
+						ti,
+						app.theme.text_primary,
+						app.theme.chat_selected_bg,
+					)
+				} else {
+					tui.text(
+						&app.ui,
+						"title",
+						tui.fixed_w(max_w),
+						ti,
+						app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+						{},
+					)
+				}
 			}
-			tui.end_box(&app.ui)
 		}
 	}
 }

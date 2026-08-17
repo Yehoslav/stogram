@@ -103,7 +103,6 @@ build_modal :: proc(app: ^App) {
 	w += 4
 
 	tui.begin_floating(&app.ui, "modal", .Center, w, 0) // TODO: Make 'fit_v' more explicit
- 	defer tui.end_floating(&app.ui)
 
 	node := tui.current_node(&app.ui)
 	node.style.bg = app.theme.modal_bg

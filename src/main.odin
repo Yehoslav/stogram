@@ -478,16 +478,13 @@ draw :: proc(app: ^App) {
 				node.style.text = strings.to_string(app.title_buf)
 				node.style.text_style = {.Bold}
 				node.style.fg = app.theme.accent
-				tui.end_box(&app.ui)
 			}
 			if tui.begin_box(&app.ui, "header_status", .Horizontal, tui.fill()) {
 				node := tui.current_node(&app.ui)
 				node.style.text = strings.to_string(app.status_buf)
 				node.style.fg = app.theme.text_secondary
 				node.style.align = .Right
-				tui.end_box(&app.ui)
 			}
-			tui.end_box(&app.ui)
 		}
 
 		// Body: horizontal layout
@@ -495,23 +492,18 @@ draw :: proc(app: ^App) {
 			// Chat list
 			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25)) {
 				tui.current_node(&app.ui).scroll.vertical = true
-				tui.end_box(&app.ui)
 			}
 
 			// Messages
 			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
 				build_messages(app)
-				tui.end_box(&app.ui)
 			}
 
 			// Chat info (debug)
 			if app.show_chat_info {
 				if tui.begin_box(&app.ui, "chat_info", .Vertical, tui.fixed_w(30)) {
-					tui.end_box(&app.ui)
 				}
 			}
-
-			tui.end_box(&app.ui)
 		}
 	}
 

@@ -90,19 +90,20 @@ check_single_instance :: proc() -> bool {
 		return true
 	}
 	data, read_err := os.read_entire_file(PID_FILE, context.temp_allocator)
-	if read_err == nil {
-		if len(data) > 0 {
-			pid := string(data)
-			pid = strings.trim_right(pid, "\n\r")
-			proc_path := fmt.tprintf("/proc/%s/status", pid)
-			if fi, fi_err := os.stat(proc_path, context.temp_allocator); fi_err == nil {
-				_ = fi
-				fmt.eprintfln(
-					"WARNING: StoGram is already running (PID %s).\n" +
-					"Close the other instance or remove %s",
-					pid, PID_FILE,
-				)
-				return false
+	if read_err == nil && len(data) > 0 {
+		pid := strings.trim_right(string(data), "\n\r")
+		if len(pid) > 0 {
+			comm_path := fmt.tprintf("/proc/%s/comm", pid)
+			if comm_data, comm_err := os.read_entire_file(comm_path, context.temp_allocator); comm_err == nil {
+				comm := strings.trim_right(string(comm_data), "\n\r")
+				if comm == "stogram" {
+					fmt.eprintfln(
+						"WARNING: StoGram is already running (PID %s).\n" +
+						"Close the other instance or remove %s",
+						pid, PID_FILE,
+					)
+					return false
+				}
 			}
 		}
 	}

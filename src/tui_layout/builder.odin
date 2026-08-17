@@ -129,6 +129,20 @@ text :: proc(
 	return id
 }
 
+graphic_leaf :: proc(
+	ctx: ^Context,
+	seed: string,
+	size: Pane_Size,
+	path: string,
+	clip := Rect{},
+) -> UI_ID {
+	id := leaf(ctx, seed, size)
+	node := &ctx.nodes[len(ctx.nodes) - 1]
+	node.graphic_path = path
+	node.graphic_clip = clip
+	return id
+}
+
 floating :: proc(
 	ctx: ^Context,
 	seed: string,

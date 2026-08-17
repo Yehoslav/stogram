@@ -44,6 +44,7 @@ ChatInfo :: struct {
 	top_loaded:              bool,
 	bot_loaded:              bool,
 	history_generation:      u64,
+	msg_row_map:             [dynamic]int, // row index → message index for scroll anchoring
 }
 
 MediaType :: enum {
@@ -102,6 +103,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		}
 		delete(chat.messages)
 	}
+	delete(chat.msg_row_map)
 }
 
 add_chat_from_json :: proc(app: ^App, chat: json.Object) {

@@ -389,7 +389,9 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 	s := &node.style
 
 	if r.w > 0 && r.h > 0 {
-		if s.bg.channels.a > 0 {
+		if len(node.graphic_path) > 0 {
+			emit_graphic(ctx, r, node.graphic_clip, node.graphic_path)
+		} else if s.bg.channels.a > 0 {
 			emit_fill(ctx, r, s.fg, s.bg)
 		}
 

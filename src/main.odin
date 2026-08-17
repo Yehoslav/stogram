@@ -56,7 +56,6 @@ App :: struct {
 	cached_input_width:     int,
 	cached_root_width:      int,
 	input_box:              InputBox,
-	msg_disp_rows:          #soa[dynamic]DisplayRow, // scratch between content & overlay phases
 	status_buf:             strings.Builder,
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
@@ -196,7 +195,6 @@ main :: proc() {
 		delete(app.chats)
 		tui.destroy_graphic_planes(&app.ui)
 		tui.destroy(&app.ui)
-		delete(app.msg_disp_rows)
 		for _, user in app.users do delete(user.display_name)
 		delete(app.users)
 		for token, _ in app.pending_history do delete(token)
@@ -540,7 +538,6 @@ draw :: proc(app: ^App) {
 	tui.solve(&app.ui)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
-	msg_content_overlays(app)
 	input_box_overlay(app)
 	chat_info_emit(app)
 	auth_emit(app)

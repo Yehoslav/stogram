@@ -274,17 +274,17 @@ build_messages :: proc(app: ^App, msg_content_h: int) {
 		return
 	}
 
-	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
-			scroll={vertical=true, align=.Bottom},
-			text="No messages",
-			text_align=.Center,
-			text_valign=.Middle,
-			text_style={}
-	}) {
-		// Emit message rows inline
-		chat_info_w := app.show_chat_info ? 30 : 0
-		msg_w := app.cached_root_width - 25 - chat_info_w
-		build_message_content(app, msg_w, msg_content_h)
+	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
+		ci := &app.chats[app.active_idx]
+		msgs := ci.messages
+		if len(msgs) == 0 {
+			tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
+		} else {
+			// Emit message rows inline
+			chat_info_w := app.show_chat_info ? 30 : 0
+			msg_w := app.cached_root_width - 25 - chat_info_w
+			build_message_content(app, msg_w, msg_content_h)
+		}
 	}
 
 	// Input box — only create when typing
@@ -520,18 +520,14 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 		}
 	}
 
-	// Ligature: single character repeated by elastic to fill parent height.
-	lig_text := is_last ? "   " : "│  "
-
-	// First-line prefix for non-reply messages (├─ or ╰─).
-	if !is_reply && !is_graphic {
-		first := is_last ? "╰─ " : "├─ "
-		txt = fmt.tprintf("%s%s", first, txt)
-	}
-
 	content_seed := fmt.tprintf("cnt_%d", midx)
 	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
-		tui.text(&app.ui, "lig", tui.elastic_w(3), lig_text, app.theme.ligature, bg)
+		if tui.begin_box(&app.ui, content_seed, .Vertical, tui.fixed_w(3)) {
+			if !is_reply {
+				tui.text(&app.ui, "lig_head", tui.fixed_h(1), is_last ? "╰─ " : "├─ ", app.theme.ligature, bg)
+			}
+			tui.text(&app.ui, "lig", tui.elastic_w(3), is_last ? "   " : "│  ", app.theme.ligature, bg)
+		}
 		if is_graphic {
 			tui.graphic_leaf(
 				&app.ui, "img",
@@ -540,7 +536,7 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 				sticker_clip,
 			)
 		} else {
-			tui.text(&app.ui, "content", tui.content(), txt, content_fg, bg)
+			tui.text(&app.ui, "content", tui.elastic(), txt, content_fg, bg)
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 		tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)

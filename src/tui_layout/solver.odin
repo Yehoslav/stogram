@@ -1,5 +1,6 @@
 package tui_layout
 
+import "core:strings"
 import "core:unicode/utf8"
 
 solve :: proc(ctx: ^Context) {
@@ -17,6 +18,70 @@ solve :: proc(ctx: ^Context) {
 visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)
 	return w
+}
+
+// wrap_text wraps text to fit within max_w visual columns. Hard newlines
+// are preserved as paragraph breaks. Returns one string per output line,
+// joined with '\n' for rendering. The result is allocated on context.temp_allocator.
+@(private)
+wrap_text :: proc(text: string, max_w: int) -> string {
+	if max_w < 1 || len(text) == 0 {return text}
+
+	lines := make([dynamic]string, 0, 8, context.temp_allocator)
+	rest := text
+	for {
+		nl := strings.index_byte(rest, '\n')
+		para: string
+		if nl < 0 {
+			para = rest
+			rest = ""
+		} else {
+			para = rest[:nl]
+			rest = rest[nl + 1:]
+		}
+
+		words: [dynamic]string
+		ws := 0
+		for i := 0; i <= len(para); i += 1 {
+			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
+				if i > ws {append(&words, para[ws:i])}
+				ws = i + 1
+			}
+		}
+
+		if len(words) == 0 {
+			append(&lines, "")
+			if len(rest) == 0 {break}
+			continue
+		}
+
+		acc: [dynamic]string
+		acc_rw := 0
+
+		for wi := 0; wi < len(words); wi += 1 {
+			wrd := words[wi]
+			w_vis_w := visual_width(wrd)
+			need := w_vis_w
+			if acc_rw > 0 {need += 1}
+
+			if acc_rw + need > max_w && acc_rw > 0 {
+				append(&lines, strings.join(acc[:], ""))
+				clear(&acc)
+				acc_rw = 0
+			}
+
+			if acc_rw > 0 {append(&acc, " ")}
+			append(&acc, wrd)
+			acc_rw += need
+		}
+
+		if len(acc) > 0 {
+			append(&lines, strings.join(acc[:], ""))
+		}
+
+		if len(rest) == 0 {break}
+	}
+	return strings.join(lines[:], "\n", context.temp_allocator)
 }
 
 @(private)
@@ -91,19 +156,46 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 	node := &ctx.nodes[node_idx]
 
 	if !node.is_group {
-		switch node.size.kind {
-		case .Fixed:
-			if node.size.h > 0 {
-				node.resolved_h = node.size.h
-			} else {
-				node.resolved_h = 1
+		// Auto-wrap text nodes: compute wrapped lines and height from resolved_w.
+		if len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
+			switch node.size.kind {
+			case .Content, .Elastic:
+				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
+				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
+				for p in parts { append(&node.wrapped_text, p) }
+				node.resolved_h = max(len(node.wrapped_text), 1)
+			case .Fit_Text:
+				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
+				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
+				for p in parts { append(&node.wrapped_text, p) }
+				node.resolved_h = max(len(node.wrapped_text), 1)
+				if node.size.h > 0 {
+					node.resolved_h = min(node.resolved_h, node.size.h)
+				}
+			case .Fixed:
+				if node.size.h > 0 {
+					node.resolved_h = node.size.h
+				} else {
+					node.resolved_h = 1
+				}
+			case .Fill:
+				node.resolved_h = 0
 			}
-		case .Fit_Text:
-			node.resolved_h = 1
-		case .Content, .Elastic:
-			node.resolved_h = 1
-		case .Fill:
-			node.resolved_h = 0
+		} else {
+			switch node.size.kind {
+			case .Fixed:
+				if node.size.h > 0 {
+					node.resolved_h = node.size.h
+				} else {
+					node.resolved_h = 1
+				}
+			case .Fit_Text:
+				node.resolved_h = 1
+			case .Content, .Elastic:
+				node.resolved_h = 1
+			case .Fill:
+				node.resolved_h = 0
+			}
 		}
 		return
 	}
@@ -413,7 +505,26 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			emit_border(ctx, r, s.fg, s.bg)
 		}
 
-		if len(s.text) > 0 {
+		// Use pre-wrapped lines if the solver auto-wrapped during bottom-up.
+		if len(node.wrapped_text) > 0 {
+			for i in 0 ..< len(node.wrapped_text) {
+				if r.y + i >= r.y + r.h {break}
+				line := node.wrapped_text[i]
+				if len(line) == 0 {continue}
+				line_tw := visual_width(line)
+				text_x := r.x
+				switch s.align {
+				case .Right:
+					text_x = r.x + r.w - line_tw
+				case .Center:
+					text_x = r.x + (r.w - line_tw) / 2
+				case .Left:
+					text_x = r.x
+				}
+				clip_w := max(r.x + r.w - text_x, 0)
+				emit_putstr(ctx, {text_x, r.y + i, clip_w, 1}, line, s.fg, s.bg, s.text_style)
+			}
+		} else if len(s.text) > 0 {
 			tw := visual_width(s.text)
 			text_x := r.x
 			switch s.align {

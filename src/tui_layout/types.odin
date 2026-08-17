@@ -162,6 +162,7 @@ UI_Node :: struct {
 	offset_x, offset_y: int,
 	graphic_path:       string,  // if non-empty, emit as Render_Graphic in emit_subtree
 	graphic_clip:       Rect,    // clip rect for graphic (w/h<=0 = no clip)
+	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
 }
 
 Scissor_Stack :: struct {

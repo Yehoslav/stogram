@@ -505,27 +505,26 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 
 	content_h : int = 1
 	is_graphic := false
-	wrapped : [dynamic]string 
+	txt := msg.content != "" ? msg.content : "[non-text message]"
+	if msg.media_type != .Text && msg.media_type != .Other {
+		if msg.file_id != 0 &&
+		   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+			txt = fmt.tprintf("⬇ %s", txt)
+		}
+	}
 	if msg.media_type == .Sticker {
 		if msg.file_local_path != "" {
 			content_h = NCSTICKER_ROWS
 			is_graphic = true
 		} else {
-			content_h = 1
 			emoji := msg.content if msg.content != "" else "🖼️"
-			content := fmt.tprintf("[sticker: %s]", emoji)
-			append(&wrapped, content)
+			txt = fmt.tprintf("[sticker: %s]", emoji)
+			content_h = 1
 		}
 	} else {
-		// ── Text message ──
-		txt := msg.content != "" ? msg.content : "[non-text message]"
-		if msg.media_type != .Text && msg.media_type != .Other {
-			if msg.file_id != 0 &&
-			   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-				txt = fmt.tprintf("⬇ %s", txt)
-			}
-		}
-		wrapped = wrap_text(txt, content_w)
+		// Wrap to count lines for the ligature generation.
+		// The solver re-wraps for rendering.
+		wrapped := wrap_text(txt, content_w)
 		content_h = len(wrapped)
 	}
 
@@ -545,20 +544,14 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
 		tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
 		if is_graphic {
-			if tui.begin_box(&app.ui, "col", .Vertical, tui.elastic()) {
-				tui.graphic_leaf(
-					&app.ui, "img",
-					tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
-					msg.file_local_path,
-					sticker_clip,
-				)
-			}
+			tui.graphic_leaf(
+				&app.ui, "img",
+				tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
+				msg.file_local_path,
+				sticker_clip,
+			)
 		} else {
-			if tui.begin_box(&app.ui, "col", .Vertical, tui.elastic()) {
-				for wi in 0 ..< len(wrapped) {
-					tui.text(&app.ui, fmt.tprintf("ln_%d", wi), tui.fixed_h(1), wrapped[wi], app.theme.ligature, bg)
-				}
-			}
+			tui.text(&app.ui, "content", tui.content(), txt, content_fg, bg)
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 		tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)

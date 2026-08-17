@@ -92,6 +92,10 @@ elastic :: proc() -> Pane_Size {
 	return {kind = .Elastic}
 }
 
+elastic_w :: proc(w: int) -> Pane_Size {
+	return {kind = .Elastic, w = w}
+}
+
 Scroll_Align :: enum {
 	Top,
 	Bottom,

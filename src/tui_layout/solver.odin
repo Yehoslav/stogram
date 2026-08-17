@@ -119,8 +119,14 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 			used += inner_w
 		case .Content:
 			used += inner_w
-		case .Fill, .Elastic:
+		case .Fill:
 			fill_count += 1
+		case .Elastic:
+			if c.size.w > 0 {
+				used += c.size.w
+			} else {
+				fill_count += 1
+			}
 		}
 		child = c.next_sibling
 	}
@@ -143,8 +149,14 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 			w = inner_w
 		case .Content:
 			w = inner_w
-		case .Fill, .Elastic:
+		case .Fill:
 			w = fill_w
+		case .Elastic:
+			if c.size.w > 0 {
+				w = c.size.w
+			} else {
+				w = fill_w
+			}
 		}
 		resolve_widths(ctx, child, w)
 		child = c.next_sibling
@@ -338,7 +350,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 			c := &ctx.nodes[child]
 			// In horizontal groups, non-Fill leaves inherit the group's height
 			// so that tall cells (e.g. sticker ligature) span the full row.
-			if !c.is_group && c.size.kind != .Fill && c.size.kind != .Elastic {
+			if !c.is_group && c.size.kind != .Fill {
 				c.resolved_h = avail_h
 			}
 			resolve_heights_top_down(ctx, child, avail_h)
@@ -507,9 +519,15 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 
 		// Use pre-wrapped lines if the solver auto-wrapped during bottom-up.
 		if len(node.wrapped_text) > 0 {
-			for i in 0 ..< len(node.wrapped_text) {
+			line_count := len(node.wrapped_text)
+			for i in 0 ..< r.h {
 				if r.y + i >= r.y + r.h {break}
-				line := node.wrapped_text[i]
+				// Repeat text for elastic nodes that have fewer lines than height.
+				line_idx := i
+				if line_idx >= line_count {
+					line_idx = line_count - 1
+				}
+				line := node.wrapped_text[line_idx]
 				if len(line) == 0 {continue}
 				line_tw := visual_width(line)
 				text_x := r.x

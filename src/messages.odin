@@ -503,8 +503,6 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 		}
 	}
 
-	content_h : int = 1
-	is_graphic := false
 	txt := msg.content != "" ? msg.content : "[non-text message]"
 	if msg.media_type != .Text && msg.media_type != .Other {
 		if msg.file_id != 0 &&
@@ -512,37 +510,28 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 			txt = fmt.tprintf("⬇ %s", txt)
 		}
 	}
+	is_graphic := false
 	if msg.media_type == .Sticker {
 		if msg.file_local_path != "" {
-			content_h = NCSTICKER_ROWS
 			is_graphic = true
 		} else {
 			emoji := msg.content if msg.content != "" else "🖼️"
 			txt = fmt.tprintf("[sticker: %s]", emoji)
-			content_h = 1
 		}
-	} else {
-		// Wrap to count lines for the ligature generation.
-		// The solver re-wraps for rendering.
-		wrapped := wrap_text(txt, content_w)
-		content_h = len(wrapped)
 	}
 
-	lig_lines := make([]string, content_h)
-	defer delete(lig_lines)
-	if is_reply {
-		lig_lines[0] = is_last ? "   " : "│  "
-	} else {
-		lig_lines[0] = is_last ? "╰─ " : "├─ "
+	// Ligature: single character repeated by elastic to fill parent height.
+	lig_text := is_last ? "   " : "│  "
+
+	// First-line prefix for non-reply messages (├─ or ╰─).
+	if !is_reply && !is_graphic {
+		first := is_last ? "╰─ " : "├─ "
+		txt = fmt.tprintf("%s%s", first, txt)
 	}
-	for ri in 1 ..< content_h {
-		lig_lines[ri] = is_last ? "   " : "│  "
-	}
-	lig := strings.join(lig_lines[:], "\n", context.temp_allocator)
 
 	content_seed := fmt.tprintf("cnt_%d", midx)
 	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
-		tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
+		tui.text(&app.ui, "lig", tui.elastic_w(3), lig_text, app.theme.ligature, bg)
 		if is_graphic {
 			tui.graphic_leaf(
 				&app.ui, "img",

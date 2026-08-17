@@ -37,6 +37,7 @@ UI_Theme :: struct {
 	// ── Borders & Separators ──
 	border:           UI_Color,
 	border_focused:   UI_Color,
+	ligature:         UI_Color,
 
 	// ── Selection & Cursor ──
 	selection_bg:     UI_Color,
@@ -137,6 +138,7 @@ stoogram_theme :: UI_Theme {
 	accent_dim       = {{81, 139, 252, 255}, .Opaque},
 	border           = {{51, 51, 51, 255}, .Opaque},
 	border_focused   = {{99, 250, 213, 255}, .Opaque},
+	ligature         = {{80, 80, 80, 255}, .Opaque},
 	selection_bg     = {{37, 82, 74, 255}, .Opaque},
 	cursor_bg        = {{25, 55, 50, 255}, .Opaque},
 	cursor_fg        = {{32, 31, 30, 255}, .Opaque},

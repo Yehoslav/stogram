@@ -2,6 +2,7 @@ package tui_layout
 
 import "core:c"
 import "core:fmt"
+import "core:strings"
 import "core:unicode/utf8"
 
 import nc "../notcurses"
@@ -29,8 +30,6 @@ render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
 render_putstr :: proc(pl: ^nc.Plane, c: Render_Command) {
 	if c.rect.w <= 0 || c.rect.h <= 0 {return}
 	if c.rect.x < 0 || c.rect.y < 0 {return}
-	text := truncate_to_width(c.text, c.rect.w)
-	if len(text) == 0 {return}
 
 	if c.fg.channels.a > 0 {
 		nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
@@ -42,7 +41,25 @@ render_putstr :: proc(pl: ^nc.Plane, c: Render_Command) {
 		nc.set_style(pl, c.text_style)
 	}
 
-	nc.putstr_yx(pl, c.rect.y, c.rect.x, text)
+	line_y := c.rect.y
+	rest := c.text
+	for line_y < c.rect.y + c.rect.h {
+		nl := strings.index_byte(rest, '\n')
+		line: string
+		if nl < 0 {
+			line = rest
+			rest = ""
+		} else {
+			line = rest[:nl]
+			rest = rest[nl + 1:]
+		}
+		text := truncate_to_width(line, c.rect.w)
+		if len(text) > 0 {
+			nc.putstr_yx(pl, line_y, c.rect.x, text)
+		}
+		line_y += 1
+		if nl < 0 {break}
+	}
 
 	if c.text_style != {} {
 		nc.clear_style(pl)

@@ -229,7 +229,7 @@ count_message_rows :: proc(app: ^App, ci: ^ChatInfo, content_w: int) -> int {
 					txt = fmt.tprintf("⬇ %s", txt)
 				}
 			}
-			wrapped := wrap_text(txt, content_w - 2)
+			wrapped := wrap_text(txt, content_w)
 			for wi in 0 ..< len(wrapped) {
 				append(&ci.msg_row_map, int(midx))
 			}
@@ -324,7 +324,7 @@ msg_content_content :: proc(app: ^App) {
 	msgs := ci.messages
 	count := len(msgs)
 
-	content_w := min(avail_w - 4, 100)
+	content_w := min(avail_w - 5, 100)
 	if content_w < 1 {content_w = 1}
 
 	// ── Counting pass ──
@@ -410,30 +410,33 @@ msg_content_content :: proc(app: ^App) {
 			bg := UI_Color{}
 			if is_cursor {bg = app.theme.cursor_bg}
 
+			has_reply := msg.reply_to_msg_id != 0
+
 			// ── Header row ──
 			if is_first {
-				header_text: string
+				name_fg := app.theme.in_name
+				if msg.outgoing {name_fg = app.theme.out_name}
+				if msg.forwarded {name_fg = app.theme.forwarded_text}
+				if !is_cursor && app.focus != .Messages {name_fg = app.theme.text_dim}
+
+				lig := "○  "
+				if msg.forwarded {lig = "↻  "}
+				name_text: string
 				if msg.forwarded {
-					header_text = fmt.tprintf("↻  %s", msg.forward_from_name)
+					name_text = msg.forward_from_name
 				} else {
 					who := get_sender_name(app, msg)
-					header_text = fmt.tprintf("○  %s %s", format_time(msg.date), who)
+					name_text = fmt.tprintf("%s %s", format_time(msg.date), who)
 				}
-				fg := app.theme.in_name
-				if msg.outgoing {
-					fg = app.theme.out_name
+				hdr_seed := fmt.tprintf("hdr_%d", midx)
+				if tui.begin_box(&app.ui, hdr_seed, .Horizontal, tui.fixed_h(1)) {
+					tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
+					tui.text(&app.ui, "name", tui.fill(), name_text, name_fg, bg)
 				}
-				if msg.forwarded {
-					fg = app.theme.forwarded_text
-				}
-				if !is_cursor && app.focus != .Messages {
-					fg = app.theme.text_dim
-				}
-				tui.text(&app.ui, fmt.tprintf("hdr_%d", midx), tui.fixed_h(1), header_text, fg, bg)
 			}
 
 			// ── Reply row ──
-			if msg.reply_to_msg_id != 0 {
+			if has_reply {
 				reply_who := "Unknown"
 				reply_snippet := ""
 				if msg.reply_to_content != "" {
@@ -447,57 +450,71 @@ msg_content_content :: proc(app: ^App) {
 					reply_snippet = reply_snippet[:nl]
 				}
 				if reply_snippet == "" {reply_snippet = "Unknown message"}
-				fg := app.theme.in_reply
-				if msg.outgoing {fg = app.theme.out_reply}
-				if !is_cursor && app.focus != .Messages {
-					fg = app.theme.text_dim
+				reply_fg := app.theme.in_reply
+				if msg.outgoing {reply_fg = app.theme.out_reply}
+				if !is_cursor && app.focus != .Messages {reply_fg = app.theme.text_dim}
+
+				rpl_lig: string
+				if is_last {rpl_lig = "╰─ "} else {rpl_lig = "├─ "}
+				rpl_seed := fmt.tprintf("rpl_%d", midx)
+				if tui.begin_box(&app.ui, rpl_seed, .Horizontal, tui.fixed_h(1)) {
+					tui.text(&app.ui, "lig", tui.fixed_w(3), rpl_lig, app.theme.ligature, bg)
+					tui.text(&app.ui, "txt", tui.fill(), fmt.tprintf("↳%s: %s", reply_who, reply_snippet), reply_fg, bg)
 				}
-				tui.text(
-					&app.ui,
-					fmt.tprintf("rpl_%d", midx),
-					tui.fixed_h(1),
-					fmt.tprintf("│  ↱%s: %s", reply_who, reply_snippet),
-					fg,
-					bg,
-				)
 			}
 
-			// ── Sticker ──
+			// ── Content row ──
+			content_fg := app.theme.in_text
+			if msg.outgoing {content_fg = app.theme.out_text}
+			if !is_cursor && app.focus != .Messages {content_fg = app.theme.text_dim}
+			if msg.pending {content_fg = app.theme.text_dim}
+
+			// Ligature: connecting if no reply above, continuation otherwise
+			content_lig: string
+			if has_reply {
+				if is_last {content_lig = "   "} else {content_lig = "│  "}
+			} else {
+				if is_last {content_lig = "╰─ "} else {content_lig = "├─ "}
+			}
+
 			if msg.media_type == .Sticker {
-				emoji := msg.content
-				if emoji == "" {emoji = "🖼️"}
 				if msg.file_local_path != "" {
-					tui.graphic_leaf(
-						&app.ui,
-						fmt.tprintf("stk_%d", midx),
-						tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
-						msg.file_local_path,
-						sticker_clip,
-					)
-					// Add NCSTICKER_ROWS-1 empty entries to msg_row_map so the
-					// counting pass and emit pass stay in sync — the counting
-					// pass already added them.
-				} else {
-					for ri in 1 ..= NCSTICKER_ROWS {
-						prefix: string
-						if ri == 1 {
-							if is_last {prefix = "╰─ "} else {prefix = "├─ "}
-						} else {
-							if is_last {prefix = "   "} else {prefix = "│  "}
-						}
-						fg := app.theme.in_text
-						if msg.outgoing {fg = app.theme.out_text}
-						if !is_cursor && app.focus != .Messages {
-							fg = app.theme.text_dim
-						}
-						tui.text(
+					// Build multi-line ligature for the sticker height
+					lig_lines: [NCSTICKER_ROWS]string
+					if has_reply {
+						lig_lines[0] = is_last ? "   " : "│  "
+					} else {
+						lig_lines[0] = is_last ? "╰─ " : "├─ "
+					}
+					for ri in 1 ..< NCSTICKER_ROWS {
+						lig_lines[ri] = is_last ? "   " : "│  "
+					}
+					stk_lig := strings.join(lig_lines[:], "\n")
+					stk_seed := fmt.tprintf("stk_%d", midx)
+					if tui.begin_box(&app.ui, stk_seed, .Horizontal, tui.fixed_h(NCSTICKER_ROWS)) {
+						tui.text(&app.ui, "lig", tui.fixed_w(3), stk_lig, app.theme.ligature, bg)
+						tui.graphic_leaf(
 							&app.ui,
-							fmt.tprintf("stk_%d_%d", midx, ri),
-							tui.fixed_h(1),
-							fmt.tprintf("%s [%s]", prefix, emoji if ri != 1 else "sticker"),
-							fg,
-							bg,
+							"img",
+							tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
+							msg.file_local_path,
+							sticker_clip,
 						)
+					}
+				} else {
+					emoji := msg.content
+					if emoji == "" {emoji = "🖼️"}
+					content := fmt.tprintf("[sticker: %s]", emoji)
+					lig: string
+					if has_reply {
+						lig = is_last ? "   " : "│  "
+					} else {
+						lig = is_last ? "╰─ " : "├─ "
+					}
+					stk_seed := fmt.tprintf("stk_%d", midx)
+					if tui.begin_box(&app.ui, stk_seed, .Horizontal, tui.fixed_h(NCSTICKER_ROWS)) {
+						tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
+						tui.text(&app.ui, "txt", tui.fill(), content, content_fg, bg)
 					}
 				}
 			} else {
@@ -511,37 +528,26 @@ msg_content_content :: proc(app: ^App) {
 					}
 				}
 
-				wrapped := wrap_text(txt, content_w - 2)
+				wrapped := wrap_text(txt, content_w)
 
 				for wi := 0; wi < len(wrapped); wi += 1 {
-					prefix: string
+					// Ligature: first line gets connecting, continuations get vertical
+					line_lig: string
 					if wi == 0 {
-						if is_last {prefix = "╰─ "} else {prefix = "├─ "}
+						if has_reply {
+							if is_last {line_lig = "   "} else {line_lig = "│  "}
+						} else {
+							if is_last {line_lig = "╰─ "} else {line_lig = "├─ "}
+						}
 					} else {
-						if is_last {prefix = "   "} else {prefix = "│  "}
-					}
-
-					fg := app.theme.in_text
-					if msg.outgoing {
-						fg = app.theme.out_text
-					}
-					if !is_cursor && app.focus != .Messages {
-						fg = app.theme.text_dim
-					}
-					if msg.pending {
-						fg = app.theme.text_dim
-					}
-
-					clipped := fmt.tprintf("%s%s", prefix, wrapped[wi])
-					if avail_w >= 1 {
-						clipped = grapheme_truncate(clipped, avail_w)
+						if is_last {line_lig = "   "} else {line_lig = "│  "}
 					}
 
 					// Status marks (first line only)
 					edited_mark := " "
-					edited_fg := fg
+					edited_fg := content_fg
 					seen_mark := " "
-					seen_fg := fg
+					seen_fg := content_fg
 					if wi == 0 {
 						if msg.edited {
 							edited_mark = "✎"
@@ -565,7 +571,8 @@ msg_content_content :: proc(app: ^App) {
 
 					row_seed := fmt.tprintf("row_%d_%d", midx, wi)
 					if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
-						tui.text(&app.ui, "t", tui.fill(), clipped, fg, bg)
+						tui.text(&app.ui, "lig", tui.fixed_w(3), line_lig, app.theme.ligature, bg)
+						tui.text(&app.ui, "txt", tui.fill(), wrapped[wi], content_fg, bg)
 						tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 						tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
 					}

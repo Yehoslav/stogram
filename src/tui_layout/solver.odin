@@ -182,6 +182,10 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 		inner_h := avail_h - (node.style.draw_border ? 2 : 0)
 		child := node.first_child
 		for child != -1 {
+			c := &ctx.nodes[child]
+			if !c.is_group && c.size.kind != .Fill {
+				c.resolved_h = inner_h
+			}
 			resolve_heights_top_down(ctx, child, inner_h)
 			child = ctx.nodes[child].next_sibling
 		}
@@ -239,8 +243,14 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 	} else {
 		child := node.first_child
 		for child != -1 {
+			c := &ctx.nodes[child]
+			// In horizontal groups, non-Fill leaves inherit the group's height
+			// so that tall cells (e.g. sticker ligature) span the full row.
+			if !c.is_group && c.size.kind != .Fill {
+				c.resolved_h = avail_h
+			}
 			resolve_heights_top_down(ctx, child, avail_h)
-			child = ctx.nodes[child].next_sibling
+			child = c.next_sibling
 		}
 	}
 

@@ -40,7 +40,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 			rest = rest[nl + 1:]
 		}
 
-		words: [dynamic]string
+		words := make([dynamic]string, 0, 8, context.temp_allocator)
 		ws := 0
 		for i := 0; i <= len(para); i += 1 {
 			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
@@ -55,7 +55,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 			continue
 		}
 
-		acc: [dynamic]string
+		acc := make([dynamic]string, 0, 8, context.temp_allocator)
 		acc_rw := 0
 
 		for wi := 0; wi < len(words); wi += 1 {
@@ -65,7 +65,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 			if acc_rw > 0 {need += 1}
 
 			if acc_rw + need > max_w && acc_rw > 0 {
-				append(&lines, strings.join(acc[:], ""))
+				append(&lines, strings.join(acc[:], "", context.temp_allocator))
 				clear(&acc)
 				acc_rw = 0
 			}
@@ -76,7 +76,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 		}
 
 		if len(acc) > 0 {
-			append(&lines, strings.join(acc[:], ""))
+			append(&lines, strings.join(acc[:], "", context.temp_allocator))
 		}
 
 		if len(rest) == 0 {break}

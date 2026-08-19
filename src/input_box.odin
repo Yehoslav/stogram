@@ -51,8 +51,8 @@ input_box_clear :: proc(box: ^InputBox) {
 	box.scroll_offset = 0
 }
 
-input_box_text :: proc(box: ^InputBox) -> string {
-	return utf8.runes_to_string(box.text[:])
+input_box_text :: proc(box: ^InputBox, allocator:=context.allocator) -> string {
+	return utf8.runes_to_string(box.text[:], allocator)
 }
 
 // ── Grapheme-aware helpers ──
@@ -294,6 +294,8 @@ input_cursor_to_display :: proc(
 	col: int,
 ) {
 	lines := input_wrap(text, max_w)
+	defer delete(lines)
+
 	for line, i in lines {
 		if cursor_pos >= line.start && cursor_pos < line.end {
 			sub := text[line.start:cursor_pos]
@@ -315,6 +317,7 @@ input_cursor_to_display :: proc(
 
 input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: int) -> int {
 	lines := input_wrap(text, max_w)
+	defer delete(lines)
 	if len(lines) == 0 {return 0}
 	if line_idx < 0 {return lines[0].start}
 	if line_idx >= len(lines) {

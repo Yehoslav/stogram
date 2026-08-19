@@ -323,10 +323,10 @@ build_messages :: proc(app: ^App, rows: int) {
 				tui.set_scroll(&app.ui, tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"}), app.input_box.scroll_offset)
 
 				// Input primitive
-				full_text := utf8.runes_to_string(app.input_box.text[:])
+				full_text := utf8.runes_to_string(app.input_box.text[:], context.temp_allocator)
 				cursor_byte := 0
 				if app.input_box.cursor_pos > 0 {
-					cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos])
+					cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos], context.temp_allocator)
 					cursor_byte = len(cursor_str)
 				}
 				tui.input(&app.ui, "editor", tui.elastic(), full_text, cursor_byte,

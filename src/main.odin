@@ -398,6 +398,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
+			defer delete(text)
 			if len(text) > 0 {
 				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(

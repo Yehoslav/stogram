@@ -81,6 +81,12 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 
 		if len(rest) == 0 {break}
 	}
+	// If text ended with \n, trailing newline was consumed by the split
+	// but not preserved. Append an empty line so split_lines yields the
+	// correct number of lines.
+	if len(text) > 0 && text[len(text) - 1] == '\n' {
+		append(&lines, "")
+	}
 	return strings.join(lines[:], "\n", context.temp_allocator)
 }
 
@@ -169,21 +175,27 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 
 	if !node.is_group {
 		// Input nodes: wrap text at resolved_w - prefix_w, compute cursor position.
-		if node.kind == .Input && len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
+		if node.kind == .Input && node.resolved_w > 0 && !node.is_floating {
 			prefix_w := visual_width(node.prefix)
 			text_w := node.resolved_w - prefix_w
 			if text_w < 1 { text_w = 1 }
 
-			// Wrap full text for rendering.
-			parts := strings.split_lines(wrap_text(node.style.text, text_w), context.temp_allocator)
-			node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-			for p in parts { append(&node.wrapped_text, p) }
+			if len(node.style.text) > 0 {
+				// Wrap full text for rendering.
+				parts := strings.split_lines(wrap_text(node.style.text, text_w), context.temp_allocator)
+				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
+				for p in parts { append(&node.wrapped_text, p) }
+			} else {
+				node.wrapped_text = make([dynamic]string, 1, context.temp_allocator)
+				node.wrapped_text[0] = ""
+			}
 			node.resolved_h = max(len(node.wrapped_text), 1)
 
 			// Compute cursor line and column from cursor_pos.
 			if node.cursor_pos > 0 && node.cursor_pos <= len(node.style.text) {
 				before := node.style.text[:node.cursor_pos]
-				bp := strings.split_lines(wrap_text(before, text_w), context.temp_allocator)
+				wtext := wrap_text(before, text_w)
+				bp := strings.split_lines(wtext, context.temp_allocator)
 				node.cursor_line = len(bp) - 1
 				if node.cursor_line < 0 { node.cursor_line = 0 }
 				if len(bp) > 0 {
@@ -575,7 +587,7 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 
 			// Emit cursor.
 			if node.cursor_line >= 0 && node.cursor_line < r.h && node.cursor_line < line_count {
-				cx := r.x + pw + node.cursor_col
+				cx := min(r.x + pw + node.cursor_col, r.x + r.w - 1)
 				cy := r.y + node.cursor_line
 				line := node.wrapped_text[node.cursor_line]
 				if node.cursor_col < visual_width(line) {
@@ -598,8 +610,9 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 					}
 				} else {
 					// Cursor at end of line — block.
-					emit_putstr(ctx, {cx, cy, 1, 1}, "█", node.cursor_fg, node.cursor_bg)
+					emit_putstr(ctx, {cx, cy, 1, 1}, " ", node.cursor_fg, node.cursor_bg)
 				}
+
 			}
 		} else if len(node.wrapped_text) > 0 {
 			line_count := len(node.wrapped_text)

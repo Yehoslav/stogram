@@ -91,6 +91,7 @@ launch_editor :: proc(app: ^App) {
 	pid := os.get_pid()
 	app.editor.path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
 	text := input_box_text(&app.input_box)
+	defer delete(text)
 	if len(text) > 0 {
 		f, err := os.open(app.editor.path, {.Write, .Create}, os.Permissions_Default_File)
 		if err == nil {

@@ -138,7 +138,7 @@ build_auth :: proc(app: ^App) {
 		prompt := strings.to_string(app.auth.prompt_buf)
 		if prompt != "" {
 			tui.text(&app.ui, "prompt", tui.fixed_h(1), prompt, app.theme.text_primary)
-			input_line := fmt.tprintf("> %s", input_box_text(&app.input_box))
+			input_line := fmt.tprintf("> %s", input_box_text(&app.input_box, context.temp_allocator))
 			tui.text(&app.ui, "input", tui.fixed_h(1), input_line, app.theme.text_primary)
 		}
 

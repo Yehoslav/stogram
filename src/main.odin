@@ -69,6 +69,7 @@ App :: struct {
 	editor:                 Editor,
 	modal:                  Modal,
 	show_chat_info:         bool,
+	subprocesses:           [dynamic]os.Process,
 	notifications:          [dynamic]Notification,
 	next_history_token:     u64,
 	pending_history:        map[string]HistoryRequest,
@@ -151,6 +152,12 @@ main :: proc() {
 		}
 	}
 
+	tdlib.set_log_file_path("stogram_td.log")
+	tdlib.set_log_verbosity(3)
+
+	td := tdlib.create()
+	defer tdlib.destroy(td)
+
 	ncs, ok := nc.init()
 	if !ok {
 		fmt.eprintln("ERROR: failed to initialize notcurses")
@@ -158,12 +165,6 @@ main :: proc() {
 	}
 	defer nc.destroy(ncs)
 	_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'h'})
-
-	tdlib.set_log_file_path("stogram_td.log")
-	tdlib.set_log_verbosity(3)
-
-	td := tdlib.create()
-	defer tdlib.destroy(td)
 
 	plane := nc.stdplane(ncs)
 
@@ -179,9 +180,9 @@ main :: proc() {
 		users                  = make(map[i64]UserInfo),
 		pending_history        = make(map[string]HistoryRequest),
 		pending_single_replies = make(map[string]struct {
-				chat_id:          i64,
-				referring_msg_id: i64,
-			}),
+			chat_id:          i64,
+			referring_msg_id: i64,
+		}),
 	}
 	input_box_init(&app.input_box)
 	strings.builder_init_len_cap(&app.status_buf, 0, 256)
@@ -191,7 +192,6 @@ main :: proc() {
 
 	defer {
 		cleanup_pid_file()
-		stop_session()
 		for &chat in &app.chats do destroy_chat(&chat)
 		delete(app.chats)
 		tui.destroy_graphic_planes(&app.ui)
@@ -212,6 +212,7 @@ main :: proc() {
 
 	app.auth.step = .WaitTdlibParams
 	// start_session() // INFO: For debugging
+	// defer stop_session()
 
 	app_loop(&app)
 }
@@ -225,6 +226,7 @@ app_loop :: proc(app: ^App) {
 		free_all(context.temp_allocator)
 		clear(&msgs)
 		poll_events(app, &msgs)
+		reap_subprocesses(app)
 		if len(msgs) > 0 || len(app.notifications) > 0 {
 			for msg in msgs {
 				handle_msg(app, msg)
@@ -357,6 +359,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.editor.waiting = false
 			cleanup_editor(app)
 		}
+		for p in app.subprocesses {
+			_ = os.process_kill(p)
+		}
+		delete(app.subprocesses)
 		tdlib.send(app.td, tdlib.close())
 		app.auth.step = .Closing
 		return

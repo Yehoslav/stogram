@@ -148,8 +148,22 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 		return
 	}
 	append(&args, msg.file_local_path)
-	_, err := os.process_start(os.Process_Desc{command = args[:]})
+	p, err := os.process_start(os.Process_Desc{command = args[:]})
 	if err != nil {
 		push_notification(app, fmt.tprintf("Failed to open media: %s", os.error_string(err)))
+	} else {
+		append(&app.subprocesses, p)
+	}
+}
+
+reap_subprocesses :: proc(app: ^App) {
+	i := 0
+	for i < len(app.subprocesses) {
+		state, w_err := os.process_wait(app.subprocesses[i], 0)
+		if state.exited {
+			unordered_remove(&app.subprocesses, i)
+		} else {
+			i += 1
+		}
 	}
 }

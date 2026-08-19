@@ -83,8 +83,11 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 				if err == nil {
 					_, _ = os.write(w, transmute([]byte)text)
 					os.close(w)
-					_, _ = os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
+					p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
 					os.close(r)
+					if p_err == nil {
+						append(&app.subprocesses, p)
+					}
 				}
 			}
 		}

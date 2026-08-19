@@ -12,6 +12,12 @@ import "tdlib"
 
 preview_chat :: proc(app: ^App, idx: int) {
 	if idx == app.active_idx do return
+
+	// Clear previous chat's messages to free memory.
+	if app.active_idx >= 0 && app.active_idx < len(app.chats) {
+		clear_chat_messages(&app.chats[app.active_idx])
+	}
+
 	app.active_idx = idx
 	app.active_chat = app.chats[idx].id
 
@@ -20,7 +26,16 @@ preview_chat :: proc(app: ^App, idx: int) {
 	if ci.loaded do return
 
 	tdlib.send(app.td, tdlib.get_chat(ci.id))
-	send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
+	// If we remember where the cursor was, load around that message.
+	// Otherwise load the newest messages (initial open).
+	if ci.msg_cursor_id != 0 {
+		send_history_request(
+			app, ci.id, 50, ci.msg_cursor_id, -25,
+			.AroundReply, target_id = ci.msg_cursor_id,
+		)
+	} else {
+		send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
+	}
 }
 
 update_chat_list :: proc(app: ^App, key: rune) -> bool {

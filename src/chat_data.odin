@@ -106,6 +106,26 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 	delete(chat.msg_row_map)
 }
 
+// clear_chat_messages frees all messages and resets viewport state but
+// preserves msg_cursor_id so the user can return to where they left off.
+clear_chat_messages :: proc(ci: ^ChatInfo) {
+	if ci.messages != nil {
+		for &m in ci.messages {
+			destroy_message(&m)
+		}
+		delete(ci.messages)
+	}
+	ci.messages = make([dynamic]MessageInfo)
+	delete(ci.msg_row_map)
+	ci.msg_row_map = make([dynamic]int)
+	ci.msg_scroll = 0
+	ci.prev_cursor_id = 0
+	ci.loaded = false
+	ci.top_loaded = false
+	ci.bot_loaded = false
+	ci.history_generation = 0
+}
+
 add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 	id, id_ok := tdlib.get_int(chat, "id")
 	if !id_ok do return

@@ -22,9 +22,11 @@ cache_my_user :: proc(app: ^App, user_obj: json.Object) {
 	ln, _ := tdlib.get_string(user_obj, "last_name")
 	dn := fn
 	if ln != "" {
-		if dn != "" {dn = fmt.tprintf("%s %s", fn, ln)} else {dn = ln}
+		dn = fmt.tprintf("%s %s", fn, ln) if dn != "" else ln
 	}
-	if dn == "" {dn = fmt.tprintf("User%d", uid)}
+	if dn == "" {
+		dn = fmt.tprintf("User%d", uid)
+	}
 	app.my_username = strings.clone(dn)
 }
 
@@ -184,12 +186,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		for i in 0 ..< len(ci.messages) {
 			if ci.messages[i].id == msg_id {
 				content_obj, ok := tdlib.get_object(obj, "new_content")
-				if !ok {break}
+				if !ok do break
 				parsed := parse_message_content(content_obj)
 				delete(ci.messages[i].content)
 				ci.messages[i].content = strings.clone(parsed.content_str)
-
-
 				ci.messages[i].media_type = parsed.media_type
 				if parsed.file_id != 0 {
 					ci.messages[i].file_id = parsed.file_id

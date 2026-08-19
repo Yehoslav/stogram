@@ -71,7 +71,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 								sz_file,
 								"",
 							)
-							if result.file_id != 0 {break}
+							if result.file_id != 0 do break
 						}
 					}
 				}
@@ -79,7 +79,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 		}
 		result.caption = extract_caption(content_obj)
 		result.content_str = "[Photo]"
-		if result.caption != "" {result.content_str = fmt.tprintf("[Photo] %s", result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("[Photo] %s", result.caption)
+		}
 	case "messageVideo":
 		result.media_type = .Video
 		if video_obj, ok := tdlib.get_object(content_obj, "video"); ok {
@@ -93,8 +95,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(video_obj, "video")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption !=
-		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)
+		}
 	case "messageVideoNote":
 		result.media_type = .VideoNote
 		if vn_obj, ok := tdlib.get_object(content_obj, "video_note"); ok {
@@ -122,8 +125,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(audio_obj, "audio")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption !=
-		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)
+		}
 	case "messageVoiceNote":
 		result.media_type = .VoiceNote
 		if vn_obj, ok := tdlib.get_object(content_obj, "voice_note"); ok {
@@ -137,8 +141,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "voice")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption !=
-		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)
+		}
 	case "messageDocument":
 		result.media_type = .Document
 		if doc_obj, ok := tdlib.get_object(content_obj, "document"); ok {
@@ -150,8 +155,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(doc_obj, "document")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption !=
-		   "" {result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("%s %s", result.content_str, result.caption)
+		}
 	case "messageAnimation":
 		result.media_type = .Animation
 		if anim_obj, ok := tdlib.get_object(content_obj, "animation"); ok {
@@ -159,7 +165,9 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(anim_obj, "animation")
 		}
 		result.caption = extract_caption(content_obj)
-		if result.caption != "" {result.content_str = fmt.tprintf("[GIF] %s", result.caption)}
+		if result.caption != "" {
+			result.content_str = fmt.tprintf("[GIF] %s", result.caption)
+		}
 	case "messageLocation":
 		result.media_type = .Location
 		if loc_obj, ok := tdlib.get_object(content_obj, "location"); ok {
@@ -208,7 +216,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			}
 		}
 	case:
-		result.content_str = fmt.aprintf("[%s]", ct)
+		result.content_str = fmt.tprintf("[%s]", ct)
 	}
 	return result
 }

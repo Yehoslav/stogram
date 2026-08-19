@@ -168,8 +168,32 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 	node := &ctx.nodes[node_idx]
 
 	if !node.is_group {
-		// Auto-wrap text nodes: compute wrapped lines and height from resolved_w.
-		if len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
+		// Input nodes: wrap text at resolved_w - prefix_w, compute cursor position.
+		if node.kind == .Input && len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
+			prefix_w := visual_width(node.prefix)
+			text_w := node.resolved_w - prefix_w
+			if text_w < 1 { text_w = 1 }
+
+			// Wrap full text for rendering.
+			parts := strings.split_lines(wrap_text(node.style.text, text_w), context.temp_allocator)
+			node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
+			for p in parts { append(&node.wrapped_text, p) }
+			node.resolved_h = max(len(node.wrapped_text), 1)
+
+			// Compute cursor line and column from cursor_pos.
+			if node.cursor_pos > 0 && node.cursor_pos <= len(node.style.text) {
+				before := node.style.text[:node.cursor_pos]
+				bp := strings.split_lines(wrap_text(before, text_w), context.temp_allocator)
+				node.cursor_line = len(bp) - 1
+				if node.cursor_line < 0 { node.cursor_line = 0 }
+				if len(bp) > 0 {
+					node.cursor_col = visual_width(bp[len(bp) - 1])
+				}
+			} else {
+				node.cursor_line = 0
+				node.cursor_col = 0
+			}
+		} else if len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
 			switch node.size.kind {
 			case .Content, .Elastic:
 				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
@@ -517,8 +541,67 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			emit_border(ctx, r, s.fg, s.bg)
 		}
 
-		// Use pre-wrapped lines if the solver auto-wrapped during bottom-up.
-		if len(node.wrapped_text) > 0 {
+		// Input nodes: render lines with prefix + cursor.
+		if node.kind == .Input && len(node.wrapped_text) > 0 {
+			pw := visual_width(node.prefix)
+			cpw := visual_width(node.cont_prefix)
+			line_count := len(node.wrapped_text)
+			for i in 0 ..< r.h {
+				line_idx := i
+				if line_idx >= line_count { line_idx = line_count - 1 }
+				line := node.wrapped_text[line_idx]
+
+				// Choose prefix for this line.
+				p: string
+				p_w: int
+				if i == 0 {
+					p = node.prefix
+					p_w = pw
+				} else {
+					p = node.cont_prefix
+					p_w = cpw
+				}
+
+				// Emit prefix.
+				if p_w > 0 && len(p) > 0 {
+					emit_putstr(ctx, {r.x, r.y + i, p_w, 1}, p, node.cursor_fg, node.style.bg)
+				}
+
+				// Emit line text.
+				if len(line) > 0 {
+					emit_putstr(ctx, {r.x + p_w, r.y + i, r.w - p_w, 1}, line, node.style.fg, node.style.bg, node.style.text_style)
+				}
+			}
+
+			// Emit cursor.
+			if node.cursor_line >= 0 && node.cursor_line < r.h && node.cursor_line < line_count {
+				cx := r.x + pw + node.cursor_col
+				cy := r.y + node.cursor_line
+				line := node.wrapped_text[node.cursor_line]
+				if node.cursor_col < visual_width(line) {
+					// Find grapheme at cursor_col.
+					graphemes, _, _, _ := utf8.decode_grapheme_clusters(line, true, context.temp_allocator)
+					byte_off := 0
+					vis := 0
+					gh_bytes := 0
+					for gi in 0 ..< len(graphemes) {
+						g := graphemes[gi]
+						if vis + g.width > node.cursor_col {
+							byte_off = g.byte_index
+							gh_bytes = (graphemes[gi + 1].byte_index - g.byte_index) if gi + 1 < len(graphemes) else (len(line) - g.byte_index)
+							break
+						}
+						vis += g.width
+					}
+					if gh_bytes > 0 && byte_off + gh_bytes <= len(line) {
+						emit_putstr(ctx, {cx, cy, 1, 1}, line[byte_off:byte_off + gh_bytes], node.cursor_fg, node.cursor_bg)
+					}
+				} else {
+					// Cursor at end of line — block.
+					emit_putstr(ctx, {cx, cy, 1, 1}, "█", node.cursor_fg, node.cursor_bg)
+				}
+			}
+		} else if len(node.wrapped_text) > 0 {
 			line_count := len(node.wrapped_text)
 			for i in 0 ..< r.h {
 				if r.y + i >= r.y + r.h {break}

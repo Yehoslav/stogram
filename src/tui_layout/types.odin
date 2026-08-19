@@ -41,6 +41,11 @@ Size_Kind :: enum {
 	Fit_Text,
 	Elastic,
 }
+
+Node_Kind :: enum {
+	Text,
+	Input,
+}
 Anchor :: enum {
 	Center,
 	Top_Left,
@@ -126,6 +131,15 @@ Floating_Options :: struct {
 	draw_border: bool,
 }
 
+Input_Options :: struct {
+	fg:          UI_Color,
+	bg:          UI_Color,
+	cursor_fg:   UI_Color,
+	cursor_bg:   UI_Color,
+	prefix:      string, // first-line prefix, e.g. "> "
+	cont_prefix: string, // continuation prefix, e.g. "· "
+}
+
 Node_Style :: struct {
 	fg:              UI_Color,
 	bg:              UI_Color,
@@ -147,6 +161,7 @@ MAX_GRAPHIC_PLANES :: 32
 UI_Node :: struct {
 	id:                 UI_ID,
 	is_group:           bool,
+	kind:               Node_Kind,
 	group_axis:         Axis,
 	size:               Pane_Size,
 	style:              Node_Style,
@@ -167,6 +182,14 @@ UI_Node :: struct {
 	graphic_path:       string,  // if non-empty, emit as Render_Graphic in emit_subtree
 	graphic_clip:       Rect,    // clip rect for graphic (w/h<=0 = no clip)
 	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
+	// Input-specific fields
+	cursor_pos:         int,      // byte index into style.text
+	cursor_line:        int,      // computed by solver: line index of cursor
+	cursor_col:         int,      // computed by solver: column within cursor line
+	prefix:             string,   // first-line prefix (e.g. "> ")
+	cont_prefix:        string,   // continuation prefix (e.g. "· ")
+	cursor_fg:          UI_Color, // cursor foreground (inverted)
+	cursor_bg:          UI_Color, // cursor background (inverted)
 }
 
 Scissor_Stack :: struct {

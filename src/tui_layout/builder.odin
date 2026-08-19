@@ -169,6 +169,30 @@ graphic_leaf :: proc(
 	return id
 }
 
+input :: proc(
+	ctx: ^Context,
+	seed: string,
+	size: Pane_Size,
+	text: string,
+	cursor_pos: int,
+	opts := Input_Options{},
+) -> UI_ID {
+	id := leaf(ctx, seed, size)
+	node := &ctx.nodes[len(ctx.nodes) - 1]
+	node.kind = .Input
+	node.style.text = text
+	node.style.fg = opts.fg
+	node.style.bg = opts.bg
+	node.cursor_pos = cursor_pos
+	node.prefix = "> "
+	if len(opts.prefix) > 0 {node.prefix = opts.prefix}
+	node.cont_prefix = "· "
+	if len(opts.cont_prefix) > 0 {node.cont_prefix = opts.cont_prefix}
+	node.cursor_fg = opts.cursor_fg
+	node.cursor_bg = opts.cursor_bg
+	return id
+}
+
 floating :: proc(
 	ctx: ^Context,
 	seed: string,

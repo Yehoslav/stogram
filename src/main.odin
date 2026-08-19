@@ -53,7 +53,6 @@ App :: struct {
 	auth:                   Auth,
 	focus:                  FocusPane,
 	ui:                     tui.Context,
-	cached_input_width:     int,
 	cached_root_width:      int,
 	input_box:              InputBox,
 	status_buf:             strings.Builder,
@@ -341,7 +340,7 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 			input_box_add_text(&app.input_box, m.text)
 			input_box_ensure_cursor_visible(
 				&app.input_box,
-				app.cached_input_width - INPUT_PREFIX_WIDTH,
+				max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1),
 			)
 		}
 	}
@@ -395,7 +394,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if update_auth(app, ni) {return}
 
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
-		avail_w := app.cached_input_width
+		avail_w := app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0)
 		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
@@ -466,18 +465,6 @@ draw :: proc(app: ^App) {
 
 	// ── Compute viewport dims upfront ──
 	chat_info_w := app.show_chat_info ? 30 : 0
-	msg_pane_w := cols - 25 - chat_info_w
-	app.cached_input_width = msg_pane_w
-
-	input_h := 0
-	if !app.editor.waiting && app.input_box.is_typing {
-		input_line_w := msg_pane_w - INPUT_PREFIX_WIDTH
-		if input_line_w < 1 {input_line_w = 1}
-		input_lines := input_wrap(app.input_box.text[:], input_line_w)
-		input_h = 1 + min(len(input_lines), MAX_INPUT_VISIBLE_LINES)
-		delete(input_lines)
-	}
-	msg_content_h := max(rows - 2 - input_h, 0)
 
 	// ── Build tree with content rows inline ──
 	if app.focus == .Auth {
@@ -514,7 +501,7 @@ draw :: proc(app: ^App) {
 
 			// Messages
 			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
-				build_messages(app, msg_content_h)
+				build_messages(app, rows)
 			}
 
 			// Chat info
@@ -539,7 +526,6 @@ draw :: proc(app: ^App) {
 	tui.solve(&app.ui)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
-	input_box_overlay(app)
 	tui.emit_floating(&app.ui)
 
 	tui.render_commands(&app.ui, app.pl, app.ncs)

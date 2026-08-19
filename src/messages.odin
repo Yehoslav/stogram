@@ -257,7 +257,7 @@ anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo) -> int {
 	return -1
 }
 
-build_messages :: proc(app: ^App, msg_content_h: int) {
+build_messages :: proc(app: ^App, rows: int) {
 	if tui.begin_box(&app.ui, "msg_header", .Horizontal, tui.fixed_h(1), opts={fill_char='─'}) {
 		if app.focus == .Messages {
 			tui.text(&app.ui, "label", tui.fill(), "Messages ◀", app.theme.accent, {}, {.Bold})
@@ -286,6 +286,9 @@ build_messages :: proc(app: ^App, msg_content_h: int) {
 			// Emit message rows inline
 			chat_info_w := app.show_chat_info ? 30 : 0
 			msg_w := app.cached_root_width - 25 - chat_info_w
+			// Worst-case input height: context bar + max visible lines
+			input_h := app.input_box.is_typing ? (1 + MAX_INPUT_VISIBLE_LINES) : 0
+			msg_content_h := max(rows - 2 - input_h, 0)
 			build_message_content(app, msg_w, msg_content_h)
 		}
 	}
@@ -309,7 +312,26 @@ build_messages :: proc(app: ^App, msg_content_h: int) {
 			}
 			// Input text — scroll container sized by its wrapped lines
 			if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
-				input_box_content(app)
+				// Compute scroll offset from estimated width
+				input_line_w := max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1)
+				lines := input_wrap(app.input_box.text[:], input_line_w)
+				max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
+				delete(lines)
+				if app.input_box.scroll_offset > max_scroll {app.input_box.scroll_offset = max_scroll}
+				if app.input_box.scroll_offset < 0 {app.input_box.scroll_offset = 0}
+				input_box_ensure_cursor_visible(&app.input_box, input_line_w)
+				tui.set_scroll(&app.ui, tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"}), app.input_box.scroll_offset)
+
+				// Input primitive
+				full_text := utf8.runes_to_string(app.input_box.text[:])
+				cursor_byte := 0
+				if app.input_box.cursor_pos > 0 {
+					cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos])
+					cursor_byte = len(cursor_str)
+				}
+				tui.input(&app.ui, "editor", tui.elastic(), full_text, cursor_byte,
+					{fg=app.theme.input_fg, bg=app.theme.input_bg,
+					cursor_fg=app.theme.input_bg, cursor_bg=app.theme.accent})
 			}
 		}
 	}
@@ -332,7 +354,8 @@ build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	row_count := count_message_rows(app, ci, content_w)
 	if row_count == 0 do return
 
-	max_off := max(row_count - msg_rows, 0)
+	// Use row_count as max_off; the solver's resolve_scroll clamps it.
+	max_off := row_count
 
 	// Recompute the scroll offset from the previous frame's state so that
 	// newly loaded messages don't yank the viewport.
@@ -391,13 +414,12 @@ build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	id := tui.path_to_id(&app.ui, {"body", "messages", "msg_content"})
 	tui.set_scroll(&app.ui, id, ci.msg_scroll)
 
-	sticker_clip := tui.Rect{0, 0, avail_w, msg_rows}
-	sticker_clip.h = max(msg_rows - 1, 0)
-
 	MAX_WIN_MSGS :: 300
 	half := MAX_WIN_MSGS / 2
 	from := min(cursor_idx + half, count - 1)
 	to := max(cursor_idx - half, 0)
+
+	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
 	for midx := from; midx >= to; midx -= 1 {
 		build_message(app, midx, sticker_clip, content_w)

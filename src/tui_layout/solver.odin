@@ -25,7 +25,7 @@ visual_width :: proc(s: string) -> int {
 // joined with '\n' for rendering. The result is allocated on context.temp_allocator.
 @(private)
 wrap_text :: proc(text: string, max_w: int) -> string {
-	if max_w < 1 || len(text) == 0 {return text}
+	if max_w < 1 || len(text) == 0 do return text
 
 	lines := make([dynamic]string, 0, 8, context.temp_allocator)
 	rest := text
@@ -44,14 +44,15 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 		ws := 0
 		for i := 0; i <= len(para); i += 1 {
 			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
-				if i > ws {append(&words, para[ws:i])}
+				if i > ws  do append(&words, para[ws:i])
+				if i == ws do append(&words, "")
 				ws = i + 1
 			}
 		}
 
 		if len(words) == 0 {
 			append(&lines, "")
-			if len(rest) == 0 {break}
+			if len(rest) == 0 do break
 			continue
 		}
 
@@ -62,7 +63,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 			wrd := words[wi]
 			w_vis_w := visual_width(wrd)
 			need := w_vis_w
-			if acc_rw > 0 {need += 1}
+			if acc_rw > 0 do need += 1
 
 			if acc_rw + need > max_w && acc_rw > 0 {
 				append(&lines, strings.join(acc[:], "", context.temp_allocator))
@@ -70,7 +71,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 				acc_rw = 0
 			}
 
-			if acc_rw > 0 {append(&acc, " ")}
+			if acc_rw > 0 do append(&acc, " ")
 			append(&acc, wrd)
 			acc_rw += need
 		}
@@ -79,7 +80,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 			append(&lines, strings.join(acc[:], "", context.temp_allocator))
 		}
 
-		if len(rest) == 0 {break}
+		if len(rest) == 0 do break
 	}
 	// If text ended with \n, trailing newline was consumed by the split
 	// but not preserved. Append an empty line so split_lines yields the

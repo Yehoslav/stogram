@@ -429,11 +429,11 @@ resolve_scroll :: proc(ctx: ^Context) {
 				child_h := ctx.nodes[child].resolved_h
 				switch node.scroll.align {
 				case .Bottom:
-					// Anchor child's bottom at viewport bottom.
-					node.scroll_offset = child_top + child_h - node.resolved_h
-				case .Top:
 					// Anchor child's top at viewport top.
 					node.scroll_offset = child_top
+				case .Top:
+					// Anchor child's bottom at viewport bottom.
+					node.scroll_offset = child_top + child_h - node.resolved_h
 				}
 			}
 		}

@@ -471,6 +471,7 @@ draw :: proc(app: ^App) {
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
+		tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
 	}
 
 	build_modal(app)

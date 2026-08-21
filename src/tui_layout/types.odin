@@ -222,6 +222,7 @@ Render_Command :: struct {
 Context :: struct {
 	nodes:          [dynamic]UI_Node,
 	clip_offsets:   [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
+	layout_cache:   map[UI_ID]Rect,    // previous frame's calculated_rects, queried during build
 }
 
 // Package-private state: not part of Context so the consumer's stack frame

@@ -12,6 +12,16 @@ solve :: proc(ctx: ^Context) {
 	resolve_scroll(ctx)
 	resolve_positions(ctx, 0, _ctx_root_rect)
 	resolve_floating(ctx)
+	update_layout_cache(ctx)
+}
+
+update_layout_cache :: proc(ctx: ^Context) {
+	for i in 0 ..< len(ctx.nodes) {
+		n := &ctx.nodes[i]
+		if n.id != 0 {
+			ctx.layout_cache[n.id] = n.calculated_rect
+		}
+	}
 }
 
 @(private)

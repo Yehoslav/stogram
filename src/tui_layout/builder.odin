@@ -42,6 +42,15 @@ end_frame :: proc(ctx: ^Context) {
 	_ctx_stack_top = 0
 }
 
+// query_rect returns the previous frame's calculated_rect for a node by ID.
+// Returns false on the first frame (no cache yet) or if the ID was never seen.
+query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
+	if r, ok := ctx.layout_cache[id]; ok {
+		return r, true
+	}
+	return {}, false
+}
+
 // Destroys and clears graphic planes produced by Render_Graphic commands in the
 // previous frame. Call at the start of the draw pass, before begin_frame.
 destroy_graphic_planes :: proc(ctx: ^Context) {

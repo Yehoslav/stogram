@@ -207,8 +207,18 @@ build_messages_and_input :: proc(app: ^App) {
 			if len(msgs) == 0 {
 				tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
 			} else {
-				chat_info_w := app.show_chat_info ? 30 : 0
-				msg_w := app.cached_root_width - 25 - chat_info_w
+				chat_w := 25
+				if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+					chat_w = chats_r.w
+				}
+				chat_info_w := 0
+				if app.show_chat_info {
+					chat_info_w = 30
+					if ci_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chat_info"})); ok {
+						chat_info_w = ci_r.w
+					}
+				}
+				msg_w := app.cached_root_width - chat_w - chat_info_w
 				build_message_content(app, msg_w)
 			}
 		}
@@ -222,7 +232,11 @@ build_messages_and_input :: proc(app: ^App) {
 						if app.input_box.editing_msg_id != 0 {
 							tui.text(&app.ui, "ctx", tui.fill(), "─ Editing message...", app.theme.accent, app.theme.input_bg)
 						} else if app.input_box.reply_target.msg_id != 0 {
-							avail_w := max(app.cached_root_width - 25, 40)
+							chat_w := 25
+							if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+								chat_w = chats_r.w
+							}
+							avail_w := max(app.cached_root_width - chat_w, 40)
 							max_vis_w := max(avail_w - 8, 1)
 							snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
 							reply_line := fmt.tprintf("─  ↳%s: %s", app.input_box.reply_target.sender, snippet)
@@ -233,7 +247,18 @@ build_messages_and_input :: proc(app: ^App) {
 				// Input text — scroll container sized by its wrapped lines
 				if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
 					// Compute scroll offset from estimated width
-					input_line_w := max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1)
+					chat_w := 25
+					if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+						chat_w = chats_r.w
+					}
+					chat_info_w := 0
+					if app.show_chat_info {
+						chat_info_w = 30
+						if ci_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chat_info"})); ok {
+							chat_info_w = ci_r.w
+						}
+					}
+					input_line_w := max(app.cached_root_width - chat_w - chat_info_w - INPUT_PREFIX_WIDTH, 1)
 					lines := input_wrap(app.input_box.text[:], input_line_w)
 					max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
 					delete(lines)

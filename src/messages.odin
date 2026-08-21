@@ -189,7 +189,10 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 }
 
 build_messages_and_input :: proc(app: ^App) {
-	if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
+	if app.active_idx < 0 do return
+	ci := &app.chats[app.active_idx]
+	ci_seed := fmt.tprintf("ci_%d", ci.id)
+	if tui.begin_box(&app.ui, ci_seed, .Vertical, tui.fill()) {
 		if app.active_idx < 0 {
 			if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
 				scroll={vertical=true, align=.Bottom},
@@ -219,7 +222,7 @@ build_messages_and_input :: proc(app: ^App) {
 					}
 				}
 				msg_w := app.cached_root_width - chat_w - chat_info_w
-				build_message_content(app, msg_w)
+				build_message_content(app, ci, ci_seed, msg_w)
 			}
 		}
 
@@ -285,14 +288,12 @@ build_messages_and_input :: proc(app: ^App) {
 
 // build_message_content emits message rows directly inside the msg_content
 // scroll container (single-pass, no begin_scroll re-entry).
-build_message_content :: proc(app: ^App, avail_w: int) {
-	if app.active_idx < 0 do return
+build_message_content :: proc(app: ^App, ci: ^ChatInfo, ci_seed: string, avail_w: int) {
 	if avail_w < 10 {
 		tui.text(&app.ui, "width_warn", tui.elastic(), "too narrow", app.theme.in_text, UI_Color{})
 		return
 	}
 
-	ci := &app.chats[app.active_idx]
 	msgs := ci.messages
 	count := len(msgs)
 
@@ -311,14 +312,14 @@ build_message_content :: proc(app: ^App, avail_w: int) {
 		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
 			is_cursor := midx == cursor_idx
 			if is_cursor {
-				tui.set_scroll_focus(&app.ui, tui.path_to_id(&app.ui, {"body", "messages", "msg_content", box_seed}))
+				tui.set_scroll_focus(&app.ui, tui.path_to_id(&app.ui, {"body", ci_seed, "msg_content", box_seed}))
 			}
-			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
+			build_message(app, ci, ci_seed, box_seed, midx, is_cursor, sticker_clip, content_w)
 		}
 	}
 }
 
-build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sticker_clip: tui.Rect, content_w: int) {
+build_message :: proc (app: ^App, ci: ^ChatInfo, ci_seed: string, box_seed: string, midx: int, is_cursor: bool, sticker_clip: tui.Rect, content_w: int) {
 	msgs := ci.messages
 	count := len(msgs)
 	msg := &msgs[midx]
@@ -437,16 +438,16 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 
 	content_seed := fmt.tprintf("cnt_%d", midx)
 	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
-		if tui.begin_box(&app.ui, content_seed, .Vertical, tui.fixed_w(3)) {
+		if tui.begin_box(&app.ui, "lig", .Vertical, tui.fixed_w(3)) {
 			if !is_reply {
-				tui.text(&app.ui, "lig_head", tui.fixed_h(1), is_last ? "╰─ " : "├─ ", app.theme.ligature, bg)
+				tui.text(&app.ui, "head", tui.fixed_h(1), is_last ? "╰─ " : "├─ ", app.theme.ligature, bg)
 			}
-			tui.text(&app.ui, "lig", tui.elastic_w(3), is_last ? "   " : "│  ", app.theme.ligature, bg)
+			tui.text(&app.ui, "con", tui.elastic_w(3), is_last ? "   " : "│  ", app.theme.ligature, bg)
 		}
 		if is_graphic {
 			tui.graphic_leaf(
 				&app.ui, "img",
-				tui.Pane_Size{.Fixed, content_w, NCSTICKER_ROWS},
+				tui.Pane_Size{kind=.Fixed, w=content_w, h=NCSTICKER_ROWS},
 				msg.file_local_path,
 				sticker_clip,
 			)

@@ -64,9 +64,11 @@ VAlign :: enum {
 }
 
 Pane_Size :: struct {
-	kind: Size_Kind,
-	w:    int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
-	h:    int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
+	kind:  Size_Kind,
+	w:     int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
+	h:     int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
+	max_w: int, // Elastic: cap on fill width (0 = uncapped)
+	max_h: int, // Elastic: cap on top-down height (0 = uncapped)
 }
 
 fixed :: proc(n: int) -> Pane_Size {
@@ -99,6 +101,10 @@ elastic :: proc() -> Pane_Size {
 
 elastic_w :: proc(w: int) -> Pane_Size {
 	return {kind = .Elastic, w = w}
+}
+
+elastic_max :: proc(max_w := 0, max_h := 0) -> Pane_Size {
+	return {kind = .Elastic, max_w = max_w, max_h = max_h}
 }
 
 Scroll_Align :: enum {

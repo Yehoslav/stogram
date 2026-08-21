@@ -47,7 +47,11 @@ clip_all :: proc(ctx: ^Context) {
 clip_subtree :: proc(ctx: ^Context, node_idx: int, sc: ^Scissor_Stack) {
 	node := &ctx.nodes[node_idx]
 	clip := current_scissor(sc)
+	orig_y := node.calculated_rect.y
 	node.calculated_rect = intersect_rect(node.calculated_rect, clip)
+	if node_idx < MAX_COMMANDS {
+		ctx.clip_offsets[node_idx] = node.calculated_rect.y - orig_y
+	}
 
 	child := node.first_child
 	for child != -1 {

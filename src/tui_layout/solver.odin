@@ -586,15 +586,16 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			pw := visual_width(node.prefix)
 			cpw := visual_width(node.cont_prefix)
 			line_count := len(node.wrapped_text)
+			co := ctx.clip_offsets[node_idx]
 			for i in 0 ..< r.h {
-				line_idx := i
+				line_idx := co + i
 				if line_idx >= line_count { line_idx = line_count - 1 }
 				line := node.wrapped_text[line_idx]
 
-				// Choose prefix for this line.
+				// Choose prefix: first line of text gets prefix, rest get cont_prefix.
 				p: string
 				p_w: int
-				if i == 0 {
+				if line_idx == 0 {
 					p = node.prefix
 					p_w = pw
 				} else {
@@ -614,9 +615,10 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			}
 
 			// Emit cursor.
-			if node.cursor_line >= 0 && node.cursor_line < r.h && node.cursor_line < line_count {
+			cursor_vis := node.cursor_line - co
+			if cursor_vis >= 0 && cursor_vis < r.h && node.cursor_line < line_count {
 				cx := min(r.x + pw + node.cursor_col, r.x + r.w - 1)
-				cy := r.y + node.cursor_line
+				cy := r.y + cursor_vis
 				line := node.wrapped_text[node.cursor_line]
 				if node.cursor_col < visual_width(line) {
 					// Find grapheme at cursor_col.
@@ -644,10 +646,10 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			}
 		} else if len(node.wrapped_text) > 0 {
 			line_count := len(node.wrapped_text)
+			co := ctx.clip_offsets[node_idx]
 			for i in 0 ..< r.h {
-				if r.y + i >= r.y + r.h {break}
 				// Repeat text for elastic nodes that have fewer lines than height.
-				line_idx := i
+				line_idx := co + i
 				if line_idx >= line_count {
 					line_idx = line_count - 1
 				}

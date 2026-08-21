@@ -19,6 +19,7 @@ destroy :: proc(ctx: ^Context) {
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	clear(&ctx.nodes)
+	for i in 0 ..< MAX_COMMANDS { ctx.clip_offsets[i] = 0 }
 	_ctx_stack_top = 0
 	_ctx_scissor.count = 0
 	_ctx_root_rect = screen_rect

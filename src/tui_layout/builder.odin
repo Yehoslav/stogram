@@ -326,6 +326,19 @@ get_scroll :: proc(ctx: ^Context, id: UI_ID) -> int {
 	return 0
 }
 
+// set_scroll_focus marks a child as focused inside its scroll container parent.
+// The solver will compute scroll_offset to keep this child visible:
+//   - .Top: child's top edge anchored to viewport top
+//   - .Bottom: child's bottom edge anchored to viewport bottom
+set_scroll_focus :: proc(ctx: ^Context, child_id: UI_ID) {
+	if idx := find_node(ctx, child_id); idx >= 0 {
+		parent_idx := ctx.nodes[idx].parent
+		if parent_idx >= 0 && ctx.nodes[parent_idx].scroll.vertical {
+			ctx.nodes[parent_idx].scroll_focus_id = child_id
+		}
+	}
+}
+
 // ── Render command emission ──
 
 @(private)

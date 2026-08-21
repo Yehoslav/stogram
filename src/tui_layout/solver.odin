@@ -411,6 +411,33 @@ resolve_scroll :: proc(ctx: ^Context) {
 		node := &ctx.nodes[i]
 		if !node.scroll.vertical {continue}
 		max_off := max(node.content_h - node.resolved_h, 0)
+
+		// Focus: compute offset from focused child's position.
+		if node.scroll_focus_id != 0 {
+			child_top := 0
+			child := node.first_child
+			found := false
+			for child != -1 {
+				if ctx.nodes[child].id == node.scroll_focus_id {
+					found = true
+					break
+				}
+				child_top += ctx.nodes[child].resolved_h
+				child = ctx.nodes[child].next_sibling
+			}
+			if found {
+				child_h := ctx.nodes[child].resolved_h
+				switch node.scroll.align {
+				case .Bottom:
+					// Anchor child's bottom at viewport bottom.
+					node.scroll_offset = child_top + child_h - node.resolved_h
+				case .Top:
+					// Anchor child's top at viewport top.
+					node.scroll_offset = child_top
+				}
+			}
+		}
+
 		node.scroll_offset = clamp(node.scroll_offset, 0, max_off)
 		if node.scroll.align == .Bottom {
 			node.scroll_base = max(node.resolved_h - node.content_h, 0)

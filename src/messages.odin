@@ -188,76 +188,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	return false
 }
 
-// count_message_rows iterates messages in the visible window and builds
-// ci.msg_row_map (row index → message index), returning the total number of
-// display cells.  Each text row = 1 cell; sticker = NCSTICKER_ROWS cells.
-count_message_rows :: proc(app: ^App, ci: ^ChatInfo, content_w: int) -> int {
-	clear(&ci.msg_row_map)
-	msgs := ci.messages
-	count := len(msgs)
-	if count == 0 {return 0}
-	cursor_idx := get_cursor_idx(ci)
-	MAX_WIN_MSGS :: 300
-	half := MAX_WIN_MSGS / 2
-	from := min(cursor_idx + half, count - 1)
-	to := max(cursor_idx - half, 0)
-
-	total := 0
-	for midx := from; midx >= to; midx -= 1 {
-		msg := &msgs[midx]
-
-		is_first := midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
-		if msg.forwarded {is_first = true}
-
-		if is_first {
-			append(&ci.msg_row_map, int(midx))
-			total += 1
-		}
-		if msg.reply_to_msg_id != 0 {
-			append(&ci.msg_row_map, int(midx))
-			total += 1
-		}
-
-		if msg.media_type == .Sticker {
-			for ri in 0 ..< NCSTICKER_ROWS {
-				append(&ci.msg_row_map, int(midx))
-			}
-			total += NCSTICKER_ROWS
-		} else {
-			txt := msg.content
-			if txt == "" {txt = "[non-text message]"}
-			if msg.media_type != .Text && msg.media_type != .Other {
-				if msg.file_id != 0 &&
-				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-					txt = fmt.tprintf("⬇ %s", txt)
-				}
-			}
-			wrapped := wrap_text(txt, content_w)
-			for wi in 0 ..< len(wrapped) {
-				append(&ci.msg_row_map, int(midx))
-			}
-			total += len(wrapped)
-		}
-	}
-	return total
-}
-
-anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo) -> int {
-	anchor_idx := -1
-	for i in 0 ..< len(ci.messages) {
-		if ci.messages[i].id == anchor_id {
-			anchor_idx = i
-			break
-		}
-	}
-	if anchor_idx < 0 {return -1}
-	for ri in 0 ..< len(ci.msg_row_map) {
-		if ci.msg_row_map[ri] == anchor_idx do return ri
-	}
-	return -1
-}
-
-build_messages_and_input :: proc(app: ^App, rows: int) {
+build_messages_and_input :: proc(app: ^App) {
 	if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
 		if app.active_idx < 0 {
 			if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
@@ -278,9 +209,7 @@ build_messages_and_input :: proc(app: ^App, rows: int) {
 			} else {
 				chat_info_w := app.show_chat_info ? 30 : 0
 				msg_w := app.cached_root_width - 25 - chat_info_w
-				input_h := app.input_box.is_typing ? (1 + MAX_INPUT_VISIBLE_LINES) : 0
-				msg_content_h := max(rows - 2 - input_h, 0)
-				build_message_content(app, msg_w, msg_content_h)
+				build_message_content(app, msg_w)
 			}
 		}
 
@@ -331,7 +260,7 @@ build_messages_and_input :: proc(app: ^App, rows: int) {
 
 // build_message_content emits message rows directly inside the msg_content
 // scroll container (single-pass, no begin_scroll re-entry).
-build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
+build_message_content :: proc(app: ^App, avail_w: int) {
 	if app.active_idx < 0 do return
 	if avail_w < 10 {
 		tui.text(&app.ui, "width_warn", tui.elastic(), "too narrow", app.theme.in_text, UI_Color{})
@@ -345,81 +274,21 @@ build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	content_w := min(avail_w - 5, 100)
 	if content_w < 1 {content_w = 1}
 
-	// ── Counting pass ──
-	row_count := count_message_rows(app, ci, content_w)
-	if row_count == 0 do return
-
-	// Use row_count as max_off; the solver's resolve_scroll clamps it.
-	max_off := row_count
-
-	// Recompute the scroll offset from the previous frame's state so that
-	// newly loaded messages don't yank the viewport.
-	if ci.scroll_at_bottom {
-		ci.msg_scroll = max_off
-	} else if ci.scroll_anchor_valid && ci.scroll_anchor_id != 0 {
-		if ar := anchor_row_for(ci.scroll_anchor_id, ci); ar >= 0 {
-			ci.msg_scroll = ar + ci.scroll_anchor_dy
-		}
-	}
-	if ci.msg_scroll < 0 || ci.msg_scroll > max_off {
-		ci.msg_scroll = max_off
-	}
-
-	cursor_idx := get_cursor_idx(ci)
-	cursor_row := -1
-	for ri in 0 ..< len(ci.msg_row_map) {
-		if ci.msg_row_map[ri] == cursor_idx {
-			cursor_row = ri
-			break
-		}
-	}
-	cursor_moved := ci.msg_cursor_id != ci.prev_cursor_id
-	if cursor_row >= 0 && (cursor_moved || !ci.scroll_anchor_valid) {
-		msg_h := 1
-		for ri := cursor_row + 1; ri < len(ci.msg_row_map); ri += 1 {
-			if ci.msg_row_map[ri] != ci.msg_row_map[cursor_row] do break
-			msg_h += 1
-		}
-		ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, cursor_row, msg_h, msg_rows, 3)
-		if ci.msg_scroll > max_off {ci.msg_scroll = max_off}
-		if ci.msg_scroll < 0 {ci.msg_scroll = 0}
-	}
-
-	// Record scroll state for the next frame.
-	ci.prev_cursor_id = ci.msg_cursor_id
-	ci.scroll_at_bottom = ci.msg_scroll == max_off
-	ci.scroll_anchor_valid = false
-	if !ci.scroll_at_bottom {
-		top_row := ci.msg_scroll
-		if top_row >= 0 && top_row < len(ci.msg_row_map) {
-			midx := ci.msg_row_map[top_row]
-			if midx >= 0 && midx < len(ci.messages) {
-				ci.scroll_anchor_id = ci.messages[midx].id
-				dy := 0
-				for rr := top_row - 1; rr >= 0 && ci.msg_row_map[rr] == midx; rr -= 1 {
-					dy += 1
-				}
-				ci.scroll_anchor_dy = dy
-				ci.scroll_anchor_valid = true
-			}
-		}
-	}
-
-	// Set scroll offset
-	id := tui.path_to_id(&app.ui, {"body", "messages", "msg_content"})
-	tui.set_scroll(&app.ui, id, ci.msg_scroll)
-
 	MAX_WIN_MSGS :: 300
-	half := MAX_WIN_MSGS / 2
-	from := min(cursor_idx + half, count - 1)
-	to := max(cursor_idx - half, 0)
+	from := (count - 1)
+	to   := (0)
 
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
+	cursor_idx := get_cursor_idx(ci)
 	for midx := from; midx >= to; midx -= 1 {
 		box_seed := fmt.tprintf("box_%d", midx)
 		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
-			build_message(app, ci, midx, midx == cursor_idx, sticker_clip, content_w)
+			is_cursor := midx == cursor_idx
+			if is_cursor {
+				tui.set_scroll_focus(&app.ui, tui.path_to_id(&app.ui, {"body", "messages", "msg_content", box_seed}))
+			}
+			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
 		}
 	}
 }

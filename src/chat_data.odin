@@ -32,11 +32,6 @@ ChatInfo :: struct {
 	messages:                [dynamic]MessageInfo,
 	msg_cursor_id:           i64,
 	msg_scroll:              int,
-	prev_cursor_id:          i64,
-	scroll_anchor_id:        i64,
-	scroll_anchor_dy:        int,
-	scroll_anchor_valid:     bool,
-	scroll_at_bottom:        bool,
 	loaded:                  bool,
 	last_read_outbox_msg_id: i64,
 	last_read_inbox_msg_id:  i64,
@@ -44,7 +39,6 @@ ChatInfo :: struct {
 	top_loaded:              bool,
 	bot_loaded:              bool,
 	history_generation:      u64,
-	msg_row_map:             [dynamic]int, // row index → message index for scroll anchoring
 }
 
 MediaType :: enum {
@@ -103,7 +97,6 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		}
 		delete(chat.messages)
 	}
-	delete(chat.msg_row_map)
 }
 
 // clear_chat_messages frees all messages and resets viewport state but
@@ -116,10 +109,7 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 		delete(ci.messages)
 	}
 	ci.messages = make([dynamic]MessageInfo)
-	delete(ci.msg_row_map)
-	ci.msg_row_map = make([dynamic]int)
 	ci.msg_scroll = 0
-	ci.prev_cursor_id = 0
 	ci.loaded = false
 	ci.top_loaded = false
 	ci.bot_loaded = false

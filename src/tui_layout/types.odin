@@ -171,6 +171,7 @@ UI_Node :: struct {
 	content_h:          int, // scroll containers: total content height (sum of children)
 	scroll_offset:      int, // scroll containers: clamped viewport offset
 	scroll_base:        int, // scroll containers: bottom-align shift when content < viewport
+	scroll_focus_id:    UI_ID, // scroll containers: ID of child to keep visible
 	calculated_rect:    Rect,
 	parent:             int,
 	first_child:        int,

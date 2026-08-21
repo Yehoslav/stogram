@@ -468,7 +468,7 @@ draw :: proc(app: ^App) {
 		build_header(app)
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			chat_list_content(app, rows - 1)
-			build_messages_and_input(app, rows)
+			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
 	}

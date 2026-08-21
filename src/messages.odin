@@ -92,6 +92,12 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			}
 		}
 		return true
+	case 'x':
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			ci.messages[cursor_idx].expanded = !ci.messages[cursor_idx].expanded
+		}
+		return true
 	case 'j', nc.NCKEY_DOWN:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx > 0 {
@@ -452,9 +458,19 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, ci_seed: string, box_seed: stri
 				sticker_clip,
 			)
 		} else {
-			tui.text(&app.ui, "content", tui.elastic(), txt, content_fg, bg)
+			size := msg.expanded ? tui.elastic() : tui.elastic_max(max_h=4)
+			tui.text(&app.ui, "content", size, txt, content_fg, bg)
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 		tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
+	}
+	content_id := tui.path_to_id(
+		&app.ui, {"body", ci_seed, "msg_content", box_seed, content_seed, "content"})
+	if !msg.expanded && tui.was_clamped(&app.ui, content_id) {
+		content_seed := fmt.tprintf("hellip_%d", midx)
+		if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.fixed_h(1)) {
+			tui.text(&app.ui, "l", tui.fixed_w(3), "~  ", app.theme.ligature, bg)
+			tui.text(&app.ui, "s", tui.fill(), "...", app.theme.text_dim, bg)
+		}
 	}
 }

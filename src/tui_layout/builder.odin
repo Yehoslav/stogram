@@ -51,6 +51,15 @@ query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
 	return {}, false
 }
 
+// was_clamped returns whether the node was height-clamped by max_h in the
+// previous frame. Returns false on the first frame or if the ID was never seen.
+was_clamped :: proc(ctx: ^Context, id: UI_ID) -> bool {
+	if c, ok := ctx.clamped_cache[id]; ok {
+		return c
+	}
+	return false
+}
+
 // Destroys and clears graphic planes produced by Render_Graphic commands in the
 // previous frame. Call at the start of the draw pass, before begin_frame.
 destroy_graphic_planes :: proc(ctx: ^Context) {

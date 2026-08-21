@@ -20,6 +20,7 @@ update_layout_cache :: proc(ctx: ^Context) {
 		n := &ctx.nodes[i]
 		if n.id != 0 {
 			ctx.layout_cache[n.id] = n.calculated_rect
+			ctx.clamped_cache[n.id] = n.clamped_h
 		}
 	}
 }
@@ -228,6 +229,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				node.resolved_h = max(len(node.wrapped_text), 1)
 				if node.size.kind == .Elastic && node.size.max_h > 0 && node.resolved_h > node.size.max_h {
 					node.resolved_h = node.size.max_h
+					node.clamped_h = true
 				}
 			case .Fit_Text:
 				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
@@ -308,6 +310,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 		node.resolved_h = node.content_h
 		if node.size.max_h > 0 && node.resolved_h > node.size.max_h {
 			node.resolved_h = node.size.max_h
+			node.clamped_h = true
 		}
 	case .Fit_Text:
 		// Content height capped at size.h (max_height). A scroll container
@@ -390,6 +393,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 					}
 					if c.size.kind == .Elastic && c.size.max_h > 0 && h > c.size.max_h {
 						h = c.size.max_h
+						c.clamped_h = true
 					}
 					c.resolved_h = h
 					resolve_heights_top_down(ctx, child, h)
@@ -415,6 +419,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 				c.resolved_h = avail_h
 				if c.size.kind == .Elastic && c.size.max_h > 0 && c.resolved_h > c.size.max_h {
 					c.resolved_h = c.size.max_h
+					c.clamped_h = true
 				}
 			}
 			resolve_heights_top_down(ctx, child, avail_h)

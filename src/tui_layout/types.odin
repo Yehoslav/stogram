@@ -189,6 +189,7 @@ UI_Node :: struct {
 	graphic_path:       string,  // if non-empty, emit as Render_Graphic in emit_subtree
 	graphic_clip:       Rect,    // clip rect for graphic (w/h<=0 = no clip)
 	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
+	clamped_h:          bool,            // set by solver when max_h truncates resolved_h
 	// Input-specific fields
 	cursor_pos:         int,      // byte index into style.text
 	cursor_line:        int,      // computed by solver: line index of cursor
@@ -229,6 +230,7 @@ Context :: struct {
 	nodes:          [dynamic]UI_Node,
 	clip_offsets:   [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
 	layout_cache:   map[UI_ID]Rect,    // previous frame's calculated_rects, queried during build
+	clamped_cache:  map[UI_ID]bool,     // previous frame's clamped_h flags, queried during build
 }
 
 // Package-private state: not part of Context so the consumer's stack frame

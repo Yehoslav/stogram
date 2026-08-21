@@ -78,6 +78,7 @@ MessageInfo :: struct {
 	forward_from_name: string,
 	reply_to_content:  string,
 	reply_to_sender:   string,
+	expanded:          bool,
 }
 
 destroy_message :: proc(msg: ^MessageInfo) {

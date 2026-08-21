@@ -291,6 +291,19 @@ path_to_id :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	return id
 }
 
+// current_id returns the UI_ID of the innermost open group (top of the builder
+// stack). Use with child_id to query nodes without threading seed strings.
+current_id :: proc(ctx: ^Context) -> UI_ID {
+	if _ctx_stack_top == 0 {return UI_ID(0)}
+	return ctx.nodes[_ctx_stack[_ctx_stack_top - 1]].id
+}
+
+// child_id hashes a seed onto a parent UI_ID, equivalent to what path_to_id
+// does for one step but composable with any base ID.
+child_id :: proc(parent: UI_ID, seed: string) -> UI_ID {
+	return ui_id(seed, parent)
+}
+
 @(private)
 find_node :: proc(ctx: ^Context, id: UI_ID) -> int {
 	for i in 0 ..< len(ctx.nodes) {

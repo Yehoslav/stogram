@@ -457,73 +457,25 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 draw :: proc(app: ^App) {
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
-
 	screen := tui.Rect{0, 0, cols, rows}
 	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
-
 	app.cached_root_width = cols
 
-	// ── Compute viewport dims upfront ──
-	chat_info_w := app.show_chat_info ? 30 : 0
-
-	// ── Build tree with content rows inline ──
 	if app.focus == .Auth {
 		build_auth(app)
 	} else {
-		// Header row
-		if tui.begin_box(&app.ui, "header", .Horizontal, tui.fixed_h(1)) {
-			if tui.begin_box(&app.ui, "header_title", .Horizontal, tui.fill()) {
-				strings.builder_reset(&app.title_buf)
-				if app.my_username != "" {
-					strings.write_string(&app.title_buf, app.my_username)
-					strings.write_string(&app.title_buf, "@stogram")
-				} else {
-					strings.write_string(&app.title_buf, "StoGram")
-				}
-				if app.active_idx >= 0 {
-					strings.write_string(&app.title_buf, ":")
-					strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
-				}
-				tui.text(&app.ui, "title", tui.fill(), strings.to_string(app.title_buf), app.theme.accent, {}, {.Bold})
-			}
-			if tui.begin_box(&app.ui, "header_status", .Horizontal, tui.fill()) {
-				tui.text(&app.ui, "status", tui.fill(), strings.to_string(app.status_buf), app.theme.text_secondary, {}, {}, .Right)
-			}
-		}
-
-		// Body: horizontal layout
+		build_header(app)
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
-			// Chat list
-			border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
-			if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) {
-				chat_list_content(app, rows - 1)
-			}
-
-			// Messages
-			if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
-				build_messages(app, rows)
-			}
-
-			// Chat info
-			if app.show_chat_info {
-				if tui.begin_box(&app.ui, "chat_info", .Horizontal, tui.fixed_w(30)) {
-					tui.text(&app.ui, "sep", tui.fixed_w(1), "│", app.theme.border)
-					if tui.begin_box(&app.ui, "info_content", .Vertical, tui.fill()) {
-						build_chat_info(app)
-					}
-				}
-			}
+			chat_list_content(app, rows - 1)
+			build_messages_and_input(app, rows)
+			if app.show_chat_info do build_chat_info(app)
 		}
 	}
 
-	// Modal
 	build_modal(app)
-
-	// Notifications
 	build_notifications(app, cols)
 
-	// Single solve: content is already in the tree.
 	tui.solve(&app.ui)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
@@ -532,31 +484,54 @@ draw :: proc(app: ^App) {
 	tui.render_commands(&app.ui, app.pl, app.ncs)
 }
 
+build_header :: proc(app: ^App) {
+	if tui.begin_box(&app.ui, "header", .Horizontal, tui.fixed_h(1)) {
+		if tui.begin_box(&app.ui, "header_title", .Horizontal, tui.fill()) {
+			strings.builder_reset(&app.title_buf)
+			if app.my_username != "" {
+				strings.write_string(&app.title_buf, app.my_username)
+				strings.write_string(&app.title_buf, "@stogram")
+			} else {
+				strings.write_string(&app.title_buf, "StoGram")
+			}
+			if app.active_idx >= 0 {
+				strings.write_string(&app.title_buf, ":")
+				strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
+			}
+			tui.text(&app.ui, "title", tui.fill(), strings.to_string(app.title_buf), app.theme.accent, {}, {.Bold})
+		}
+	}
+}
+
 build_chat_info :: proc(app: ^App) {
-	if app.active_idx < 0 {return}
-	ci := &app.chats[app.active_idx]
+	if app.active_idx < 0 do return
+	if tui.begin_box(&app.ui, "chat_info", .Horizontal, tui.fixed_w(30)) {
+		if tui.begin_box(&app.ui, "info_content", .Vertical, tui.fill()) {
+			ci := &app.chats[app.active_idx]
 
-	tui.text(&app.ui, "hdr1", tui.fixed_h(1), "Chat Info", app.theme.accent)
-	tui.text(&app.ui, "id", tui.fixed_h(1), fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary)
-	tui.text(&app.ui, "ri", tui.fixed_h(1), fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id), app.theme.text_secondary)
-	tui.text(&app.ui, "ro", tui.fixed_h(1), fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id), app.theme.text_secondary)
-	tui.text(&app.ui, "ur", tui.fixed_h(1), fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary)
+			tui.text(&app.ui, "hdr1", tui.fixed_h(1), "Chat Info", app.theme.accent)
+			tui.text(&app.ui, "id", tui.fixed_h(1), fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary)
+			tui.text(&app.ui, "ri", tui.fixed_h(1), fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id), app.theme.text_secondary)
+			tui.text(&app.ui, "ro", tui.fixed_h(1), fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id), app.theme.text_secondary)
+			tui.text(&app.ui, "ur", tui.fixed_h(1), fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary)
 
-	tui.leaf(&app.ui, "spacer", tui.fill())
+			tui.leaf(&app.ui, "spacer", tui.fill())
 
-	tui.text(&app.ui, "hdr2", tui.fixed_h(1), "Cursor Message", app.theme.accent)
+			tui.text(&app.ui, "hdr2", tui.fixed_h(1), "Cursor Message", app.theme.accent)
 
-	cursor_idx := get_cursor_idx(ci)
-	if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-		msg := &ci.messages[cursor_idx]
-		tui.text(&app.ui, "mid", tui.fixed_h(1), fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary)
-		tui.text(&app.ui, "mdate", tui.fixed_h(1), fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary)
-		tui.text(&app.ui, "msend", tui.fixed_h(1), fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary)
-		tui.text(&app.ui, "mout", tui.fixed_h(1), fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary)
-		tui.text(&app.ui, "medt", tui.fixed_h(1), fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary)
-		tui.text(&app.ui, "mfwd", tui.fixed_h(1), fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary)
-		tui.text(&app.ui, "mrep", tui.fixed_h(1), fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary)
-		tui.text(&app.ui, "mpnd", tui.fixed_h(1), fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary)
+			cursor_idx := get_cursor_idx(ci)
+			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+				msg := &ci.messages[cursor_idx]
+				tui.text(&app.ui, "mid",   tui.fixed_h(1), fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary)
+				tui.text(&app.ui, "mdate", tui.fixed_h(1), fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary)
+				tui.text(&app.ui, "msend", tui.fixed_h(1), fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary)
+				tui.text(&app.ui, "mout",  tui.fixed_h(1), fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary)
+				tui.text(&app.ui, "medt",  tui.fixed_h(1), fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary)
+				tui.text(&app.ui, "mfwd",  tui.fixed_h(1), fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary)
+				tui.text(&app.ui, "mrep",  tui.fixed_h(1), fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary)
+				tui.text(&app.ui, "mpnd",  tui.fixed_h(1), fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary)
+			}
+		}
 	}
 }
 

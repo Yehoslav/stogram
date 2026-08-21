@@ -72,72 +72,75 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 // chat_list_content emits chat rows directly inside the chats scroll container
 // (single-pass, no begin_scroll re-entry).
 chat_list_content :: proc(app: ^App, chats_h: int) {
-	id := tui.path_to_id(&app.ui, {"body", "chats"})
+	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
+	if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) {
+		id := tui.path_to_id(&app.ui, {"body", "chats"})
 
-	chats := app.chats
-	count := len(chats)
+		chats := app.chats
+		count := len(chats)
 
-	if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
+		if count > 0 && app.active_idx < 0 {preview_chat(app, app.chat_sel)}
 
-	if count == 0 {
-		tui.text(
-			&app.ui,
-			"no_chats",
-			tui.fixed_h(1),
-			"No chats",
-			app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-			{},
-		)
-		return
-	}
-	if app.chat_sel >= count {app.chat_sel = count - 1}
+		if count == 0 {
+			tui.text(
+				&app.ui,
+				"no_chats",
+				tui.fixed_h(1),
+				"No chats",
+				app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+				{},
+			)
+			return
+		}
+		if app.chat_sel >= count {app.chat_sel = count - 1}
 
-	app.chat_scroll = tui.scroll_ensure_visible(app.chat_scroll, app.chat_sel, 1, chats_h, 0)
-	tui.set_scroll(&app.ui, id, app.chat_scroll)
+		app.chat_scroll = tui.scroll_ensure_visible(app.chat_scroll, app.chat_sel, 1, chats_h, 0)
+		tui.set_scroll(&app.ui, id, app.chat_scroll)
 
-	now := time.to_unix_seconds(time.now())
-	max_w := 25 - 4
-	for i in 0 ..< count {
-		ti := chats[i].title
-		ti = grapheme_truncate(ti, max_w)
+		now := time.to_unix_seconds(time.now())
+		max_w := 25 - 4
+		for i in 0 ..< count {
+			ti := chats[i].title
+			ti = grapheme_truncate(ti, max_w)
 
-		// Online dot for private chats
-		dot := " "
-		dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
-		if chats[i].user_id > 0 {
-			if user, ok := app.users[chats[i].user_id]; ok {
-				if user.online {
-					dot_col = app.theme.online_green
-					dot = "●"
-				} else if user.last_seen == -1 ||
-				   (user.last_seen > 0 && now - user.last_seen <= 900) {
-					dot_col = app.theme.online_yellow
-					dot = "●"
+			// Online dot for private chats
+			dot := " "
+			dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
+			if chats[i].user_id > 0 {
+				if user, ok := app.users[chats[i].user_id]; ok {
+					if user.online {
+						dot_col = app.theme.online_green
+						dot = "●"
+					} else if user.last_seen == -1 ||
+					   (user.last_seen > 0 && now - user.last_seen <= 900) {
+						dot_col = app.theme.online_yellow
+						dot = "●"
+					}
 				}
 			}
-		}
 
-		row_seed := fmt.tprintf("chat_%d", i)
-		if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
-			tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
-			if i == app.chat_sel {
-				tui.text(
-					&app.ui,
-					"title",
-					tui.fixed_w(max_w),
-					ti,
-					app.theme.text_primary,
-					app.theme.chat_selected_bg,
-				)
-			} else {
-				tui.text(
-					&app.ui,
-					"title",
-					tui.fixed_w(max_w),
-					ti,
-					app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-					{},
-				)
+			row_seed := fmt.tprintf("chat_%d", i)
+			if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
+				tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
+				if i == app.chat_sel {
+					tui.text(
+						&app.ui,
+						"title",
+						tui.fixed_w(max_w),
+						ti,
+						app.theme.text_primary,
+						app.theme.chat_selected_bg,
+					)
+				} else {
+					tui.text(
+						&app.ui,
+						"title",
+						tui.fixed_w(max_w),
+						ti,
+						app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
+						{},
+					)
+				}
 			}
 		}
 	}

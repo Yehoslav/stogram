@@ -257,81 +257,73 @@ anchor_row_for :: proc(anchor_id: i64, ci: ^ChatInfo) -> int {
 	return -1
 }
 
-build_messages :: proc(app: ^App, rows: int) {
-	if tui.begin_box(&app.ui, "msg_header", .Horizontal, tui.fixed_h(1), opts={fill_char='─'}) {
-		if app.focus == .Messages {
-			tui.text(&app.ui, "label", tui.fill(), "Messages ◀", app.theme.accent, {}, {.Bold})
-		} else {
-			tui.text(&app.ui, "label", tui.fill(), "Messages", app.theme.text_secondary)
+build_messages_and_input :: proc(app: ^App, rows: int) {
+	if tui.begin_box(&app.ui, "messages", .Vertical, tui.fill()) {
+		if app.active_idx < 0 {
+			if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
+				scroll={vertical=true, align=.Bottom},
+				text="Select a chat",
+				text_align=.Center,
+				text_valign=.Middle,
+				text_style={}
+			}) { }
+			return
 		}
-	}
 
-	if app.active_idx < 0 {
-		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
-			scroll={vertical=true, align=.Bottom},
-			text="Select a chat",
-			text_align=.Center,
-			text_valign=.Middle,
-			text_style={}
-		}) { }
-		return
-	}
-
-	if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
-		ci := &app.chats[app.active_idx]
-		msgs := ci.messages
-		if len(msgs) == 0 {
-			tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
-		} else {
-			// Emit message rows inline
-			chat_info_w := app.show_chat_info ? 30 : 0
-			msg_w := app.cached_root_width - 25 - chat_info_w
-			// Worst-case input height: context bar + max visible lines
-			input_h := app.input_box.is_typing ? (1 + MAX_INPUT_VISIBLE_LINES) : 0
-			msg_content_h := max(rows - 2 - input_h, 0)
-			build_message_content(app, msg_w, msg_content_h)
+		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
+			ci := &app.chats[app.active_idx]
+			msgs := ci.messages
+			if len(msgs) == 0 {
+				tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
+			} else {
+				chat_info_w := app.show_chat_info ? 30 : 0
+				msg_w := app.cached_root_width - 25 - chat_info_w
+				input_h := app.input_box.is_typing ? (1 + MAX_INPUT_VISIBLE_LINES) : 0
+				msg_content_h := max(rows - 2 - input_h, 0)
+				build_message_content(app, msg_w, msg_content_h)
+			}
 		}
-	}
 
-	// Input box — only create when typing
-	if !app.editor.waiting && app.input_box.is_typing {
-		if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
-			// Context bar (reply or edit)
-			if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
-				if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
-					if app.input_box.editing_msg_id != 0 {
-						tui.text(&app.ui, "ctx", tui.fill(), "─ Editing message...", app.theme.accent, app.theme.input_bg)
-					} else if app.input_box.reply_target.msg_id != 0 {
-						avail_w := max(app.cached_root_width - 25, 40)
-						max_vis_w := max(avail_w - 8, 1)
-						snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
-						reply_line := fmt.tprintf("─  ↳%s: %s", app.input_box.reply_target.sender, snippet)
-						tui.text(&app.ui, "ctx", tui.fill(), reply_line, app.theme.accent, app.theme.input_bg)
+		// Input box — only create when typing
+		if !app.editor.waiting && app.input_box.is_typing {
+			if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
+				// Context bar (reply or edit)
+				if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
+					if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
+						if app.input_box.editing_msg_id != 0 {
+							tui.text(&app.ui, "ctx", tui.fill(), "─ Editing message...", app.theme.accent, app.theme.input_bg)
+						} else if app.input_box.reply_target.msg_id != 0 {
+							avail_w := max(app.cached_root_width - 25, 40)
+							max_vis_w := max(avail_w - 8, 1)
+							snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
+							reply_line := fmt.tprintf("─  ↳%s: %s", app.input_box.reply_target.sender, snippet)
+							tui.text(&app.ui, "ctx", tui.fill(), reply_line, app.theme.accent, app.theme.input_bg)
+						}
 					}
 				}
-			}
-			// Input text — scroll container sized by its wrapped lines
-			if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
-				// Compute scroll offset from estimated width
-				input_line_w := max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1)
-				lines := input_wrap(app.input_box.text[:], input_line_w)
-				max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
-				delete(lines)
-				if app.input_box.scroll_offset > max_scroll {app.input_box.scroll_offset = max_scroll}
-				if app.input_box.scroll_offset < 0 {app.input_box.scroll_offset = 0}
-				input_box_ensure_cursor_visible(&app.input_box, input_line_w)
-				tui.set_scroll(&app.ui, tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"}), app.input_box.scroll_offset)
+				// Input text — scroll container sized by its wrapped lines
+				if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
+					// Compute scroll offset from estimated width
+					input_line_w := max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1)
+					lines := input_wrap(app.input_box.text[:], input_line_w)
+					max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
+					delete(lines)
+					if app.input_box.scroll_offset > max_scroll {app.input_box.scroll_offset = max_scroll}
+					if app.input_box.scroll_offset < 0 {app.input_box.scroll_offset = 0}
+					input_box_ensure_cursor_visible(&app.input_box, input_line_w)
+					tui.set_scroll(&app.ui, tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"}), app.input_box.scroll_offset)
 
-				// Input primitive
-				full_text := utf8.runes_to_string(app.input_box.text[:], context.temp_allocator)
-				cursor_byte := 0
-				if app.input_box.cursor_pos > 0 {
-					cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos], context.temp_allocator)
-					cursor_byte = len(cursor_str)
+					// Input primitive
+					full_text := utf8.runes_to_string(app.input_box.text[:], context.temp_allocator)
+					cursor_byte := 0
+					if app.input_box.cursor_pos > 0 {
+						cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos], context.temp_allocator)
+						cursor_byte = len(cursor_str)
+					}
+					tui.input(&app.ui, "editor", tui.elastic(), full_text, cursor_byte,
+						{fg=app.theme.input_fg, bg=app.theme.input_bg,
+						cursor_fg=app.theme.input_bg, cursor_bg=app.theme.accent})
 				}
-				tui.input(&app.ui, "editor", tui.elastic(), full_text, cursor_byte,
-					{fg=app.theme.input_fg, bg=app.theme.input_bg,
-					cursor_fg=app.theme.input_bg, cursor_bg=app.theme.accent})
 			}
 		}
 	}
@@ -341,7 +333,10 @@ build_messages :: proc(app: ^App, rows: int) {
 // scroll container (single-pass, no begin_scroll re-entry).
 build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	if app.active_idx < 0 do return
-	if avail_w < 10 do return
+	if avail_w < 10 {
+		tui.text(&app.ui, "width_warn", tui.elastic(), "too narrow", app.theme.in_text, UI_Color{})
+		return
+	}
 
 	ci := &app.chats[app.active_idx]
 	msgs := ci.messages
@@ -422,20 +417,20 @@ build_message_content :: proc(app: ^App, avail_w: int, msg_rows: int) {
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
 	for midx := from; midx >= to; midx -= 1 {
-		build_message(app, midx, sticker_clip, content_w)
+		box_seed := fmt.tprintf("box_%d", midx)
+		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
+			build_message(app, ci, midx, midx == cursor_idx, sticker_clip, content_w)
+		}
 	}
 }
 
-build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: int) {
-	ci := &app.chats[app.active_idx]
-	cursor_idx := get_cursor_idx(ci)
+build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sticker_clip: tui.Rect, content_w: int) {
 	msgs := ci.messages
 	count := len(msgs)
 	msg := &msgs[midx]
 
 	is_first  := msg.forwarded || midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
 	is_last   := midx <= 0 || !same_group(msg, &msgs[midx - 1])
-	is_cursor := midx == cursor_idx
 	is_reply  := msg.reply_to_msg_id != 0
 
 	bg := is_cursor ? app.theme.cursor_bg : UI_Color{}
@@ -499,6 +494,7 @@ build_message :: proc (app: ^App, midx: int, sticker_clip: tui.Rect, content_w: 
 
 	// ── Content row ──
 	content_fg := app.theme.in_text
+
 	if msg.outgoing {content_fg = app.theme.out_text}
 	if !is_cursor && app.focus != .Messages {content_fg = app.theme.text_dim}
 	if msg.pending {content_fg = app.theme.text_dim}

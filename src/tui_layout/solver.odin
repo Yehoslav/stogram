@@ -16,6 +16,8 @@ solve :: proc(ctx: ^Context) {
 }
 
 update_layout_cache :: proc(ctx: ^Context) {
+	clear(&ctx.layout_cache)
+	clear(&ctx.clamped_cache)
 	for i in 0 ..< len(ctx.nodes) {
 		n := &ctx.nodes[i]
 		if n.id != 0 {

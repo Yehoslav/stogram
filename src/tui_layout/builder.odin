@@ -15,6 +15,10 @@ init :: proc(ctx: ^Context) {
 destroy :: proc(ctx: ^Context) {
 	delete(ctx.nodes)
 	ctx.nodes = nil
+	delete(ctx.layout_cache)
+	ctx.layout_cache = nil
+	delete(ctx.clamped_cache)
+	ctx.clamped_cache = nil
 }
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {

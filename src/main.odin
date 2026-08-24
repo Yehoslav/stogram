@@ -76,6 +76,7 @@ App :: struct {
 		chat_id:          i64,
 		referring_msg_id: i64,
 	},
+	search:                 SearchState,
 }
 
 
@@ -391,7 +392,21 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	}
 
 	if handle_modal_key(app, key) {return}
+	if handle_search_key(app, ni) {return}
 	if update_auth(app, ni) {return}
+
+	if key == '/' && !app.search.active &&
+	   app.focus == .Messages && app.active_idx >= 0 &&
+	   !app.input_box.is_typing && !app.editor.waiting {
+		app.search.active = true
+		app.search.query = nil
+		app.search.pending = false
+		app.search.total = 0
+		app.search.match_idx = 0
+		delete(app.search.match_ids)
+		app.search.chat_id = app.active_chat
+		return
+	}
 
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 		avail_w := app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0)
@@ -471,10 +486,16 @@ draw :: proc(app: ^App) {
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
-		tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
+		if len(app.search.match_ids) > 0 && !app.search.active {
+			status := fmt.tprintf(" %d messages found", len(app.search.match_ids))
+			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.text_dim, {}, {})
+		} else {
+			tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
+		}
 	}
 
 	build_modal(app)
+	build_search_bar(app)
 	build_notifications(app, cols)
 
 	tui.solve(&app.ui)

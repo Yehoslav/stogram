@@ -73,6 +73,54 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			}
 			return
 		}
+		if strings.has_prefix(token, "search_") && app.search.pending {
+			app.search.pending = false
+			if tdlib.is_error(obj) {
+				app.search.active = false
+				code, _ := tdlib.get_error_code(obj)
+				message, _ := tdlib.get_error_message(obj)
+				push_notification(app, fmt.tprintf("Search failed (%d): %s", code, message))
+				return
+			}
+			app.search.total, _ = tdlib.get_int(obj, "total_count")
+			delete(app.search.match_ids)
+			if msgs_arr, ok := tdlib.get_array(obj, "messages"); ok {
+				for msg_val in msgs_arr {
+					msg_obj, ok := msg_val.(json.Object)
+					if !ok {continue}
+					sr := SearchResult{
+						chat_id = app.active_chat,
+					}
+					sr.msg_id, _ = tdlib.get_int(msg_obj, "id")
+					sr.date, _ = tdlib.get_int(msg_obj, "date")
+					sender_id, _ := tdlib.get_int(msg_obj, "sender_id")
+					if sender_id == app.my_user_id {
+						sr.sender = strings.clone("You")
+					} else if sender_id in app.users {
+						sr.sender = strings.clone(app.users[sender_id].display_name)
+					} else {
+						sr.sender = fmt.tprintf("User%d", sender_id)
+					}
+					if content_obj, ok := tdlib.get_object(msg_obj, "content"); ok {
+						if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
+							if t, ok := tdlib.get_string(text_obj, "text"); ok {
+								sr.content = strings.clone(t)
+							}
+						}
+					}
+					append(&app.search.results, sr)
+					append(&app.search.match_ids, sr.msg_id)
+				}
+			}
+			app.search.match_idx = 0
+			n := len(app.search.match_ids)
+			if n > 0 {
+				push_notification(app, fmt.tprintf("Found %d messages — n/N to navigate, Ctrl+S to save, Esc to dismiss", n))
+			} else {
+				push_notification(app, "No messages found")
+			}
+			return
+		}
 	}
 
 	if tdlib.is_error(obj) {

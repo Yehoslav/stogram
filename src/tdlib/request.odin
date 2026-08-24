@@ -335,3 +335,31 @@ get_message :: proc(chat_id: i64, message_id: i64, extra: string = "") -> GetMes
 		message_id = message_id,
 	}
 }
+
+SearchMessagesFilterEmpty :: struct {
+	type_: string `json:"@type"`,
+}
+
+SearchChatMessages :: struct {
+	type_:           string                    `json:"@type"`,
+	extra:           string                    `json:"@extra"`,
+	chat_id:         i64                       `json:"chat_id"`,
+	query:           string                    `json:"query"`,
+	from_message_id: i64                       `json:"from_message_id"`,
+	offset:          i32                       `json:"offset"`,
+	limit:           i32                       `json:"limit"`,
+	filter:          SearchMessagesFilterEmpty `json:"filter"`,
+}
+
+search_chat_messages :: proc(chat_id: i64, query: string, extra: string) -> SearchChatMessages {
+	return SearchChatMessages {
+		type_           = "searchChatMessages",
+		extra           = extra,
+		chat_id         = chat_id,
+		query           = query,
+		from_message_id = 0,
+		offset          = 0,
+		limit           = 100,
+		filter          = SearchMessagesFilterEmpty{type_ = "searchMessagesFilterEmpty"},
+	}
+}

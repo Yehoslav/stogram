@@ -83,6 +83,11 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				return
 			}
 			app.search.total, _ = tdlib.get_int(obj, "total_count")
+			for r in app.search.results {
+				delete(r.sender)
+				delete(r.content)
+			}
+			delete(app.search.results)
 			delete(app.search.match_ids)
 			if msgs_arr, ok := tdlib.get_array(obj, "messages"); ok {
 				for msg_val in msgs_arr {
@@ -93,14 +98,21 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					}
 					sr.msg_id, _ = tdlib.get_int(msg_obj, "id")
 					sr.date, _ = tdlib.get_int(msg_obj, "date")
-					sender_id, _ := tdlib.get_int(msg_obj, "sender_id")
-					if sender_id == app.my_user_id {
-						sr.sender = strings.clone("You")
-					} else if sender_id in app.users {
-						sr.sender = strings.clone(app.users[sender_id].display_name)
-					} else {
-						sr.sender = fmt.tprintf("User%d", sender_id)
+					sender_name := "Unknown"
+					if sender_obj, ok := tdlib.get_object(msg_obj, "sender_id"); ok {
+						if uid, ok := tdlib.get_int(sender_obj, "user_id"); ok {
+							if uid == app.my_user_id {
+								sender_name = "You"
+							} else if u, found := app.users[uid]; found {
+								sender_name = u.display_name
+							} else {
+								sender_name = fmt.tprintf("User%d", uid)
+							}
+						} else if cid, ok := tdlib.get_int(sender_obj, "chat_id"); ok {
+							sender_name = fmt.tprintf("Chat%d", cid)
+						}
 					}
+					sr.sender = strings.clone(sender_name)
 					if content_obj, ok := tdlib.get_object(msg_obj, "content"); ok {
 						if text_obj, ok := tdlib.get_object(content_obj, "text"); ok {
 							if t, ok := tdlib.get_string(text_obj, "text"); ok {

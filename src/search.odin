@@ -63,16 +63,22 @@ search_navigate :: proc(app: ^App, forward: bool) {
 	}
 
 	target_id := app.search.match_ids[app.search.match_idx]
-	found := false
-	for msg, i in ci.messages {
+	for msg in ci.messages {
 		if msg.id == target_id {
 			ci.msg_cursor_id = msg.id
-			found = true
-			break
+			return
 		}
 	}
-	if !found {
-		push_notification(app, "Match not in viewport — load more messages")
+	if !history_request_pending(app, ci.id, .AroundReply) {
+		send_history_request(
+			app,
+			ci.id,
+			50,
+			target_id,
+			-25,
+			.AroundReply,
+			target_id = target_id,
+		)
 	}
 }
 

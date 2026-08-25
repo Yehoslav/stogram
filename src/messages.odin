@@ -15,15 +15,16 @@ NCSTICKER_ROWS :: 5
 
 mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
 	if ci.msg_cursor_id == 0 {return}
+	if count(&ci.messages) == 0 {return}
 	msg_idx := -1
-	for i in 0 ..< len(ci.messages) {
-		if ci.messages[i].id == ci.msg_cursor_id {
+	for i in 0 ..< count(&ci.messages) {
+		if get(&ci.messages, i).id == ci.msg_cursor_id {
 			msg_idx = i
 			break
 		}
 	}
 	if msg_idx < 0 {return}
-	msg := ci.messages[msg_idx]
+	msg := get(&ci.messages, msg_idx)^
 	if msg.outgoing {return}
 	if ci.last_read_inbox_msg_id > 0 && msg.id <= ci.last_read_inbox_msg_id {return}
 	tdlib.send(app.td, tdlib.view_messages(app.active_chat, {msg.id}))
@@ -39,8 +40,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'r':
 		if app.editor.waiting {return true}
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			msg := &ci.messages[cursor_idx]
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
 			app.input_box.reply_target.msg_id = msg.id
 			app.input_box.reply_target.sender = get_sender_name(app, msg)
 			app.input_box.reply_target.snippet = msg.content
@@ -60,8 +61,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'e':
 		if app.editor.waiting {return true}
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			msg := &ci.messages[cursor_idx]
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
 			app.input_box.editing_msg_id = msg.id
 			input_box_clear(&app.input_box)
 			input_box_add_text(&app.input_box, msg.content)
@@ -76,8 +77,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	case 'y':
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			text := ci.messages[cursor_idx].content
+		if cursor_idx < count(&ci.messages) {
+			text := get(&ci.messages, cursor_idx).content
 			if len(text) > 0 {
 				r, w, err := os.pipe()
 				if err == nil {
@@ -94,14 +95,14 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	case 'x':
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			ci.messages[cursor_idx].expanded = !ci.messages[cursor_idx].expanded
+		if cursor_idx < count(&ci.messages) {
+			m := get(&ci.messages, cursor_idx); m.expanded = !m.expanded
 		}
 		return true
 	case 'j', nc.NCKEY_DOWN:
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx > 0 {
-			ci.msg_cursor_id = ci.messages[cursor_idx - 1].id
+			ci.msg_cursor_id = get(&ci.messages, cursor_idx - 1).id
 			mark_cursor_seen(app, ci)
 			// Scroll toward newer — load more if near the newest loaded message.
 			// Requesting from (newest + 1) with a negative offset makes TDLib
@@ -110,26 +111,26 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			if cursor_idx - 1 == 0 &&
 			   !ci.bot_loaded &&
 			   !history_request_pending(app, ci.id, .Newer) {
-				send_history_request(app, ci.id, 31, ci.messages[0].id, -30, .Newer)
+				send_history_request(app, ci.id, 31, front(&ci.messages).id, -30, .Newer)
 			}
 		}
 		return true
 	case 'k', nc.NCKEY_UP:
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx < len(ci.messages) - 1 {
-			ci.msg_cursor_id = ci.messages[cursor_idx + 1].id
+		if cursor_idx < count(&ci.messages) - 1 {
+			ci.msg_cursor_id = get(&ci.messages, cursor_idx + 1).id
 			mark_cursor_seen(app, ci)
 			// Scroll toward older — load more if near bottom of viewport.
 			// Requesting from (oldest - 1) creates a cache gap that TDLib
 			// resolves from its message DB / the server.
-			if cursor_idx + 1 == len(ci.messages) - 1 &&
+			if cursor_idx + 1 == count(&ci.messages) - 1 &&
 			   !ci.top_loaded &&
 			   !history_request_pending(app, ci.id, .Older) {
 				send_history_request(
 					app,
 					ci.id,
 					50,
-					ci.messages[len(ci.messages) - 1].id,
+					back(&ci.messages).id,
 					0,
 					.Older,
 				)
@@ -138,13 +139,13 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	case 'g':
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			msg := &ci.messages[cursor_idx]
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
 			if msg.reply_to_msg_id != 0 {
 				// Jump to replied-to message
 				found := false
-				for m in ci.messages {
-					if m.id == msg.reply_to_msg_id {
+				for i in 0 ..< count(&ci.messages) {
+					if get(&ci.messages, i).id == msg.reply_to_msg_id {
 						ci.msg_cursor_id = msg.reply_to_msg_id
 						ci.recentre = true
 						found = true
@@ -166,8 +167,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		}
 		return true
 	case 'G':
-		if len(ci.messages) > 0 {
-			ci.msg_cursor_id = ci.messages[0].id
+		if count(&ci.messages) > 0 {
+			ci.msg_cursor_id = front(&ci.messages).id
 			ci.recentre = true
 		}
 		if !ci.bot_loaded && !history_request_pending(app, ci.id, .Initial) {
@@ -177,8 +178,8 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	case nc.NCKEY_ENTER, 10, 13:
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-			msg := &ci.messages[cursor_idx]
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
 			if msg.media_type != .Text && msg.media_type != .Other {
 				if msg.file_id != 0 &&
 				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
@@ -215,8 +216,7 @@ build_messages_and_input :: proc(app: ^App) {
 		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
 			app.msg_content_id = tui.current_id(&app.ui)
 			ci := &app.chats[app.active_idx]
-			msgs := ci.messages
-			if len(msgs) == 0 {
+			if count(&ci.messages) == 0 {
 				tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
 			} else {
 				chat_w := 25
@@ -304,20 +304,19 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 		return
 	}
 
-	msgs := ci.messages
-	count := len(msgs)
+	n := count(&ci.messages)
 
 	content_w := min(avail_w - 5, 100)
 	if content_w < 1 {content_w = 1}
 
 	MAX_WIN_MSGS :: 300
-	from := (count - 1)
+	from := (n - 1)
 	to   := (0)
 
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
 	cursor_idx := get_cursor_idx(ci)
-	mutated := len(msgs) != app.msg_count_prev
+	mutated := n != app.msg_count_prev
 
 	// On stable frames choose this frame's viewport offset from last frame's
 	// cached geometry: keep the offset while the cursor row stays inside the
@@ -345,7 +344,7 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	tui.set_scroll(&app.ui, app.msg_content_id, ci.msg_scroll)
 
 	for midx := from; midx >= to; midx -= 1 {
-		box_seed := fmt.tprintf("box_%d", msgs[midx].id)
+		box_seed := fmt.tprintf("box_%d", get(&ci.messages, midx).id)
 		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
 			is_cursor := midx == cursor_idx
 			if is_cursor {
@@ -358,7 +357,7 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 					if R, ok_r := tui.query_rect(&app.ui, tui.current_id(&app.ui)); ok_r {
 						rel := R.y - C.y
 						if rel < C.h && rel + R.h > 0 {
-							app.scroll_anchor_id = msgs[midx].id
+							app.scroll_anchor_id = get(&ci.messages, midx).id
 							app.scroll_anchor_rel = rel
 						}
 					}
@@ -368,7 +367,7 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 		}
 	}
 
-	app.msg_count_prev = len(msgs)
+	app.msg_count_prev = n
 }
 
 // sync_msg_scroll runs after tui.solve: on mutation frames it re-bases the
@@ -379,7 +378,7 @@ sync_msg_scroll :: proc(app: ^App) {
 	if app.active_idx < 0 {return}
 	if app.msg_content_id == 0 {return}
 	ci := &app.chats[app.active_idx]
-	if len(ci.messages) == 0 {return}
+	if count(&ci.messages) == 0 {return}
 
 	C, ok_c := tui.query_rect(&app.ui, app.msg_content_id)
 	if !ok_c || C.h <= 0 {return}
@@ -403,7 +402,7 @@ sync_msg_scroll :: proc(app: ^App) {
 	}
 
 	cursor_idx := get_cursor_idx(ci)
-	box_seed := fmt.tprintf("box_%d", ci.messages[cursor_idx].id)
+	box_seed := fmt.tprintf("box_%d", get(&ci.messages, cursor_idx).id)
 	R, ok_r := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, box_seed))
 	if !ok_r {return}
 
@@ -426,12 +425,11 @@ sync_msg_scroll :: proc(app: ^App) {
 }
 
 build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sticker_clip: tui.Rect, content_w: int) {
-	msgs := ci.messages
-	count := len(msgs)
-	msg := &msgs[midx]
+	n := count(&ci.messages)
+	msg := get(&ci.messages, midx)
 
-	is_first  := msg.forwarded || midx + 1 >= count || !same_group(msg, &msgs[midx + 1])
-	is_last   := midx <= 0 || !same_group(msg, &msgs[midx - 1])
+	is_first  := msg.forwarded || midx + 1 >= n || !same_group(msg, get(&ci.messages, midx + 1))
+	is_last   := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
 	is_reply  := msg.reply_to_msg_id != 0
 
 	bg := is_cursor ? app.theme.cursor_bg : UI_Color{}
@@ -465,7 +463,7 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 		if msg.reply_to_content != "" {
 			reply_who = msg.reply_to_sender
 			reply_snippet = msg.reply_to_content
-		} else if rmsg := find_msg_by_id(msgs, msg.reply_to_msg_id); rmsg != nil {
+		} else if rmsg := find_msg_by_id(&ci.messages, msg.reply_to_msg_id); rmsg != nil {
 			reply_who = get_sender_name(app, rmsg)
 			reply_snippet = rmsg.content
 		}

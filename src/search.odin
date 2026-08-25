@@ -65,9 +65,9 @@ search_navigate :: proc(app: ^App, forward: bool) {
 	}
 
 	target_id := app.search.match_ids[app.search.match_idx]
-	for msg in ci.messages {
-		if msg.id == target_id {
-			ci.msg_cursor_id = msg.id
+	for i in 0 ..< count(&ci.messages) {
+		if get(&ci.messages, i).id == target_id {
+			ci.msg_cursor_id = target_id
 			ci.recentre = true
 			return
 		}

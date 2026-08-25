@@ -147,8 +147,9 @@ build_chat_state :: proc(ci: ^ChatInfo) -> json.Object {
 	obj := make(json.Object)
 	obj["chat_id"] = json.Integer(ci.id)
 
-	msgs := make(json.Array, len(ci.messages))
-	for msg, i in ci.messages {
+	msgs := make(json.Array, count(&ci.messages))
+	for i in 0 ..< count(&ci.messages) {
+		msg := get(&ci.messages, i)^
 		msg_obj := make(json.Object)
 		msg_obj["type"] = json.String("message")
 		msg_obj["id"] = json.Integer(msg.id)

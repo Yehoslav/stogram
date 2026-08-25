@@ -40,10 +40,10 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 			app.modal.active = false
 			if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
 				ci := &app.chats[app.active_idx]
-				for i in 0 ..< len(ci.messages) {
-					if ci.messages[i].id == app.modal.msg_id {
-						destroy_message(&ci.messages[i])
-						ordered_remove(&ci.messages, i)
+				for i in 0 ..< count(&ci.messages) {
+					if get(&ci.messages, i).id == app.modal.msg_id {
+						destroy_message(get(&ci.messages, i))
+						remove_at(&ci.messages, i)
 						if ci.msg_cursor_id == app.modal.msg_id {
 							ci.msg_cursor_id = 0
 						}
@@ -55,9 +55,9 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 		case .Download:
 			if app.active_idx >= 0 {
 				ci := &app.chats[app.active_idx]
-				for i in 0 ..< len(ci.messages) {
-					if ci.messages[i].id == app.modal.msg_id {
-						msg := &ci.messages[i]
+				for i in 0 ..< count(&ci.messages) {
+					if get(&ci.messages, i).id == app.modal.msg_id {
+						msg := get(&ci.messages, i)
 						if msg.file_id != 0 {
 							tdlib.send(app.td, tdlib.download_file(msg.file_id))
 							push_notification(app, "Downloading...")

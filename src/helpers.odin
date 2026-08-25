@@ -133,18 +133,18 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 }
 
 get_cursor_idx :: proc(ci: ^ChatInfo) -> int {
-	if ci.msg_cursor_id == 0 || len(ci.messages) == 0 {
+	if ci.msg_cursor_id == 0 || count(&ci.messages) == 0 {
 		return 0
 	}
-	for msg, i in ci.messages {
-		if msg.id == ci.msg_cursor_id do return i
+	for i in 0 ..< count(&ci.messages) {
+		if get(&ci.messages, i).id == ci.msg_cursor_id do return i
 	}
 	return 0
 }
 
-find_msg_by_id :: proc(msgs: [dynamic]MessageInfo, id: i64) -> ^MessageInfo {
-	for i in 0 ..< len(msgs) {
-		if msgs[i].id == id {return &msgs[i]}
+find_msg_by_id :: proc(msgs: ^Msg_Window(MessageInfo), id: i64) -> ^MessageInfo {
+	for i in 0 ..< count(msgs) {
+		if get(msgs, i).id == id {return get(msgs, i)}
 	}
 	return nil
 }

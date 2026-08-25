@@ -3,7 +3,6 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
-import "core:slice"
 import "core:strings"
 
 import "tdlib"
@@ -29,7 +28,7 @@ ChatInfo :: struct {
 	title:                   string,
 	order:                   i64,
 	user_id:                 i64,
-	messages:                [dynamic]MessageInfo,
+	messages:                Msg_Window(MessageInfo),
 	msg_cursor_id:           i64,
 	msg_scroll:              int,
 	msg_scroll_base:         int,
@@ -94,24 +93,19 @@ destroy_message :: proc(msg: ^MessageInfo) {
 
 destroy_chat :: proc(chat: ^ChatInfo) {
 	delete(chat.title)
-	if chat.messages != nil {
-		for &m in chat.messages {
-			destroy_message(&m)
-		}
-		delete(chat.messages)
+	for i in 0 ..< count(&chat.messages) {
+		destroy_message(get(&chat.messages, i))
 	}
+	window_free(&chat.messages)
 }
 
 // clear_chat_messages frees all messages and resets viewport state but
 // preserves msg_cursor_id so the user can return to where they left off.
 clear_chat_messages :: proc(ci: ^ChatInfo) {
-	if ci.messages != nil {
-		for &m in ci.messages {
-			destroy_message(&m)
-		}
-		delete(ci.messages)
+	for i in 0 ..< count(&ci.messages) {
+		destroy_message(get(&ci.messages, i))
 	}
-	ci.messages = make([dynamic]MessageInfo)
+	window_clear(&ci.messages)
 	ci.msg_scroll = 0
 	ci.loaded = false
 	ci.top_loaded = false
@@ -138,7 +132,7 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		title    = strings.clone(title),
 		order    = 0,
 		user_id  = user_id,
-		messages = make([dynamic]MessageInfo),
+		
 	}
 	append(&app.chats, info)
 }
@@ -329,7 +323,7 @@ add_message_from_json :: proc(
 	if !id_ok do return
 
 	// Dedup: skip if already in viewport
-	if has_msg(ci.messages[:], id) {return}
+	if has_msg(&ci.messages, id) {return}
 
 	// Only add to active chat's viewport if we're at the bottom
 	if ci.id != app.active_chat || !ci.bot_loaded {return}
@@ -359,7 +353,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		chat_id,
 		request.mode,
 		len(msgs_arr),
-		len(ci.messages),
+		count(&ci.messages),
 	)
 
 	// Parse TDLib JSON into MessageInfo values.
@@ -376,7 +370,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		"History viewport token=%s chat=%d total=%d new_candidates=%d",
 		request.token,
 		chat_id,
-		len(ci.messages),
+		count(&ci.messages),
 		len(new_msgs),
 	)
 
@@ -398,7 +392,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			// own message database and/or the server.
 			if len(new_msgs) < 50 {
 				log.infof("History partial (%d < 50), filling from oldest-1 chat=%d", len(new_msgs), chat_id)
-				oldest := slice.last(ci.messages[:])
+				oldest := back(&ci.messages)^
 				send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
 			}
 		}
@@ -436,9 +430,9 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		reply_to_obj := tdlib.get_object(msg_obj, "reply_to") or_continue
 		rid := tdlib.get_int(reply_to_obj, "message_id") or_continue
 		if rid == 0 do continue
-		if rmsg := find_msg_by_id(ci.messages, rid); rmsg != nil {
+		if rmsg := find_msg_by_id(&ci.messages, rid); rmsg != nil {
 			// Target already loaded — fill in the referring message's reply fields.
-			if ref := find_msg_by_id(ci.messages, msg_id);
+			if ref := find_msg_by_id(&ci.messages, msg_id);
 			   ref != nil && ref.reply_to_content == "" {
 				delete(ref.reply_to_sender)
 				ref.reply_to_sender = strings.clone(get_sender_name(app, rmsg))

@@ -63,7 +63,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if target, ok := parse_message_info(app, obj); ok {
 				ci := find_chat_by_id(app.chats, info.chat_id)
 				if ci == nil {return}
-				if ref := find_msg_by_id(ci.messages, info.referring_msg_id);
+				if ref := find_msg_by_id(&ci.messages, info.referring_msg_id);
 				   ref != nil && ref.reply_to_content == "" {
 					delete(ref.reply_to_sender)
 					ref.reply_to_sender = strings.clone(get_sender_name(app, &target))
@@ -205,10 +205,11 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		if msg_obj, ok := tdlib.get_object(obj, "message"); ok {
 			new_id, _ := tdlib.get_int(msg_obj, "chat_id") // skip
 			new_id, _ = tdlib.get_int(msg_obj, "id")
-			for i in 0 ..< len(ci.messages) {
-				if ci.messages[i].id == old_id {
-					ci.messages[i].id = new_id
-					ci.messages[i].pending = false
+			for i in 0 ..< count(&ci.messages) {
+				if get(&ci.messages, i).id == old_id {
+					m := get(&ci.messages, i)
+					m.id = new_id
+					m.pending = false
 					if ci.msg_cursor_id == old_id {
 						ci.msg_cursor_id = new_id
 					}
@@ -222,10 +223,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		ci := &app.chats[app.active_idx]
 		old_id, _ := tdlib.get_int(obj, "old_message_id")
 		error_msg, _ := tdlib.get_error_message(obj)
-		for i in 0 ..< len(ci.messages) {
-			if ci.messages[i].id == old_id {
-				destroy_message(&ci.messages[i])
-				ordered_remove(&ci.messages, i)
+		for i in 0 ..< count(&ci.messages) {
+			if get(&ci.messages, i).id == old_id {
+				destroy_message(get(&ci.messages, i))
+				remove_at(&ci.messages, i)
 				if ci.msg_cursor_id == old_id {
 					ci.msg_cursor_id = 0
 				}
@@ -243,29 +244,30 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		msg_id, _ := tdlib.get_int(obj, "message_id")
 		if chat_id != app.active_chat || app.active_idx < 0 {break}
 		ci := &app.chats[app.active_idx]
-		for i in 0 ..< len(ci.messages) {
-			if ci.messages[i].id == msg_id {
+		for i in 0 ..< count(&ci.messages) {
+			if get(&ci.messages, i).id == msg_id {
 				content_obj, ok := tdlib.get_object(obj, "new_content")
 				if !ok do break
 				parsed := parse_message_content(content_obj)
-				delete(ci.messages[i].content)
-				ci.messages[i].content = strings.clone(parsed.content_str)
-				ci.messages[i].media_type = parsed.media_type
+				m := get(&ci.messages, i)
+				delete(m.content)
+				m.content = strings.clone(parsed.content_str)
+				m.media_type = parsed.media_type
 				if parsed.file_id != 0 {
-					ci.messages[i].file_id = parsed.file_id
+					m.file_id = parsed.file_id
 				}
 				if parsed.file_local_path != "" {
-					delete(ci.messages[i].file_local_path)
-					ci.messages[i].file_local_path = strings.clone(parsed.file_local_path)
+					delete(m.file_local_path)
+					m.file_local_path = strings.clone(parsed.file_local_path)
 				}
 				if parsed.caption != "" {
-					delete(ci.messages[i].caption)
-					ci.messages[i].caption = strings.clone(parsed.caption)
+					delete(m.caption)
+					m.caption = strings.clone(parsed.caption)
 				}
 				if parsed.file_local_path == "" && parsed.file_id != 0 {
 					tdlib.send(app.td, tdlib.download_file(parsed.file_id))
 				}
-				ci.messages[i].edited = true
+				m.edited = true
 				break
 			}
 		}
@@ -279,10 +281,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				msg_id, ok := id_val.(json.Integer)
 				if !ok {continue}
 				deleted := false
-				for j := len(ci.messages) - 1; j >= 0; j -= 1 {
-					if ci.messages[j].id == msg_id {
-						destroy_message(&ci.messages[j])
-						ordered_remove(&ci.messages, j)
+				for j := count(&ci.messages) - 1; j >= 0; j -= 1 {
+					if get(&ci.messages, j).id == msg_id {
+						destroy_message(get(&ci.messages, j))
+						remove_at(&ci.messages, j)
 						if ci.msg_cursor_id == msg_id {
 							ci.msg_cursor_id = 0
 						}
@@ -303,10 +305,11 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				path, _ := tdlib.get_string(local_obj, "path")
 				if path != "" && app.active_idx >= 0 {
 					ci := &app.chats[app.active_idx]
-					for i in 0 ..< len(ci.messages) {
-						if ci.messages[i].file_id == i32(fid) {
-							delete(ci.messages[i].file_local_path)
-							ci.messages[i].file_local_path = strings.clone(path)
+					for i in 0 ..< count(&ci.messages) {
+						if get(&ci.messages, i).file_id == i32(fid) {
+							m := get(&ci.messages, i)
+							delete(m.file_local_path)
+							m.file_local_path = strings.clone(path)
 							break
 						}
 					}

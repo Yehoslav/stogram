@@ -386,11 +386,11 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		   !app.editor.waiting {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
-			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
+			if cursor_idx < count(&ci.messages) {
 				app.modal.active = true
 				app.modal.type = .Delete
 				app.modal.chat_id = app.active_chat
-				app.modal.msg_id = ci.messages[cursor_idx].id
+				app.modal.msg_id = get(&ci.messages, cursor_idx).id
 				app.modal.revoke = true
 			}
 		}
@@ -569,8 +569,8 @@ build_chat_info :: proc(app: ^App) {
 			tui.text(&app.ui, "hdr2", tui.fixed_h(1), "Cursor Message", app.theme.accent)
 
 			cursor_idx := get_cursor_idx(ci)
-			if cursor_idx >= 0 && cursor_idx < len(ci.messages) {
-				msg := &ci.messages[cursor_idx]
+			if cursor_idx < count(&ci.messages) {
+				msg := get(&ci.messages, cursor_idx)
 				tui.text(&app.ui, "mid",   tui.fixed_h(1), fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary)
 				tui.text(&app.ui, "mdate", tui.fixed_h(1), fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary)
 				tui.text(&app.ui, "msend", tui.fixed_h(1), fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary)

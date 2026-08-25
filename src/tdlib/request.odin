@@ -274,6 +274,40 @@ send_message_document :: proc(chat_id: i64, path: string, caption: string) -> Se
 	}
 }
 
+SendMessageDocumentWithReply :: struct {
+	type_:                 string                `json:"@type"`,
+	extra:                 string                `json:"@extra"`,
+	chat_id:               i64                   `json:"chat_id"`,
+	input_message_content: InputMessageDocument  `json:"input_message_content"`,
+	reply_to:              InputMessageReplyTo   `json:"reply_to"`,
+}
+
+send_message_document_with_reply :: proc(
+	chat_id: i64,
+	path: string,
+	caption: string,
+	reply_to_msg_id: i64,
+) -> SendMessageDocumentWithReply {
+	return SendMessageDocumentWithReply {
+		type_   = "sendMessage",
+		extra   = "",
+		chat_id = chat_id,
+		input_message_content = InputMessageDocument {
+			type_    = "inputMessageDocument",
+			document = InputDocument {
+				type_                          = "inputDocument",
+				document                       = InputFileLocal{type_ = "inputFileLocal", path = path},
+				disable_content_type_detection = false,
+			},
+			caption = FormattedText{type_ = "formattedText", text = caption},
+		},
+		reply_to = InputMessageReplyTo {
+			type_      = "inputMessageReplyToMessage",
+			message_id = reply_to_msg_id,
+		},
+	}
+}
+
 send_message_with_reply :: proc(
 	chat_id: i64,
 	text: string,

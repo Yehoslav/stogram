@@ -502,14 +502,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			text := input_box_text(&app.input_box)
 			defer delete(text)
 			n_attach := len(app.attach.files)
-			if n_attach > 0 &&
-			   (app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0) {
-				clear_attachments(app)
-				n_attach = 0
-				push_notification(app, "Attachments dropped")
-			}
 			if n_attach > 0 {
-				send_attachments(app, app.active_chat, text)
+				reply_id := app.input_box.reply_target.msg_id
+				send_attachments(app, app.active_chat, text, reply_id)
 			} else if len(text) > 0 {
 				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(

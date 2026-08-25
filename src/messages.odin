@@ -625,7 +625,7 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 
 	content_seed := fmt.tprintf("cnt_%d", midx)
 	content_id: tui.UI_ID
-	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content()) {
+	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content(), opts={bg=bg}) {
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 		if tui.begin_box(&app.ui, "lig", .Vertical, tui.fixed_w(3)) {
 			if !is_reply {
@@ -639,6 +639,7 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 				tui.Pane_Size{kind=.Fixed, w=content_w, h=NCSTICKER_ROWS},
 				msg.file_local_path,
 				sticker_clip,
+				bg=bg,
 			)
 		} else {
 			size := msg.expanded ? tui.elastic() : tui.elastic_max(

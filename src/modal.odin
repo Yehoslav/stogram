@@ -149,6 +149,6 @@ build_modal :: proc(app: ^App) {
 
 	for line, i in lines {
 		seed := fmt.tprintf("m_%d", i)
-		tui.text(&app.ui, seed, tui.fixed_h(1), line.text, line.color)
+		tui.text(&app.ui, seed, tui.fixed_h(1), line.text, line.color, app.theme.modal_bg)
 	}
 }

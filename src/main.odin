@@ -77,6 +77,7 @@ App :: struct {
 		referring_msg_id: i64,
 	},
 	search:                 SearchState,
+	chat_search:            ChatSearch,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
 	scroll_anchor_id:       i64,
@@ -208,6 +209,8 @@ main :: proc() {
 		for token, _ in app.pending_single_replies do delete(token)
 		delete(app.pending_single_replies)
 		destroy_search(&app.search)
+		delete(app.chat_search.query)
+		delete(app.chat_search.matches)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.title_buf)
 		strings.builder_destroy(&app.auth.info_buf)
@@ -399,6 +402,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	if handle_modal_key(app, key) {return}
 	if handle_search_key(app, ni) {return}
+	if handle_chat_search_key(app, ni) {return}
 	if update_auth(app, ni) {return}
 
 	if key == '/' && !app.search.active &&
@@ -411,6 +415,13 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		app.search.match_idx = 0
 		clear(&app.search.match_ids)
 		app.search.chat_id = app.active_chat
+		return
+	}
+
+	if key == '/' && !app.chat_search.active &&
+	   app.focus == .Chats && len(app.chats) > 0 &&
+	   !app.input_box.is_typing && !app.editor.waiting {
+		start_chat_search(app)
 		return
 	}
 
@@ -427,6 +438,18 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		if ni.modifiers - {.NUMLOCK} == {.CTRL} && (key == 's' || key == 'S') &&
 		   len(app.search.results) > 0 {
 			search_save_to_file(app)
+			return
+		}
+	}
+
+	if app.focus == .Chats && !app.chat_search.active &&
+	   !app.input_box.is_typing && !app.editor.waiting {
+		if key == 'n' && len(app.chat_search.matches) > 0 {
+			chat_search_navigate(app, true)
+			return
+		}
+		if key == 'N' && len(app.chat_search.matches) > 0 {
+			chat_search_navigate(app, false)
 			return
 		}
 	}
@@ -522,6 +545,7 @@ draw :: proc(app: ^App) {
 
 	build_modal(app)
 	build_search_bar(app)
+	build_chat_search_bar(app)
 	build_notifications(app, cols)
 
 	tui.solve(&app.ui)

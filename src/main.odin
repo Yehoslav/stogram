@@ -78,6 +78,8 @@ App :: struct {
 	},
 	search:                 SearchState,
 	chat_search:            ChatSearch,
+	yank_chat_id:           i64,
+	yank_msg_id:            i64,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
 	scroll_anchor_id:       i64,

@@ -78,7 +78,11 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'y':
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
-			text := get(&ci.messages, cursor_idx).content
+			msg := get(&ci.messages, cursor_idx)
+			// Stage the message for forwarding (paste with p).
+			app.yank_chat_id = app.active_chat
+			app.yank_msg_id = msg.id
+			text := msg.content
 			if len(text) > 0 {
 				r, w, err := os.pipe()
 				if err == nil {
@@ -91,7 +95,20 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 					}
 				}
 			}
+			push_notification(app, "Yanked — p pastes (forwards)")
 		}
+		return true
+	case 'p':
+		if app.editor.waiting {return true}
+		if app.yank_msg_id == 0 {
+			push_notification(app, "Nothing yanked")
+			return true
+		}
+		tdlib.send(
+			app.td,
+			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_id),
+		)
+		push_notification(app, fmt.tprintf("Forwarding to %s", ci.title))
 		return true
 	case 'x':
 		cursor_idx := get_cursor_idx(ci)

@@ -320,6 +320,28 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 	}
 }
 
+ForwardMessages :: struct {
+	type_:        string `json:"@type"`,
+	extra:        string `json:"@extra"`,
+	chat_id:      i64    `json:"chat_id"`,
+	from_chat_id: i64    `json:"from_chat_id"`,
+	message_ids:  []i64  `json:"message_ids"`,
+	send_copy:    bool   `json:"send_copy"`,
+}
+
+forward_messages :: proc(chat_id: i64, from_chat_id: i64, msg_id: i64) -> ForwardMessages {
+	ids := make([]i64, 1, context.temp_allocator)
+	ids[0] = msg_id
+	return ForwardMessages {
+		type_        = "forwardMessages",
+		extra        = "",
+		chat_id      = chat_id,
+		from_chat_id = from_chat_id,
+		message_ids  = ids,
+		send_copy    = false,
+	}
+}
+
 GetMessage :: struct {
 	type_:      string `json:"@type"`,
 	extra:      string `json:"@extra"`,

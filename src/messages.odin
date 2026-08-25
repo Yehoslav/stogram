@@ -213,6 +213,7 @@ build_messages_and_input :: proc(app: ^App) {
 		}
 
 		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
+			app.msg_content_id = tui.current_id(&app.ui)
 			ci := &app.chats[app.active_idx]
 			msgs := ci.messages
 			if len(msgs) == 0 {
@@ -257,6 +258,7 @@ build_messages_and_input :: proc(app: ^App) {
 				}
 				// Input text — scroll container sized by its wrapped lines
 				if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
+					input_text_id := tui.current_id(&app.ui)
 					// Compute scroll offset from estimated width
 					chat_w := 25
 					if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
@@ -276,7 +278,7 @@ build_messages_and_input :: proc(app: ^App) {
 					if app.input_box.scroll_offset > max_scroll {app.input_box.scroll_offset = max_scroll}
 					if app.input_box.scroll_offset < 0 {app.input_box.scroll_offset = 0}
 					input_box_ensure_cursor_visible(&app.input_box, input_line_w)
-					tui.set_scroll(&app.ui, tui.path_to_id(&app.ui, {"messages", "msg_input", "input_text"}), app.input_box.scroll_offset)
+					tui.set_scroll(&app.ui, input_text_id, app.input_box.scroll_offset)
 
 					// Input primitive
 					full_text := utf8.runes_to_string(app.input_box.text[:], context.temp_allocator)
@@ -315,14 +317,24 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
 	cursor_idx := get_cursor_idx(ci)
-	content_id := tui.path_to_id(&app.ui, {"messages", "msg_content"})
+
+	for midx := from; midx >= to; midx -= 1 {
+		box_seed := fmt.tprintf("box_%d", msgs[midx].id)
+		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
+			is_cursor := midx == cursor_idx
+			if is_cursor {
+				app.cursor_row_id = tui.current_id(&app.ui)
+			}
+			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
+		}
+	}
 
 	// Choose this frame's viewport offset from last frame's cached geometry:
 	// keep the offset while the cursor row stays inside the viewport, shift
-	// minimally when it leaves, centre on one-shot jump requests.
-	cursor_box_id := tui.child_id(content_id, fmt.tprintf("box_%d", msgs[cursor_idx].id))
-	if C, ok_c := tui.query_rect(&app.ui, content_id); ok_c {
-		if R, ok_r := tui.query_rect(&app.ui, cursor_box_id); ok_r {
+	// minimally when it leaves, centre on one-shot jump requests. The cache
+	// still holds the previous frame's rects at this point (solve runs later).
+	if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
+		if R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id); ok_r {
 			content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
 			if ci.recentre {
 				ci.msg_scroll = max(content_y + R.h / 2 - C.h / 2, 0)
@@ -336,15 +348,7 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 			ci.recentre = false
 		}
 	}
-	tui.set_scroll(&app.ui, content_id, ci.msg_scroll)
-
-	for midx := from; midx >= to; midx -= 1 {
-		box_seed := fmt.tprintf("box_%d", msgs[midx].id)
-		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
-			is_cursor := midx == cursor_idx
-			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
-		}
-	}
+	tui.set_scroll(&app.ui, app.msg_content_id, ci.msg_scroll)
 }
 
 // sync_msg_scroll runs after tui.solve: verifies the cursor row is fully
@@ -353,20 +357,17 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 // Stamps the settled offset/base back onto ChatInfo for the next frame.
 sync_msg_scroll :: proc(app: ^App) {
 	if app.active_idx < 0 {return}
+	if app.msg_content_id == 0 || app.cursor_row_id == 0 {return}
 	ci := &app.chats[app.active_idx]
 	if len(ci.messages) == 0 {return}
 
-	content_id := tui.path_to_id(&app.ui, {"messages", "msg_content"})
-	C, ok_c := tui.query_rect(&app.ui, content_id)
+	C, ok_c := tui.query_rect(&app.ui, app.msg_content_id)
 	if !ok_c || C.h <= 0 {return}
-
-	cursor_idx := get_cursor_idx(ci)
-	box_seed := fmt.tprintf("box_%d", ci.messages[cursor_idx].id)
-	R, ok_r := tui.query_rect(&app.ui, tui.child_id(content_id, box_seed))
+	R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id)
 	if !ok_r {return}
 
-	O := tui.get_scroll(&app.ui, content_id)
-	B := tui.get_scroll_base(&app.ui, content_id)
+	O := tui.get_scroll(&app.ui, app.msg_content_id)
+	B := tui.get_scroll_base(&app.ui, app.msg_content_id)
 
 	if !(R.y >= C.y && R.y + R.h <= C.y + C.h) {
 		content_y := R.y - C.y - B + O
@@ -376,10 +377,10 @@ sync_msg_scroll :: proc(app: ^App) {
 		} else {
 			new_off = tui.scroll_ensure_visible(O, content_y, R.h, C.h, 0)
 		}
-		tui.set_scroll(&app.ui, content_id, new_off)
+		tui.set_scroll(&app.ui, app.msg_content_id, new_off)
 		tui.solve(&app.ui)
-		O = tui.get_scroll(&app.ui, content_id)
-		B = tui.get_scroll_base(&app.ui, content_id)
+		O = tui.get_scroll(&app.ui, app.msg_content_id)
+		B = tui.get_scroll_base(&app.ui, app.msg_content_id)
 	}
 
 	ci.msg_scroll = O

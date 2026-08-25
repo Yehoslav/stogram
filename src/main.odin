@@ -77,6 +77,8 @@ App :: struct {
 		referring_msg_id: i64,
 	},
 	search:                 SearchState,
+	msg_content_id:         tui.UI_ID,
+	cursor_row_id:          tui.UI_ID,
 }
 
 

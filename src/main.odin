@@ -18,6 +18,7 @@ TDLibEvent :: struct {
 }
 KeyPress :: nc.NcInput
 EditorPoll :: struct {}
+AttachPoll :: struct {}
 PasteMsg :: struct {
 	text: string,
 }
@@ -26,6 +27,7 @@ Msg :: union {
 	TDLibEvent,
 	KeyPress,
 	EditorPoll,
+	AttachPoll,
 	PasteMsg,
 }
 
@@ -81,6 +83,7 @@ App :: struct {
 	chat_search:            ChatSearch,
 	yank_chat_id:           i64,
 	yank_msg_id:            i64,
+	attach:                 Attach,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
 	scroll_anchor_id:       i64,
@@ -214,6 +217,9 @@ main :: proc() {
 		destroy_search(&app.search)
 		delete(app.chat_search.query)
 		delete(app.chat_search.matches)
+		clear_attachments(&app)
+		cleanup_attach_tmp(&app)
+		delete(app.attach.files)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.title_buf)
 		strings.builder_destroy(&app.auth.info_buf)
@@ -338,6 +344,9 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	if app.editor.waiting {
 		append(msgs, Msg(EditorPoll{}))
 	}
+	if app.attach.waiting {
+		append(msgs, Msg(AttachPoll{}))
+	}
 }
 
 handle_msg :: proc(app: ^App, msg: Msg) {
@@ -348,6 +357,8 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 		handle_key(app, m)
 	case EditorPoll:
 		handle_editor_done(app)
+	case AttachPoll:
+		handle_attach_done(app)
 	case PasteMsg:
 		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
 			input_box_add_text(&app.input_box, m.text)
@@ -419,6 +430,14 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 
+	if ni.modifiers - {.NUMLOCK, .SHIFT} == {.ALT} && key == 'a' &&
+	   !app.input_box.is_typing && !app.editor.waiting && !app.attach.waiting &&
+	   !app.search.active && !app.chat_search.active && !app.procs_panel.open &&
+	   app.focus == .Messages && app.active_idx >= 0 {
+		launch_file_picker(app, true)
+		return
+	}
+
 	if key == '/' && !app.search.active &&
 	   app.focus == .Messages && app.active_idx >= 0 &&
 	   !app.input_box.is_typing && !app.editor.waiting {
@@ -469,12 +488,29 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	}
 
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
+		if ni.modifiers - {.NUMLOCK, .SHIFT} == {.ALT} && key == 'a' {
+			if app.input_box.editing_msg_id != 0 {
+				push_notification(app, "Cannot attach while editing")
+			} else {
+				launch_file_picker(app, false)
+			}
+			return
+		}
 		avail_w := app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0)
 		#partial switch input_box_process_key(&app.input_box, ni, avail_w) {
 		case .Submitted:
 			text := input_box_text(&app.input_box)
 			defer delete(text)
-			if len(text) > 0 {
+			n_attach := len(app.attach.files)
+			if n_attach > 0 &&
+			   (app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0) {
+				clear_attachments(app)
+				n_attach = 0
+				push_notification(app, "Attachments dropped")
+			}
+			if n_attach > 0 {
+				send_attachments(app, app.active_chat, text)
+			} else if len(text) > 0 {
 				if app.input_box.editing_msg_id != 0 {
 					tdlib.send(
 						app.td,
@@ -505,6 +541,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.input_box.is_typing = false
 			app.input_box.editing_msg_id = 0
 			app.input_box.reply_target.msg_id = 0
+			clear_attachments(app)
 		}
 		return
 	}

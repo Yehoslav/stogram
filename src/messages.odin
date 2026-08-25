@@ -273,6 +273,19 @@ build_messages_and_input :: proc(app: ^App) {
 						}
 					}
 				}
+				// Attachment indicator bar
+				if len(app.attach.files) > 0 {
+					if tui.begin_box(&app.ui, "attach_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
+						joined := make([dynamic]string, 0, len(app.attach.files), context.temp_allocator)
+						for f in app.attach.files {
+							append(&joined, base_filename(f))
+						}
+						names := strings.join(joined[:], ", ", context.temp_allocator)
+						snippet := grapheme_truncate(names, max(app.cached_root_width - 40, 10))
+						line := fmt.tprintf("─ 📎 %d attached: %s", len(app.attach.files), snippet)
+						tui.text(&app.ui, "attach", tui.fill(), line, app.theme.accent, app.theme.input_bg)
+					}
+				}
 				// Input text — scroll container sized by its wrapped lines
 				if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
 					input_text_id := tui.current_id(&app.ui)

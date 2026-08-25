@@ -6,6 +6,7 @@ import "core:strings"
 
 import nc "notcurses"
 import tui "tui_layout"
+import "tdlib"
 
 
 base_filename :: proc(path: string) -> string {
@@ -139,6 +140,139 @@ launch_editor :: proc(app: ^App) {
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
 	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
+}
+
+// ── File attachment picker ──
+//
+// Spawns a TUI file manager (yazi > ranger > lf) in an external terminal.
+// On exit the tool writes the selected paths to a temp file which we parse.
+
+Attach :: struct {
+	using subprocess: Subprocess,
+	direct:    bool,            // true = send immediately, false = stage for caption
+	path:      string,          // chooser output temp file
+	files:     [dynamic]string,
+}
+
+clear_attachments :: proc(app: ^App) {
+	for f in app.attach.files do delete(f)
+	clear(&app.attach.files)
+}
+
+launch_file_picker :: proc(app: ^App, direct: bool) {
+	if app.attach.waiting {return}
+	if direct && app.active_idx < 0 {return}
+	pid := os.get_pid()
+	app.attach.path = fmt.aprintf("/tmp/stogram_attach_%d.txt", pid)
+	_ = os.remove(app.attach.path)
+
+	term := os.get_env("TERM", context.temp_allocator)
+	if term == "" {term = "xterm"}
+
+	Candidate :: struct {
+		prog: string,
+		flag: string,
+	}
+	candidates := []Candidate{
+		{"yazi",   "--chooser-file"},
+		{"ranger", "--choosefiles"},
+		{"lf",     "-selection-path"},
+	}
+
+	p: os.Process
+	found := false
+	picker_name := ""
+	for c in candidates {
+		args := []string{term, "-e", c.prog, c.flag, app.attach.path}
+		pp, err := os.process_start(os.Process_Desc{command = args})
+		if err == nil {
+			p = pp
+			found = true
+			picker_name = c.prog
+			break
+		}
+	}
+	if !found {
+		push_notification(app, "No file picker found (need yazi, ranger or lf)")
+		_ = os.remove(app.attach.path)
+		app.attach.path = ""
+		return
+	}
+
+	app.attach.process = p
+	app.attach.chat_id = app.active_chat
+	app.attach.direct = direct
+	app.attach.waiting = true
+	if !direct {
+		update_sb(&app.status_buf, "Selecting files with %s — typing continues...", picker_name)
+	} else {
+		update_sb(&app.status_buf, "Selecting files with %s to send...", picker_name)
+	}
+}
+
+cleanup_attach_tmp :: proc(app: ^App) {
+	if app.attach.path != "" {
+		_ = os.remove(app.attach.path)
+		delete(app.attach.path)
+		app.attach.path = ""
+	}
+	app.attach.chat_id = 0
+	app.attach.direct = false
+}
+
+// read_chooser_paths parses the picker's output file into cloned path strings.
+read_chooser_paths :: proc(app: ^App) -> [dynamic]string {
+	result := make([dynamic]string)
+	data, err := os.read_entire_file(app.attach.path, context.temp_allocator)
+	if err != nil {return result}
+	for line in strings.split_lines(string(data), context.temp_allocator) {
+		trimmed := strings.trim_space(line)
+		if len(trimmed) > 0 {
+			append(&result, strings.clone(trimmed))
+		}
+	}
+	return result
+}
+
+handle_attach_done :: proc(app: ^App) {
+	state, w_err := os.process_wait(app.attach.process, 0)
+	if w_err != nil || !state.exited {return}
+	app.attach.waiting = false
+	defer cleanup_attach_tmp(app)
+
+	paths := read_chooser_paths(app)
+	defer {
+		for f in paths do delete(f)
+		delete(paths)
+	}
+	if len(paths) == 0 {
+		push_notification(app, "No files selected")
+		return
+	}
+
+	if app.attach.direct {
+		for f in paths {
+			tdlib.send(app.td, tdlib.send_message_document(app.attach.chat_id, f, ""))
+		}
+		push_notification(app, fmt.tprintf("Sent %d file(s)", len(paths)))
+	} else {
+		clear_attachments(app)
+		for f in paths {
+			append(&app.attach.files, strings.clone(f))
+		}
+		push_notification(app, fmt.tprintf("Attached %d file(s)", len(paths)))
+	}
+}
+
+send_attachments :: proc(app: ^App, chat_id: i64, caption: string) {
+	n := len(app.attach.files)
+	for f, i in app.attach.files {
+		cap := ""
+		if i == 0 do cap = caption
+		tdlib.send(app.td, tdlib.send_message_document(chat_id, f, cap))
+	}
+	push_notification(app, fmt.tprintf("Sending %d file(s)%s", n, caption != "" ? " with caption" : ""))
+	clear_attachments(app)
 }
 
 launch_media :: proc(app: ^App, msg: ^MessageInfo) {

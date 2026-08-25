@@ -362,6 +362,16 @@ get_scroll :: proc(ctx: ^Context, id: UI_ID) -> int {
 	return 0
 }
 
+// get_scroll_base returns the Bottom-align base translation (rows pushed to
+// viewport bottom when content is shorter than the container). Zero for
+// Top-aligned containers.
+get_scroll_base :: proc(ctx: ^Context, id: UI_ID) -> int {
+	if idx := find_node(ctx, id); idx >= 0 {
+		return ctx.nodes[idx].scroll_base
+	}
+	return 0
+}
+
 // set_scroll_focus marks a child as focused inside its scroll container parent.
 // The solver will compute scroll_offset to keep this child visible:
 //   - .Top: child's top edge anchored to viewport top

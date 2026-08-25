@@ -68,6 +68,7 @@ search_navigate :: proc(app: ^App, forward: bool) {
 	for msg in ci.messages {
 		if msg.id == target_id {
 			ci.msg_cursor_id = msg.id
+			ci.recentre = true
 			return
 		}
 	}

@@ -520,6 +520,7 @@ draw :: proc(app: ^App) {
 	build_notifications(app, cols)
 
 	tui.solve(&app.ui)
+	sync_msg_scroll(app)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
 	tui.emit_floating(&app.ui)

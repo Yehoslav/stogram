@@ -32,6 +32,8 @@ ChatInfo :: struct {
 	messages:                [dynamic]MessageInfo,
 	msg_cursor_id:           i64,
 	msg_scroll:              int,
+	msg_scroll_base:         int,
+	recentre:                bool,
 	loaded:                  bool,
 	last_read_outbox_msg_id: i64,
 	last_read_inbox_msg_id:  i64,
@@ -420,6 +422,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		ci.bot_loaded = false
 		if request.target_id != 0 {
 			ci.msg_cursor_id = request.target_id
+			ci.recentre = true
 		}
 	}
 

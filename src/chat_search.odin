@@ -33,7 +33,11 @@ cancel_chat_search :: proc(app: ^App) {
 	clear(&s.query)
 	clear(&s.matches)
 	s.active = false
+	prev := app.chat_sel
 	app.chat_sel = clamp(s.prev_sel, 0, max(len(app.chats) - 1, 0))
+	if app.chat_sel != prev {
+		preview_chat(app, app.chat_sel)
+	}
 }
 
 // finish closes the prompt but keeps matches so n/N can still cycle.
@@ -45,13 +49,14 @@ chat_search_recompute :: proc(app: ^App) {
 	s := &app.chat_search
 	clear(&s.matches)
 
-	q := utf8.runes_to_string(s.query[:], context.temp_allocator)
-	ql := strings.to_lower(q, context.temp_allocator)
+	q := utf8.runes_to_string(s.query[:])
+	defer delete(q)
+	ql := strings.to_lower(q)
 	defer delete(ql)
 
 	if len(ql) > 0 {
 		for c, i in app.chats {
-			tl := strings.to_lower(c.title, context.temp_allocator)
+			tl := strings.to_lower(c.title)
 			defer delete(tl)
 			if strings.contains(tl, ql) {
 				append(&s.matches, i)
@@ -60,6 +65,7 @@ chat_search_recompute :: proc(app: ^App) {
 	}
 
 	// Jump selection: keep it if still a match, otherwise take the first.
+	prev := app.chat_sel
 	cur := -1
 	for m, i in s.matches {
 		if m == app.chat_sel {
@@ -72,12 +78,16 @@ chat_search_recompute :: proc(app: ^App) {
 		app.chat_sel = s.matches[0]
 	}
 	s.match_idx = max(cur, 0)
+	if app.chat_sel != prev {
+		preview_chat(app, app.chat_sel)
+	}
 }
 
 chat_search_navigate :: proc(app: ^App, forward: bool) {
 	s := &app.chat_search
 	n := len(s.matches)
 	if n == 0 {return}
+	prev := app.chat_sel
 	if forward {
 		s.match_idx += 1
 		if s.match_idx >= n {s.match_idx = 0}
@@ -86,6 +96,9 @@ chat_search_navigate :: proc(app: ^App, forward: bool) {
 		if s.match_idx < 0 {s.match_idx = n - 1}
 	}
 	app.chat_sel = s.matches[s.match_idx]
+	if app.chat_sel != prev {
+		preview_chat(app, app.chat_sel)
+	}
 }
 
 // Handles keys while the chat-name prompt is open. Swallows everything else

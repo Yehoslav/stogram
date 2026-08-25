@@ -2,6 +2,7 @@ package tdlib
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:strings"
 
 // ---------------------------------------------------------------------------
 // TDLib request structs
@@ -235,10 +236,18 @@ InputFileLocal :: struct {
 	path:  string `json:"path"`,
 }
 
+// inputDocument wraps the InputFile being uploaded; thumbnail omitted (null).
+InputDocument :: struct {
+	type_:                          string         `json:"@type"`,
+	document:                       InputFileLocal `json:"document"`,
+	disable_content_type_detection: bool           `json:"disable_content_type_detection"`,
+}
+
+// caption is omitted from JSON when text is empty, producing null per the spec.
 InputMessageDocument :: struct {
-	type_:    string          `json:"@type"`,
-	document: InputFileLocal  `json:"document"`,
-	caption:  FormattedText   `json:"caption"`,
+	type_:    string        `json:"@type"`,
+	document: InputDocument `json:"document"`,
+	caption:  FormattedText `json:"caption"`,
 }
 
 SendMessageDocument :: struct {
@@ -255,8 +264,12 @@ send_message_document :: proc(chat_id: i64, path: string, caption: string) -> Se
 		chat_id = chat_id,
 		input_message_content = InputMessageDocument {
 			type_    = "inputMessageDocument",
-			document = InputFileLocal{type_ = "inputFileLocal", path = path},
-			caption  = FormattedText{type_ = "formattedText", text = caption},
+			document = InputDocument {
+				type_                          = "inputDocument",
+				document                       = InputFileLocal{type_ = "inputFileLocal", path = path},
+				disable_content_type_detection = false,
+			},
+			caption = FormattedText{type_ = "formattedText", text = caption},
 		},
 	}
 }

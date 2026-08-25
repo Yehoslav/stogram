@@ -29,7 +29,7 @@ Msg :: union {
 	PasteMsg,
 }
 
-MAX_VIEWPORT_SIZE :: 500
+MAX_VIEWPORT_SIZE :: 300
 
 UserInfo :: struct {
 	id:           i64,

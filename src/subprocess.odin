@@ -4,11 +4,26 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
+import nc "notcurses"
+import tui "tui_layout"
+
+
+base_filename :: proc(path: string) -> string {
+	if i := strings.last_index_byte(path, '/'); i >= 0 {
+		return path[i + 1:]
+	}
+	return path
+}
 
 Subprocess :: struct {
 	waiting: bool,
 	process: os.Process,
 	chat_id: i64,
+}
+
+Proc_Entry :: struct {
+	process: os.Process,
+	label:   string,
 }
 
 Editor :: struct {
@@ -140,8 +155,10 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 	#partial switch msg.media_type {
 	case .Photo, .Sticker:
 		append(&args, "nsxiv")
-	case .Video, .VideoNote, .Audio, .VoiceNote, .Animation:
+	case .Video, .VideoNote, .Animation:
 		append(&args, "mpv", "--loop-file")
+	case .Audio, .VoiceNote:
+		append(&args, "mpv")
 	case .Document:
 		append(&args, "xdg-open")
 	case:
@@ -153,18 +170,90 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 	if err != nil {
 		push_notification(app, fmt.tprintf("Failed to open media: %s", os.error_string(err)))
 	} else {
-		append(&app.subprocesses, p)
+		track_subprocess(app, p, fmt.tprintf("%s %s", args[0], base_filename(msg.file_local_path)))
 	}
 }
 
 reap_subprocesses :: proc(app: ^App) {
 	i := 0
 	for i < len(app.subprocesses) {
-		state, w_err := os.process_wait(app.subprocesses[i], 0)
+		state, w_err := os.process_wait(app.subprocesses[i].process, 0)
 		if state.exited {
+			delete(app.subprocesses[i].label)
 			unordered_remove(&app.subprocesses, i)
 		} else {
 			i += 1
 		}
+	}
+}
+
+// ── Subprocess panel ──
+
+Procs_Panel :: struct {
+	open: bool,
+	sel:  int,
+}
+
+track_subprocess :: proc(app: ^App, p: os.Process, label: string) {
+	append(&app.subprocesses, Proc_Entry{process = p, label = strings.clone(label)})
+}
+
+kill_subprocess :: proc(app: ^App, idx: int) {
+	if idx < 0 || idx >= len(app.subprocesses) {return}
+	e := &app.subprocesses[idx]
+	_ = os.process_kill(e.process)
+	push_notification(app, fmt.tprintf("Killed %s", e.label))
+}
+
+handle_procs_panel_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
+	p := &app.procs_panel
+	if !p.open {return false}
+	key := ni.id
+	switch key {
+	case 'j', nc.NCKEY_DOWN:
+		if len(app.subprocesses) > 0 {
+			p.sel = min(p.sel + 1, len(app.subprocesses) - 1)
+		}
+	case 'k', nc.NCKEY_UP:
+		if p.sel > 0 do p.sel -= 1
+	case 'x', 'd', nc.NCKEY_ENTER, 10, 13:
+		kill_subprocess(app, p.sel)
+	case 'q', 27, 'P':
+		p.open = false
+	}
+	return true
+}
+
+build_procs_panel :: proc(app: ^App) {
+	p := &app.procs_panel
+	if !p.open {return}
+
+	n := len(app.subprocesses)
+	p.sel = clamp(p.sel, 0, max(n - 1, 0))
+
+	w := 46
+	tui.begin_floating(&app.ui, "procs_panel", .Center, w, 0, opts={
+		bg = app.theme.modal_bg,
+		fg = app.theme.text_primary,
+		draw_border = true,
+	})
+	tui.text(
+		&app.ui,
+		"p_hdr",
+		tui.fixed_h(1),
+		" subprocesses — x/Enter kill, q/Esc close",
+		app.theme.accent,
+		app.theme.modal_bg,
+	)
+	if n == 0 {
+		tui.text(&app.ui, "p_empty", tui.fixed_h(1), " none running", app.theme.text_dim, app.theme.modal_bg)
+	}
+	for i in 0 ..< n {
+		e := &app.subprocesses[i]
+		row_bg := i == p.sel ? app.theme.cursor_bg : UI_Color{}
+		marker := i == p.sel ? '>' : ' '
+		label := grapheme_truncate(e.label, w - 20)
+		row := fmt.tprintf("%c %2d  %-16s pid %d", marker, i + 1, label, e.process.pid)
+		tui.text(&app.ui, fmt.tprintf("p_%d", i), tui.fixed_h(1), row, app.theme.text_primary, row_bg)
 	}
 }

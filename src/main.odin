@@ -68,7 +68,8 @@ App :: struct {
 	editor:                 Editor,
 	modal:                  Modal,
 	show_chat_info:         bool,
-	subprocesses:           [dynamic]os.Process,
+	subprocesses:           [dynamic]Proc_Entry,
+	procs_panel:            Procs_Panel,
 	notifications:          [dynamic]Notification,
 	next_history_token:     u64,
 	pending_history:        map[string]HistoryRequest,
@@ -370,8 +371,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.editor.waiting = false
 			cleanup_editor(app)
 		}
-		for p in app.subprocesses {
-			_ = os.process_kill(p)
+		for &e in app.subprocesses {
+			_ = os.process_kill(e.process)
+			delete(e.label)
 		}
 		delete(app.subprocesses)
 		tdlib.send(app.td, tdlib.close())
@@ -406,6 +408,16 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if handle_search_key(app, ni) {return}
 	if handle_chat_search_key(app, ni) {return}
 	if update_auth(app, ni) {return}
+
+	if app.procs_panel.open {
+		if handle_procs_panel_key(app, ni) {return}
+	} else if key == 'P' && !app.input_box.is_typing && !app.editor.waiting &&
+	          !app.search.active && !app.chat_search.active &&
+	          len(app.chats) > 0 {
+		app.procs_panel.open = true
+		app.procs_panel.sel = 0
+		return
+	}
 
 	if key == '/' && !app.search.active &&
 	   app.focus == .Messages && app.active_idx >= 0 &&
@@ -548,6 +560,7 @@ draw :: proc(app: ^App) {
 	build_modal(app)
 	build_search_bar(app)
 	build_chat_search_bar(app)
+	build_procs_panel(app)
 	build_notifications(app, cols)
 
 	tui.solve(&app.ui)

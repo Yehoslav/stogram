@@ -91,7 +91,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 					p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
 					os.close(r)
 					if p_err == nil {
-						append(&app.subprocesses, p)
+						track_subprocess(app, p, "wl-copy")
 					}
 				}
 			}

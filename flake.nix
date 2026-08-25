@@ -11,7 +11,9 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         notcurses = pkgs.notcurses;
-        tdlib = pkgs.tdlib;
+        # TDLib is vendored prebuilt in vendor/tdlib/lib (libtdjson.so.1.8.65)
+        # so nix and non-nix builds link the exact same version. The binary
+        # carries an $ORIGIN rpath; install ships the .so beside it.
       in
       rec {
         packages.default = pkgs.stdenv.mkDerivation {
@@ -20,23 +22,27 @@
           src = ./.;
 
           nativeBuildInputs = [ pkgs.odin pkgs.pkg-config ];
-          buildInputs = [ notcurses tdlib ];
+          buildInputs = [ notcurses ];
 
           buildPhase = ''
             odin build src/ \
               -out:stogram \
               -debug \
               -ignore-unknown-attributes \
-              -extra-linker-flags:"$(pkg-config --libs notcurses notcurses-ffi)"
+              -extra-linker-flags:"-L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,\$ORIGIN $(pkg-config --libs notcurses notcurses-ffi)"
           '';
 
           installPhase = ''
             install -Dm755 stogram $out/bin/stogram
+            cp vendor/tdlib/lib/libtdjson.so.1.8.65 $out/bin/
           '';
         };
 
         devShells.default = pkgs.mkShell {
-          packages = [ pkgs.odin notcurses tdlib pkgs.gdb pkgs.ols pkgs.pkg-config ];
+          # Interactive `odin run` links against the store's tdlib (1.8.65,
+          # same major as the vendored copy); production builds always use
+          # the vendored one.
+          packages = [ pkgs.odin notcurses pkgs.tdlib pkgs.gdb pkgs.ols pkgs.pkg-config ];
           shellHook = ''
             echo "StoGram dev shell"
             echo "  odin $(odin version)"

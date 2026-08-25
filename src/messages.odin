@@ -317,6 +317,32 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
 	cursor_idx := get_cursor_idx(ci)
+	mutated := len(msgs) != app.msg_count_prev
+
+	// On stable frames choose this frame's viewport offset from last frame's
+	// cached geometry: keep the offset while the cursor row stays inside the
+	// viewport, shift minimally when it leaves, centre on jump requests.
+	// On mutation frames (history load, eviction) the cached rects are stale —
+	// keep the previous offset verbatim and let scroll anchoring in
+	// sync_msg_scroll hold the view steady instead.
+	if !mutated {
+		if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
+			if R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id); ok_r {
+				content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
+				if ci.recentre {
+					ci.msg_scroll = max(content_y + R.h / 2 - C.h / 2, 0)
+					ci.recentre = false
+				} else if R.h >= C.h {
+					ci.msg_scroll = max(content_y, 0)
+				} else {
+					ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, content_y, R.h, C.h, 0)
+				}
+			} else {
+				ci.recentre = false
+			}
+		}
+	}
+	tui.set_scroll(&app.ui, app.msg_content_id, ci.msg_scroll)
 
 	for midx := from; midx >= to; midx -= 1 {
 		box_seed := fmt.tprintf("box_%d", msgs[midx].id)
@@ -325,49 +351,61 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 			if is_cursor {
 				app.cursor_row_id = tui.current_id(&app.ui)
 			}
+			if mutated && app.scroll_anchor_id == 0 {
+				// Anchor to the topmost row that was visible last frame so
+				// the viewport can be re-based onto the new layout.
+				if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
+					if R, ok_r := tui.query_rect(&app.ui, tui.current_id(&app.ui)); ok_r {
+						rel := R.y - C.y
+						if rel < C.h && rel + R.h > 0 {
+							app.scroll_anchor_id = msgs[midx].id
+							app.scroll_anchor_rel = rel
+						}
+					}
+				}
+			}
 			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
 		}
 	}
 
-	// Choose this frame's viewport offset from last frame's cached geometry:
-	// keep the offset while the cursor row stays inside the viewport, shift
-	// minimally when it leaves, centre on one-shot jump requests. The cache
-	// still holds the previous frame's rects at this point (solve runs later).
-	if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
-		if R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id); ok_r {
-			content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
-			if ci.recentre {
-				ci.msg_scroll = max(content_y + R.h / 2 - C.h / 2, 0)
-				ci.recentre = false
-			} else if R.h >= C.h {
-				ci.msg_scroll = max(content_y, 0)
-			} else {
-				ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, content_y, R.h, C.h, 0)
-			}
-		} else {
-			ci.recentre = false
-		}
-	}
-	tui.set_scroll(&app.ui, app.msg_content_id, ci.msg_scroll)
+	app.msg_count_prev = len(msgs)
 }
 
-// sync_msg_scroll runs after tui.solve: verifies the cursor row is fully
-// visible under the offset chosen at build time and corrects minimally when
-// stale geometry (resize, loaded history, edited messages) shifted things.
-// Stamps the settled offset/base back onto ChatInfo for the next frame.
+// sync_msg_scroll runs after tui.solve: on mutation frames it re-bases the
+// viewport onto an anchored row so loaded/evicted history doesn't shift the
+// view; then it verifies the cursor row is fully visible and corrects
+// minimally when not. Stamps the settled offset/base back onto ChatInfo.
 sync_msg_scroll :: proc(app: ^App) {
 	if app.active_idx < 0 {return}
-	if app.msg_content_id == 0 || app.cursor_row_id == 0 {return}
+	if app.msg_content_id == 0 {return}
 	ci := &app.chats[app.active_idx]
 	if len(ci.messages) == 0 {return}
 
 	C, ok_c := tui.query_rect(&app.ui, app.msg_content_id)
 	if !ok_c || C.h <= 0 {return}
-	R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id)
-	if !ok_r {return}
 
 	O := tui.get_scroll(&app.ui, app.msg_content_id)
 	B := tui.get_scroll_base(&app.ui, app.msg_content_id)
+
+	// Re-base onto the mutation anchor: shift the offset by how far the
+	// anchored row moved between frames so the viewport shows the same
+	// content despite rows added/removed above it (history loads, evictions).
+	if app.scroll_anchor_id != 0 {
+		anchor_seed := fmt.tprintf("box_%d", app.scroll_anchor_id)
+		app.scroll_anchor_id = 0
+		if Ra, ok_a := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, anchor_seed)); ok_a {
+			fresh_rel := Ra.y - C.y
+			tui.set_scroll(&app.ui, app.msg_content_id, O + fresh_rel - app.scroll_anchor_rel)
+			tui.solve(&app.ui)
+			O = tui.get_scroll(&app.ui, app.msg_content_id)
+			B = tui.get_scroll_base(&app.ui, app.msg_content_id)
+		}
+	}
+
+	cursor_idx := get_cursor_idx(ci)
+	box_seed := fmt.tprintf("box_%d", ci.messages[cursor_idx].id)
+	R, ok_r := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, box_seed))
+	if !ok_r {return}
 
 	if !(R.y >= C.y && R.y + R.h <= C.y + C.h) {
 		content_y := R.y - C.y - B + O

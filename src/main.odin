@@ -79,6 +79,9 @@ App :: struct {
 	search:                 SearchState,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
+	scroll_anchor_id:       i64,
+	scroll_anchor_rel:      int,
+	msg_count_prev:         int,
 }
 
 

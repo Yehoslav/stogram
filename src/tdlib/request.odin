@@ -407,15 +407,15 @@ ForwardMessages :: struct {
 	send_copy:    bool   `json:"send_copy"`,
 }
 
-forward_messages :: proc(chat_id: i64, from_chat_id: i64, msg_id: i64) -> ForwardMessages {
-	ids := make([]i64, 1, context.temp_allocator)
-	ids[0] = msg_id
+forward_messages :: proc(chat_id: i64, from_chat_id: i64, ids: []i64) -> ForwardMessages {
+	cloned := make([]i64, len(ids), context.temp_allocator)
+	copy(cloned, ids)
 	return ForwardMessages {
 		type_        = "forwardMessages",
 		extra        = "",
 		chat_id      = chat_id,
 		from_chat_id = from_chat_id,
-		message_ids  = ids,
+		message_ids  = cloned,
 		send_copy    = false,
 	}
 }

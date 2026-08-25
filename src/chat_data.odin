@@ -40,6 +40,7 @@ ChatInfo :: struct {
 	top_loaded:              bool,
 	bot_loaded:              bool,
 	history_generation:      u64,
+	marked:                  map[i64]bool,
 }
 
 MediaType :: enum {
@@ -97,6 +98,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		destroy_message(get(&chat.messages, i))
 	}
 	window_free(&chat.messages)
+	delete(chat.marked)
 }
 
 // clear_chat_messages frees all messages and resets viewport state but
@@ -111,6 +113,7 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 	ci.top_loaded = false
 	ci.bot_loaded = false
 	ci.history_generation = 0
+	clear(&ci.marked)
 }
 
 add_chat_from_json :: proc(app: ^App, chat: json.Object) {

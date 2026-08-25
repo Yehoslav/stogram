@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -34,6 +35,12 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	if app.focus != .Messages || app.active_idx < 0 {return false}
 	ci := &app.chats[app.active_idx]
 	switch key {
+	case 27:
+		if len(ci.marked) > 0 {
+			clear(&ci.marked)
+			push_notification(app, "Marks cleared")
+			return true
+		}
 	case 'h', nc.NCKEY_LEFT:
 		app.focus = .Chats
 		return true
@@ -75,18 +82,39 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'I':
 		app.show_chat_info = !app.show_chat_info
 		return true
-	case 'y':
+	case 'm':
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
-			msg := get(&ci.messages, cursor_idx)
-			// Stage the message for forwarding (paste with p).
-			app.yank_chat_id = app.active_chat
-			app.yank_msg_id = msg.id
-			text := msg.content
-			if len(text) > 0 {
+			msg_id := get(&ci.messages, cursor_idx).id
+			if _, exists := ci.marked[msg_id]; exists {
+				delete_key(&ci.marked, msg_id)
+			} else {
+				ci.marked[msg_id] = true
+			}
+		}
+		return true
+	case 'y':
+		clear(&app.yank_msg_ids)
+		app.yank_chat_id = app.active_chat
+		if len(ci.marked) > 0 {
+			// Collect all marked message ids (newest-first window order).
+			texts: [dynamic]string
+			for i in 0 ..< count(&ci.messages) {
+				msg := get(&ci.messages, i)
+				if _, ok := ci.marked[msg.id]; ok {
+					append(&app.yank_msg_ids, msg.id)
+					if len(msg.content) > 0 {
+						append(&texts, msg.content)
+					}
+				}
+			}
+			n := len(app.yank_msg_ids)
+			// Copy text to clipboard.
+			joined := strings.join(texts[:], "\n", context.temp_allocator)
+			if len(joined) > 0 {
 				r, w, err := os.pipe()
 				if err == nil {
-					_, _ = os.write(w, transmute([]byte)text)
+					_, _ = os.write(w, transmute([]byte)joined)
 					os.close(w)
 					p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
 					os.close(r)
@@ -95,20 +123,40 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 					}
 				}
 			}
-			push_notification(app, "Yanked — p pastes (forwards)")
+			push_notification(app, fmt.tprintf("Yanked %d messages — p pastes (forwards)", n))
+		} else {
+			cursor_idx := get_cursor_idx(ci)
+			if cursor_idx < count(&ci.messages) {
+				msg := get(&ci.messages, cursor_idx)
+				append(&app.yank_msg_ids, msg.id)
+				if len(msg.content) > 0 {
+					r, w, err := os.pipe()
+					if err == nil {
+					_, _ = os.write(w, transmute([]byte)msg.content)
+					os.close(w)
+						p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
+						os.close(r)
+						if p_err == nil {
+							track_subprocess(app, p, "wl-copy")
+						}
+					}
+				}
+				push_notification(app, "Yanked — p pastes (forwards)")
+			}
 		}
 		return true
 	case 'p':
 		if app.editor.waiting {return true}
-		if app.yank_msg_id == 0 {
+		if len(app.yank_msg_ids) == 0 {
 			push_notification(app, "Nothing yanked")
 			return true
 		}
+		slice.sort(app.yank_msg_ids[:])
 		tdlib.send(
 			app.td,
-			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_id),
+			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_ids[:]),
 		)
-		push_notification(app, fmt.tprintf("Forwarding to %s", ci.title))
+		push_notification(app, fmt.tprintf("Forwarding %d message(s) to %s", len(app.yank_msg_ids), ci.title))
 		return true
 	case 'x':
 		cursor_idx := get_cursor_idx(ci)
@@ -462,7 +510,12 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 	is_last   := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
 	is_reply  := msg.reply_to_msg_id != 0
 
-	bg := is_cursor ? app.theme.cursor_bg : UI_Color{}
+	bg: UI_Color
+	if is_cursor {
+		bg = app.theme.cursor_bg
+	} else if _, marked := ci.marked[msg.id]; marked {
+		bg = app.theme.selection_bg
+	}
 
 	// ── Header row ──
 	if is_first {

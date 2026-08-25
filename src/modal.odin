@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:slice"
 
 import tui "tui_layout"
 
@@ -17,13 +18,16 @@ Modal :: struct {
 	type:    ModalType,
 	chat_id: i64,
 	msg_id:  i64,
+	msg_ids: [dynamic]i64,
 	revoke:  bool,
 }
 
 handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 	if !app.modal.active do return false
 	if key == 27 || key == 'n' {
-		app.modal.active = false; 
+		app.modal.active = false
+		delete(app.modal.msg_ids)
+		app.modal.msg_ids = nil
 		return true
 	}
 	if app.modal.type == .Delete && key == 't' {
@@ -33,25 +37,55 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 	if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
 		#partial switch app.modal.type {
 		case .Delete:
-			tdlib.send(
-				app.td,
-				tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
-			)
-			app.modal.active = false
-			if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
-				ci := &app.chats[app.active_idx]
-				for i in 0 ..< count(&ci.messages) {
-					if get(&ci.messages, i).id == app.modal.msg_id {
-						destroy_message(get(&ci.messages, i))
-						remove_at(&ci.messages, i)
-						if ci.msg_cursor_id == app.modal.msg_id {
-							ci.msg_cursor_id = 0
+			if len(app.modal.msg_ids) > 0 {
+				slice.sort(app.modal.msg_ids[:])
+				tdlib.send(
+					app.td,
+					tdlib.delete_messages(app.modal.chat_id, app.modal.msg_ids[:], app.modal.revoke),
+				)
+				n := len(app.modal.msg_ids)
+				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for id in app.modal.msg_ids {
+						for i in 0 ..< count(&ci.messages) {
+							if get(&ci.messages, i).id == id {
+								destroy_message(get(&ci.messages, i))
+								remove_at(&ci.messages, i)
+								if ci.msg_cursor_id == id {
+									ci.msg_cursor_id = 0
+								}
+								delete_key(&ci.marked, id)
+								break
+							}
 						}
-						break
 					}
 				}
+				delete(app.modal.msg_ids)
+				app.modal.msg_ids = nil
+				push_notification(app, fmt.tprintf("Deleted %d message(s)", n))
+			} else {
+				// Single-message fallback.
+				tdlib.send(
+					app.td,
+					tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
+				)
+				app.modal.active = false
+				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
+					ci := &app.chats[app.active_idx]
+					for i in 0 ..< count(&ci.messages) {
+						if get(&ci.messages, i).id == app.modal.msg_id {
+							destroy_message(get(&ci.messages, i))
+							remove_at(&ci.messages, i)
+							if ci.msg_cursor_id == app.modal.msg_id {
+								ci.msg_cursor_id = 0
+							}
+							break
+						}
+					}
+				}
+				push_notification(app, "Message deleted")
 			}
-			push_notification(app, "Message deleted")
+			app.modal.active = false
 		case .Download:
 			if app.active_idx >= 0 {
 				ci := &app.chats[app.active_idx]
@@ -85,10 +119,13 @@ build_modal :: proc(app: ^App) {
 	}
 	switch app.modal.type {
 	case .Delete:
+		n := len(app.modal.msg_ids)
+		if n == 0 {n = 1}
+		title_text := n == 1 ? "Delete this message?" : fmt.tprintf("Delete %d messages?", n)
 		check := app.modal.revoke ? "✓" : " "
 		option := fmt.tprintf("[%s] Delete for everyone", check)
 		lines = {
-			{text="Delete this message?", color=app.theme.modal_title},
+			{text=title_text, color=app.theme.modal_title},
 			{text=""},
 			{text=option, color=app.theme.modal_option},
 			{text=""},

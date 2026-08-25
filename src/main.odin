@@ -82,7 +82,7 @@ App :: struct {
 	search:                 SearchState,
 	chat_search:            ChatSearch,
 	yank_chat_id:           i64,
-	yank_msg_id:            i64,
+	yank_msg_ids:           [dynamic]i64,
 	attach:                 Attach,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
@@ -220,6 +220,7 @@ main :: proc() {
 		clear_attachments(&app)
 		cleanup_attach_tmp(&app)
 		delete(app.attach.files)
+		delete(app.yank_msg_ids)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.title_buf)
 		strings.builder_destroy(&app.auth.info_buf)
@@ -404,11 +405,22 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		   !app.editor.waiting {
 			ci := &app.chats[app.active_idx]
 			cursor_idx := get_cursor_idx(ci)
-			if cursor_idx < count(&ci.messages) {
+			if len(ci.marked) > 0 {
+				app.modal.active = true
+				app.modal.type = .Delete
+				app.modal.chat_id = app.active_chat
+				app.modal.msg_id = 0
+				app.modal.msg_ids = make([dynamic]i64)
+				for id, _ in ci.marked {
+					append(&app.modal.msg_ids, id)
+				}
+				app.modal.revoke = true
+			} else if cursor_idx < count(&ci.messages) {
 				app.modal.active = true
 				app.modal.type = .Delete
 				app.modal.chat_id = app.active_chat
 				app.modal.msg_id = get(&ci.messages, cursor_idx).id
+				app.modal.msg_ids = nil
 				app.modal.revoke = true
 			}
 		}
@@ -584,6 +596,9 @@ draw :: proc(app: ^App) {
 			defer delete(q)
 			status := fmt.tprintf(" /%s  [%d/%d]", q, app.search.match_idx + 1, len(app.search.match_ids))
 			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.text_dim, {}, {})
+		} else if app.active_idx >= 0 && len(app.chats[app.active_idx].marked) > 0 {
+			status := fmt.tprintf(" %d marked", len(app.chats[app.active_idx].marked))
+			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.selection_bg, {}, {})
 		} else {
 			tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
 		}

@@ -48,7 +48,9 @@ destroy_search :: proc(s: ^SearchState) {
 
 search_navigate :: proc(app: ^App, forward: bool) {
 	if len(app.search.match_ids) == 0 {return}
+	if app.active_idx < 0 {return}
 	ci := &app.chats[app.active_idx]
+	if ci.id != app.search.chat_id {return}
 
 	if forward {
 		app.search.match_idx += 1
@@ -82,39 +84,32 @@ search_navigate :: proc(app: ^App, forward: bool) {
 	}
 }
 
+search_execute :: proc(app: ^App) {
+	if len(app.search.query) == 0 {return}
+	query := utf8.runes_to_string(app.search.query[:], context.temp_allocator)
+	app.search.chat_id = app.active_chat
+	app.search.pending = true
+	token := fmt.tprintf("search_%d", app.next_history_token)
+	app.next_history_token += 1
+	tdlib.send(app.td, tdlib.search_chat_messages(app.active_chat, query, token))
+}
+
+// Handles keys while the search prompt is open (`/` typing mode).
 handle_search_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	if !app.search.active {return false}
 	key := ni.id
 	ch := rune(ni.eff_text[0])
 	if ch == 0 {ch = key}
 
-	ctrl := ni.modifiers - {.NUMLOCK} == {.CTRL}
-
 	if key == 27 {
-		destroy_search(&app.search)
-		return true
-	}
-	if ctrl && (key == 's' || key == 'S') {
-		search_save_to_file(app)
-		destroy_search(&app.search)
-		return true
-	}
-	if key == 'n' && !app.search.pending {
-		search_navigate(app, true)
-		return true
-	}
-	if key == 'N' && !app.search.pending {
-		search_navigate(app, false)
+		clear(&app.search.query)
+		app.search.active = false
 		return true
 	}
 	if key == 10 || key == 13 || key == nc.NCKEY_ENTER {
-		if len(app.search.query) > 0 && !app.search.pending {
-			query := utf8.runes_to_string(app.search.query[:], context.temp_allocator)
-			app.search.chat_id = app.active_chat
-			app.search.pending = true
-			token := fmt.tprintf("search_%d", app.next_history_token)
-			app.next_history_token += 1
-			tdlib.send(app.td, tdlib.search_chat_messages(app.active_chat, query, token))
+		if !app.search.pending {
+			search_execute(app)
+			app.search.active = false
 		}
 		return true
 	}
@@ -206,17 +201,7 @@ build_search_bar :: proc(app: ^App) {
 	query_str := utf8.runes_to_string(app.search.query[:])
 	defer delete(query_str)
 
-	prompt: string
-	if app.search.pending {
-		prompt = fmt.tprintf("/ %s [searching...]", query_str)
-	} else if len(app.search.match_ids) > 0 {
-		prompt = fmt.tprintf("/ %s [%d/%d]", query_str, app.search.match_idx + 1, len(app.search.match_ids))
-	} else if len(query_str) > 0 {
-		prompt = fmt.tprintf("/ %s_", query_str)
-	} else {
-		prompt = "/ "
-	}
-
+	prompt := fmt.tprintf("/ %s_", query_str)
 	char_w := len(prompt) + 4
 	tui.begin_floating(&app.ui, "search_bar", .Center, char_w, 0, opts={
 		bg = app.theme.modal_bg,

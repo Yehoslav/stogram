@@ -202,6 +202,7 @@ main :: proc() {
 		delete(app.pending_history)
 		for token, _ in app.pending_single_replies do delete(token)
 		delete(app.pending_single_replies)
+		destroy_search(&app.search)
 		strings.builder_destroy(&app.status_buf)
 		strings.builder_destroy(&app.title_buf)
 		strings.builder_destroy(&app.auth.info_buf)
@@ -399,13 +400,30 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	   app.focus == .Messages && app.active_idx >= 0 &&
 	   !app.input_box.is_typing && !app.editor.waiting {
 		app.search.active = true
-		app.search.query = nil
+		clear(&app.search.query)
 		app.search.pending = false
 		app.search.total = 0
 		app.search.match_idx = 0
-		delete(app.search.match_ids)
+		clear(&app.search.match_ids)
 		app.search.chat_id = app.active_chat
 		return
+	}
+
+	if app.focus == .Messages && app.active_idx >= 0 &&
+	   !app.input_box.is_typing && !app.editor.waiting && !app.search.active {
+		if key == 'n' && len(app.search.match_ids) > 0 {
+			search_navigate(app, true)
+			return
+		}
+		if key == 'N' && len(app.search.match_ids) > 0 {
+			search_navigate(app, false)
+			return
+		}
+		if ni.modifiers - {.NUMLOCK} == {.CTRL} && (key == 's' || key == 'S') &&
+		   len(app.search.results) > 0 {
+			search_save_to_file(app)
+			return
+		}
 	}
 
 	if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
@@ -486,8 +504,11 @@ draw :: proc(app: ^App) {
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
-		if len(app.search.match_ids) > 0 && !app.search.active {
-			status := fmt.tprintf(" %d messages found", len(app.search.match_ids))
+		if len(app.search.match_ids) > 0 && !app.search.active &&
+		   app.active_chat == app.search.chat_id {
+			q := utf8.runes_to_string(app.search.query[:])
+			defer delete(q)
+			status := fmt.tprintf(" /%s  [%d/%d]", q, app.search.match_idx + 1, len(app.search.match_ids))
 			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.text_dim, {}, {})
 		} else {
 			tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})

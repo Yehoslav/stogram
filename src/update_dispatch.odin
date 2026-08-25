@@ -87,12 +87,12 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				delete(r.sender)
 				delete(r.content)
 			}
-			delete(app.search.results)
-			delete(app.search.match_ids)
+			clear(&app.search.results)
+			clear(&app.search.match_ids)
 			if msgs_arr, ok := tdlib.get_array(obj, "messages"); ok {
 				for msg_val in msgs_arr {
 					msg_obj, ok := msg_val.(json.Object)
-					if !ok {continue}
+					if !ok do continue
 					sr := SearchResult{
 						chat_id = app.active_chat,
 					}

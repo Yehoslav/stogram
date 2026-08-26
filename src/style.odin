@@ -117,7 +117,8 @@ auto_contrast_fg :: proc(bg: UI_Color) -> UI_Color {
 	if bg.mode == .Transparent || bg.mode == .Default {
 		return color_rgb(240, 240, 240)
 	}
-	luminance := 0.2126 * f32(bg.channels.r) + 0.7152 * f32(bg.channels.g) + 0.0722 * f32(bg.channels.b)
+	luminance :=
+		0.2126 * f32(bg.channels.r) + 0.7152 * f32(bg.channels.g) + 0.0722 * f32(bg.channels.b)
 	if luminance > 128 {
 		return color_rgb(20, 20, 20)
 	} else {

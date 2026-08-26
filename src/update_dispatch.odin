@@ -79,7 +79,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				app.search.active = false
 				code, _ := tdlib.get_error_code(obj)
 				message, _ := tdlib.get_error_message(obj)
-				push_notification(app, fmt.tprintf("Search failed (%d): %s", code, message))
+				push_notification(app, fmt.aprintf("Search failed (%d): %s", code, message))
 				return
 			}
 			app.search.total, _ = tdlib.get_int(obj, "total_count")
@@ -93,7 +93,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				for msg_val in msgs_arr {
 					msg_obj, ok := msg_val.(json.Object)
 					if !ok do continue
-					sr := SearchResult{
+					sr := SearchResult {
 						chat_id = app.active_chat,
 					}
 					sr.msg_id, _ = tdlib.get_int(msg_obj, "id")
@@ -127,7 +127,13 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			app.search.match_idx = 0
 			n := len(app.search.match_ids)
 			if n > 0 {
-				push_notification(app, fmt.tprintf("Found %d messages — n/N to navigate, Ctrl+S to save, Esc to dismiss", n))
+				push_notification(
+					app,
+					fmt.aprintf(
+						"Found %d messages — n/N to navigate, Ctrl+S to save, Esc to dismiss",
+						n,
+					),
+				)
 			} else {
 				push_notification(app, "No messages found")
 			}
@@ -139,7 +145,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		code, _ := tdlib.get_error_code(obj)
 		msg, msg_ok := tdlib.get_error_message(obj)
 		if msg_ok {
-			push_notification(app, fmt.tprintf("Error %d: %s", code, msg))
+			push_notification(app, fmt.aprintf("Error %d: %s", code, msg))
 			log.errorf("TDLib error %d: %s", code, msg)
 		}
 		return
@@ -234,7 +240,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			}
 		}
 		if error_msg != "" {
-			push_notification(app, fmt.tprintf("Send failed: %s", error_msg))
+			push_notification(app, fmt.aprintf("Send failed: %s", error_msg))
 		} else {
 			push_notification(app, "Failed to send message")
 		}

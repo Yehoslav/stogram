@@ -153,10 +153,20 @@ build_chat_search_bar :: proc(app: ^App) {
 	}
 
 	w := len(prompt) + 4
-	tui.begin_floating(&app.ui, "chat_search_bar", .Center, w, 0, opts={
-		bg = app.theme.modal_bg,
-		fg = app.theme.text_primary,
-		draw_border = true,
-	})
-	tui.text(&app.ui, "chat_search_input", tui.fixed_h(1), prompt, app.theme.text_primary, app.theme.modal_bg)
+	tui.begin_floating(
+		&app.ui,
+		"chat_search_bar",
+		.Center,
+		w,
+		0,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.text_primary, draw_border = true},
+	)
+	tui.text(
+		&app.ui,
+		"chat_search_input",
+		tui.fixed_h(1),
+		prompt,
+		app.theme.text_primary,
+		app.theme.modal_bg,
+	)
 }

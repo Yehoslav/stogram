@@ -5,8 +5,8 @@ import "core:os"
 import "core:strings"
 
 import nc "notcurses"
-import tui "tui_layout"
 import "tdlib"
+import tui "tui_layout"
 
 
 base_filename :: proc(path: string) -> string {
@@ -52,7 +52,7 @@ handle_editor_done :: proc(app: ^App) {
 	if !state.success {
 		push_notification(
 			app,
-			fmt.tprintf("'%s' failed (exit code %d)", app.editor.name, state.exit_code),
+			fmt.aprintf("'%s' failed (exit code %d)", app.editor.name, state.exit_code),
 		)
 		return
 	}
@@ -95,10 +95,10 @@ handle_editor_done :: proc(app: ^App) {
 				)
 			}
 		} else {
-			push_notification(app, fmt.tprintf("Editor returned empty message for %s", chat_name))
+			push_notification(app, fmt.aprintf("Editor returned empty message for %s", chat_name))
 		}
 	} else {
-		push_notification(app, fmt.tprintf("Failed to read editor output for %s", chat_name))
+		push_notification(app, fmt.aprintf("Failed to read editor output for %s", chat_name))
 	}
 }
 
@@ -123,7 +123,7 @@ launch_editor :: proc(app: ^App) {
 		os.Process_Desc{command = {term, "-e", editor_cmd, app.editor.path}},
 	)
 	if err != nil {
-		push_notification(app, fmt.tprintf("Failed to launch editor: %s", os.error_string(err)))
+		push_notification(app, fmt.aprintf("Failed to launch editor: %s", os.error_string(err)))
 		_ = os.remove(app.editor.path)
 		app.editor.path = ""
 		return
@@ -139,7 +139,10 @@ launch_editor :: proc(app: ^App) {
 	app.editor.waiting = true
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
-	update_sb(&app.status_buf, "Editing message for %s in %s (%s)...", chat_name, editor_cmd, term)
+	push_notification(
+		app,
+		fmt.aprintf("Editing message for %s in %s (%s)...", chat_name, editor_cmd, term),
+	)
 }
 
 // ── File attachment picker ──
@@ -149,9 +152,9 @@ launch_editor :: proc(app: ^App) {
 
 Attach :: struct {
 	using subprocess: Subprocess,
-	direct:    bool,            // true = send immediately, false = stage for caption
-	path:      string,          // chooser output temp file
-	files:     [dynamic]string,
+	direct:           bool, // true = send immediately, false = stage for caption
+	path:             string, // chooser output temp file
+	files:            [dynamic]string,
 }
 
 clear_attachments :: proc(app: ^App) {
@@ -173,10 +176,10 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 		prog: string,
 		flag: string,
 	}
-	candidates := []Candidate{
-		{"yazi",   "--chooser-file"},
+	candidates := []Candidate {
+		{"yazi", "--chooser-file"},
+		{"lf", "-selection-path"},
 		{"ranger", "--choosefiles"},
-		{"lf",     "-selection-path"},
 	}
 
 	p: os.Process
@@ -204,9 +207,12 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 	app.attach.direct = direct
 	app.attach.waiting = true
 	if !direct {
-		update_sb(&app.status_buf, "Selecting files with %s — typing continues...", picker_name)
+		push_notification(
+			app,
+			fmt.aprintf("Selecting files with %s — typing continues...", picker_name),
+		)
 	} else {
-		update_sb(&app.status_buf, "Selecting files with %s to send...", picker_name)
+		push_notification(app, fmt.aprintf("Selecting files with %s to send...", picker_name))
 	}
 }
 
@@ -255,13 +261,13 @@ handle_attach_done :: proc(app: ^App) {
 			req := tdlib.send_message_document(app.attach.chat_id, f, "")
 			tdlib.send(app.td, req)
 		}
-		push_notification(app, fmt.tprintf("Sent %d file(s)", len(paths)))
+		push_notification(app, fmt.aprintf("Sent %d file(s)", len(paths)))
 	} else {
 		clear_attachments(app)
 		for f in paths {
 			append(&app.attach.files, strings.clone(f))
 		}
-		push_notification(app, fmt.tprintf("Attached %d file(s)", len(paths)))
+		push_notification(app, fmt.aprintf("Attached %d file(s)", len(paths)))
 	}
 }
 
@@ -271,12 +277,18 @@ send_attachments :: proc(app: ^App, chat_id: i64, caption: string, reply_to_msg_
 		cap := ""
 		if i == 0 do cap = caption
 		if reply_to_msg_id != 0 {
-			tdlib.send(app.td, tdlib.send_message_document_with_reply(chat_id, f, cap, reply_to_msg_id))
+			tdlib.send(
+				app.td,
+				tdlib.send_message_document_with_reply(chat_id, f, cap, reply_to_msg_id),
+			)
 		} else {
 			tdlib.send(app.td, tdlib.send_message_document(chat_id, f, cap))
 		}
 	}
-	push_notification(app, fmt.tprintf("Sending %d file(s)%s", n, caption != "" ? " with caption" : ""))
+	push_notification(
+		app,
+		fmt.aprintf("Sending %d file(s)%s", n, caption != "" ? " with caption" : ""),
+	)
 	clear_attachments(app)
 }
 
@@ -307,7 +319,7 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 	append(&args, msg.file_local_path)
 	p, err := os.process_start(os.Process_Desc{command = args[:]})
 	if err != nil {
-		push_notification(app, fmt.tprintf("Failed to open media: %s", os.error_string(err)))
+		push_notification(app, fmt.aprintf("Failed to open media: %s", os.error_string(err)))
 	} else {
 		track_subprocess(app, p, fmt.tprintf("%s %s", args[0], base_filename(msg.file_local_path)))
 	}
@@ -341,13 +353,21 @@ kill_subprocess :: proc(app: ^App, idx: int) {
 	if idx < 0 || idx >= len(app.subprocesses) {return}
 	e := &app.subprocesses[idx]
 	_ = os.process_kill(e.process)
-	push_notification(app, fmt.tprintf("Killed %s", e.label))
+	push_notification(app, fmt.aprintf("Killed %s", e.label))
 }
 
 handle_procs_panel_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
 	p := &app.procs_panel
-	if !p.open {return false}
+	if !p.open do return false
 	key := ni.id
+
+	if ni.modifiers - {.NUMLOCK} == {.SHIFT} {
+		if key == 'P' do p.open = false
+		return true
+	}
+
+	if ni.modifiers - {.NUMLOCK} != {} do return false
+
 	switch key {
 	case 'j', nc.NCKEY_DOWN:
 		if len(app.subprocesses) > 0 {
@@ -355,9 +375,9 @@ handle_procs_panel_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
 		}
 	case 'k', nc.NCKEY_UP:
 		if p.sel > 0 do p.sel -= 1
-	case 'x', 'd', nc.NCKEY_ENTER, 10, 13:
+	case 'x', 'd':
 		kill_subprocess(app, p.sel)
-	case 'q', 27, 'P':
+	case nc.NCKEY_ESC:
 		p.open = false
 	}
 	return true
@@ -365,27 +385,37 @@ handle_procs_panel_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
 
 build_procs_panel :: proc(app: ^App) {
 	p := &app.procs_panel
-	if !p.open {return}
+	if !p.open do return
 
 	n := len(app.subprocesses)
 	p.sel = clamp(p.sel, 0, max(n - 1, 0))
 
 	w := 46
-	tui.begin_floating(&app.ui, "procs_panel", .Center, w, 0, opts={
-		bg = app.theme.modal_bg,
-		fg = app.theme.text_primary,
-		draw_border = true,
-	})
+	tui.begin_floating(
+		&app.ui,
+		"procs_panel",
+		.Center,
+		w,
+		0,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.text_primary, draw_border = true},
+	)
 	tui.text(
 		&app.ui,
 		"p_hdr",
 		tui.fixed_h(1),
-		" subprocesses — x/Enter kill, q/Esc close",
+		" subprocesses — x/d kill, Esc/P close",
 		app.theme.accent,
 		app.theme.modal_bg,
 	)
 	if n == 0 {
-		tui.text(&app.ui, "p_empty", tui.fixed_h(1), " none running", app.theme.text_dim, app.theme.modal_bg)
+		tui.text(
+			&app.ui,
+			"p_empty",
+			tui.fixed_h(1),
+			" none running",
+			app.theme.text_dim,
+			app.theme.modal_bg,
+		)
 	}
 	for i in 0 ..< n {
 		e := &app.subprocesses[i]
@@ -393,6 +423,13 @@ build_procs_panel :: proc(app: ^App) {
 		marker := i == p.sel ? '>' : ' '
 		label := grapheme_truncate(e.label, w - 20)
 		row := fmt.tprintf("%c %2d  %-16s pid %d", marker, i + 1, label, e.process.pid)
-		tui.text(&app.ui, fmt.tprintf("p_%d", i), tui.fixed_h(1), row, app.theme.text_primary, row_bg)
+		tui.text(
+			&app.ui,
+			fmt.tprintf("p_%d", i),
+			tui.fixed_h(1),
+			row,
+			app.theme.text_primary,
+			row_bg,
+		)
 	}
 }

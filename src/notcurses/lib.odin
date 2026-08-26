@@ -131,7 +131,7 @@ visual_from_file :: proc(file: string) -> (^Ncvisual, bool) {
 }
 
 visual_from_rgba :: proc(data: ^u32, rows, rowstride, cols: int) -> ^Ncvisual {
-	return _visual_from_rgba(cast(rawptr) data, c.int(rows), c.int(rowstride), c.int(cols))
+	return _visual_from_rgba(cast(rawptr)data, c.int(rows), c.int(rowstride), c.int(cols))
 }
 
 visual_decode :: proc(ncv: ^Ncvisual) -> bool {

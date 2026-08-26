@@ -22,7 +22,6 @@ preview_chat :: proc(app: ^App, idx: int) {
 	app.active_chat = app.chats[idx].id
 
 	ci := &app.chats[idx]
-	update_sb(&app.status_buf, "Chat: %s", ci.title)
 	if ci.loaded do return
 
 	tdlib.send(app.td, tdlib.get_chat(ci.id))
@@ -30,8 +29,13 @@ preview_chat :: proc(app: ^App, idx: int) {
 	// Otherwise load the newest messages (initial open).
 	if ci.msg_cursor_id != 0 {
 		send_history_request(
-			app, ci.id, 50, ci.msg_cursor_id, -25,
-			.AroundReply, target_id = ci.msg_cursor_id,
+			app,
+			ci.id,
+			50,
+			ci.msg_cursor_id,
+			-25,
+			.AroundReply,
+			target_id = ci.msg_cursor_id,
 		)
 	} else {
 		send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
@@ -61,7 +65,6 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 				preview_chat(app, app.chat_sel)
 			}
 			tdlib.send(app.td, tdlib.open_chat(sel.id))
-			update_sb(&app.status_buf, "Chat: %s", sel.title)
 			app.focus = .Messages
 		}
 		return true
@@ -73,7 +76,13 @@ update_chat_list :: proc(app: ^App, key: rune) -> bool {
 // (single-pass, no begin_scroll re-entry).
 chat_list_content :: proc(app: ^App, chats_h: int) {
 	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
-	if tui.begin_box(&app.ui, "chats", .Vertical, tui.fixed_w(25), opts={scroll={vertical=true}, border_right=true, border_right_fg=border_col}) {
+	if tui.begin_box(
+		&app.ui,
+		"chats",
+		.Vertical,
+		tui.fixed_w(25),
+		opts = {scroll = {vertical = true}, border_right = true, border_right_fg = border_col},
+	) {
 		id := tui.path_to_id(&app.ui, {"body", "chats"})
 
 		chats := app.chats

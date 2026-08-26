@@ -31,7 +31,7 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 		return true
 	}
 	if app.modal.type == .Delete && key == 't' {
-		app.modal.revoke = !app.modal.revoke; 
+		app.modal.revoke = !app.modal.revoke
 		return true
 	}
 	if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
@@ -41,7 +41,11 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 				slice.sort(app.modal.msg_ids[:])
 				tdlib.send(
 					app.td,
-					tdlib.delete_messages(app.modal.chat_id, app.modal.msg_ids[:], app.modal.revoke),
+					tdlib.delete_messages(
+						app.modal.chat_id,
+						app.modal.msg_ids[:],
+						app.modal.revoke,
+					),
 				)
 				n := len(app.modal.msg_ids)
 				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
@@ -62,7 +66,7 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 				}
 				delete(app.modal.msg_ids)
 				app.modal.msg_ids = nil
-				push_notification(app, fmt.tprintf("Deleted %d message(s)", n))
+				push_notification(app, fmt.aprintf("Deleted %d message(s)", n))
 			} else {
 				// Single-message fallback.
 				tdlib.send(
@@ -113,8 +117,8 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 build_modal :: proc(app: ^App) {
 	if !app.modal.active {return}
 
-	lines: []struct{
-		text: string,
+	lines: []struct {
+		text:  string,
 		color: UI_Color,
 	}
 	switch app.modal.type {
@@ -125,17 +129,17 @@ build_modal :: proc(app: ^App) {
 		check := app.modal.revoke ? "✓" : " "
 		option := fmt.tprintf("[%s] Delete for everyone", check)
 		lines = {
-			{text=title_text, color=app.theme.modal_title},
-			{text=""},
-			{text=option, color=app.theme.modal_option},
-			{text=""},
-			{text="y=yes  n=no  t=toggle", color=app.theme.modal_hint},
+			{text = title_text, color = app.theme.modal_title},
+			{text = ""},
+			{text = option, color = app.theme.modal_option},
+			{text = ""},
+			{text = "y=yes  n=no  t=toggle", color = app.theme.modal_hint},
 		}
 	case .Download:
 		lines = {
-			{text="Download this file?", color=app.theme.modal_title},
-			{text=""},
-			{text="y=yes  n=no", color=app.theme.modal_hint}
+			{text = "Download this file?", color = app.theme.modal_title},
+			{text = ""},
+			{text = "y=yes  n=no", color = app.theme.modal_hint},
 		}
 	}
 
@@ -145,7 +149,14 @@ build_modal :: proc(app: ^App) {
 	}
 	w += 4
 
-	tui.begin_floating(&app.ui, "modal", .Center, w, 0, opts={bg=app.theme.modal_bg, fg=app.theme.modal_title, draw_border=true})
+	tui.begin_floating(
+		&app.ui,
+		"modal",
+		.Center,
+		w,
+		0,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.modal_title, draw_border = true},
+	)
 
 	for line, i in lines {
 		seed := fmt.tprintf("m_%d", i)

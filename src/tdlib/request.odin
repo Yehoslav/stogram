@@ -238,35 +238,35 @@ InputFileLocal :: struct {
 
 // inputDocument wraps the InputFile being uploaded; thumbnail omitted (null).
 InputDocument :: struct {
-	type_:                          string         `json:"@type"`,
+	type_:                          string `json:"@type"`,
 	document:                       InputFileLocal `json:"document"`,
-	disable_content_type_detection: bool           `json:"disable_content_type_detection"`,
+	disable_content_type_detection: bool `json:"disable_content_type_detection"`,
 }
 
 // caption is omitted from JSON when text is empty, producing null per the spec.
 InputMessageDocument :: struct {
-	type_:    string        `json:"@type"`,
+	type_:    string `json:"@type"`,
 	document: InputDocument `json:"document"`,
 	caption:  FormattedText `json:"caption"`,
 }
 
 SendMessageDocument :: struct {
-	type_:                 string               `json:"@type"`,
-	extra:                 string               `json:"@extra"`,
-	chat_id:               i64                  `json:"chat_id"`,
+	type_:                 string `json:"@type"`,
+	extra:                 string `json:"@extra"`,
+	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageDocument `json:"input_message_content"`,
 }
 
 send_message_document :: proc(chat_id: i64, path: string, caption: string) -> SendMessageDocument {
 	return SendMessageDocument {
-		type_   = "sendMessage",
-		extra   = "",
+		type_ = "sendMessage",
+		extra = "",
 		chat_id = chat_id,
 		input_message_content = InputMessageDocument {
-			type_    = "inputMessageDocument",
+			type_ = "inputMessageDocument",
 			document = InputDocument {
-				type_                          = "inputDocument",
-				document                       = InputFileLocal{type_ = "inputFileLocal", path = path},
+				type_ = "inputDocument",
+				document = InputFileLocal{type_ = "inputFileLocal", path = path},
 				disable_content_type_detection = false,
 			},
 			caption = FormattedText{type_ = "formattedText", text = caption},
@@ -275,11 +275,11 @@ send_message_document :: proc(chat_id: i64, path: string, caption: string) -> Se
 }
 
 SendMessageDocumentWithReply :: struct {
-	type_:                 string                `json:"@type"`,
-	extra:                 string                `json:"@extra"`,
-	chat_id:               i64                   `json:"chat_id"`,
-	input_message_content: InputMessageDocument  `json:"input_message_content"`,
-	reply_to:              InputMessageReplyTo   `json:"reply_to"`,
+	type_:                 string `json:"@type"`,
+	extra:                 string `json:"@extra"`,
+	chat_id:               i64 `json:"chat_id"`,
+	input_message_content: InputMessageDocument `json:"input_message_content"`,
+	reply_to:              InputMessageReplyTo `json:"reply_to"`,
 }
 
 send_message_document_with_reply :: proc(
@@ -289,20 +289,20 @@ send_message_document_with_reply :: proc(
 	reply_to_msg_id: i64,
 ) -> SendMessageDocumentWithReply {
 	return SendMessageDocumentWithReply {
-		type_   = "sendMessage",
-		extra   = "",
+		type_ = "sendMessage",
+		extra = "",
 		chat_id = chat_id,
 		input_message_content = InputMessageDocument {
-			type_    = "inputMessageDocument",
+			type_ = "inputMessageDocument",
 			document = InputDocument {
-				type_                          = "inputDocument",
-				document                       = InputFileLocal{type_ = "inputFileLocal", path = path},
+				type_ = "inputDocument",
+				document = InputFileLocal{type_ = "inputFileLocal", path = path},
 				disable_content_type_detection = false,
 			},
 			caption = FormattedText{type_ = "formattedText", text = caption},
 		},
 		reply_to = InputMessageReplyTo {
-			type_      = "inputMessageReplyToMessage",
+			type_ = "inputMessageReplyToMessage",
 			message_id = reply_to_msg_id,
 		},
 	}
@@ -401,22 +401,22 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 ForwardMessages :: struct {
 	type_:        string `json:"@type"`,
 	extra:        string `json:"@extra"`,
-	chat_id:      i64    `json:"chat_id"`,
-	from_chat_id: i64    `json:"from_chat_id"`,
-	message_ids:  []i64  `json:"message_ids"`,
-	send_copy:    bool   `json:"send_copy"`,
+	chat_id:      i64 `json:"chat_id"`,
+	from_chat_id: i64 `json:"from_chat_id"`,
+	message_ids:  []i64 `json:"message_ids"`,
+	send_copy:    bool `json:"send_copy"`,
 }
 
 forward_messages :: proc(chat_id: i64, from_chat_id: i64, ids: []i64) -> ForwardMessages {
 	cloned := make([]i64, len(ids), context.temp_allocator)
 	copy(cloned, ids)
 	return ForwardMessages {
-		type_        = "forwardMessages",
-		extra        = "",
-		chat_id      = chat_id,
+		type_ = "forwardMessages",
+		extra = "",
+		chat_id = chat_id,
 		from_chat_id = from_chat_id,
-		message_ids  = cloned,
-		send_copy    = false,
+		message_ids = cloned,
+		send_copy = false,
 	}
 }
 
@@ -441,25 +441,25 @@ SearchMessagesFilterEmpty :: struct {
 }
 
 SearchChatMessages :: struct {
-	type_:           string                    `json:"@type"`,
-	extra:           string                    `json:"@extra"`,
-	chat_id:         i64                       `json:"chat_id"`,
-	query:           string                    `json:"query"`,
-	from_message_id: i64                       `json:"from_message_id"`,
-	offset:          i32                       `json:"offset"`,
-	limit:           i32                       `json:"limit"`,
+	type_:           string `json:"@type"`,
+	extra:           string `json:"@extra"`,
+	chat_id:         i64 `json:"chat_id"`,
+	query:           string `json:"query"`,
+	from_message_id: i64 `json:"from_message_id"`,
+	offset:          i32 `json:"offset"`,
+	limit:           i32 `json:"limit"`,
 	filter:          SearchMessagesFilterEmpty `json:"filter"`,
 }
 
 search_chat_messages :: proc(chat_id: i64, query: string, extra: string) -> SearchChatMessages {
 	return SearchChatMessages {
-		type_           = "searchChatMessages",
-		extra           = extra,
-		chat_id         = chat_id,
-		query           = query,
+		type_ = "searchChatMessages",
+		extra = extra,
+		chat_id = chat_id,
+		query = query,
 		from_message_id = 0,
-		offset          = 0,
-		limit           = 100,
-		filter          = SearchMessagesFilterEmpty{type_ = "searchMessagesFilterEmpty"},
+		offset = 0,
+		limit = 100,
+		filter = SearchMessagesFilterEmpty{type_ = "searchMessagesFilterEmpty"},
 	}
 }

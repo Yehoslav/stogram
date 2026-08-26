@@ -152,8 +152,8 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 	child := nc.plane_create(
 		pl,
 		&nc.NcplaneOptions {
-			y    = c.int(vis.y),
-			x    = c.int(vis.x),
+			y = c.int(vis.y),
+			x = c.int(vis.x),
 			rows = c.uint(vis.h),
 			cols = c.uint(vis.w),
 		},
@@ -193,8 +193,8 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 					vis_h := vis.h
 					begy_px := vis_top * pixy / full_h
 					endy_px := (vis_top + vis_h) * pixy / full_h
-					if begy_px < 0 { begy_px = 0 }
-					if endy_px > pixy { endy_px = pixy }
+					if begy_px < 0 {begy_px = 0}
+					if endy_px > pixy {endy_px = pixy}
 					if endy_px > begy_px {
 						crop_h := endy_px - begy_px
 						dst := make([]u32, pixx * crop_h, context.temp_allocator)
@@ -254,7 +254,8 @@ truncate_to_width :: proc(s: string, max_w: int) -> string {
 		g := graphemes[i]
 		if vis + g.width > max_w {break}
 		vis += g.width
-		gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < len(graphemes) else (len(s) - g.byte_index)
+		gb :=
+			(graphemes[i + 1].byte_index - g.byte_index) if i + 1 < len(graphemes) else (len(s) - g.byte_index)
 		byte_pos += gb
 	}
 	return s[:byte_pos]

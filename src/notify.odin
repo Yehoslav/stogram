@@ -24,7 +24,9 @@ build_notifications :: proc(app: ^App, cols: int) {
 	to := 0
 	for i in 0 ..< len(app.notifications) {
 		if time.since(app.notifications[i].time) < NOTIFY_DURATION {
-			if to != i {app.notifications[to] = app.notifications[i]}
+			if to != i {
+				app.notifications[to] = app.notifications[i]
+			}
 			to += 1
 		} else {
 			delete(app.notifications[i].text)

@@ -51,7 +51,7 @@ input_box_clear :: proc(box: ^InputBox) {
 	box.scroll_offset = 0
 }
 
-input_box_text :: proc(box: ^InputBox, allocator:=context.allocator) -> string {
+input_box_text :: proc(box: ^InputBox, allocator := context.allocator) -> string {
 	return utf8.runes_to_string(box.text[:], allocator)
 }
 
@@ -211,7 +211,11 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 	str := utf8.runes_to_string(text)
 	defer delete(str)
 
-	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(str, true, context.temp_allocator)
+	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(
+		str,
+		true,
+		context.temp_allocator,
+	)
 	ng := len(graphemes)
 
 	para_start := 0
@@ -339,13 +343,14 @@ input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: in
 		g := graphemes[i]
 		if vis + g.width > col {break}
 		vis += g.width
-		rc := (graphemes[i + 1].rune_index - g.rune_index) if i + 1 < ng else (total_runes - g.rune_index)
+		rc :=
+			(graphemes[i + 1].rune_index - g.rune_index) if i + 1 < ng else (total_runes - g.rune_index)
 		rune_offset += rc
 	}
 
 	result := line.start + rune_offset
 	if result < line.start {result = line.start}
-	if result > line.end   {result = line.end}
+	if result > line.end {result = line.end}
 	return result
 }
 

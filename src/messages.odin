@@ -82,6 +82,21 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'I':
 		app.show_chat_info = !app.show_chat_info
 		return true
+	case 'F':
+		if ci.autoscroll {
+			ci.autoscroll = false
+			if count(&ci.messages) > 0 {
+				ci.msg_cursor_id = front(&ci.messages).id
+				ci.recentre = true
+			}
+			push_notification(app, "Auto-scroll off")
+		} else {
+			ci.autoscroll = true
+			ci.msg_cursor_id = 0
+			ci.msg_scroll = 0
+			push_notification(app, "Auto-scroll on — F to stop")
+		}
+		return true
 	case 'm':
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
@@ -123,7 +138,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 					}
 				}
 			}
-			push_notification(app, fmt.tprintf("Yanked %d messages — p pastes (forwards)", n))
+			push_notification(app, fmt.aprintf("Yanked %d messages — p pastes (forwards)", n))
 		} else {
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx < count(&ci.messages) {
@@ -132,9 +147,11 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 				if len(msg.content) > 0 {
 					r, w, err := os.pipe()
 					if err == nil {
-					_, _ = os.write(w, transmute([]byte)msg.content)
-					os.close(w)
-						p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
+						_, _ = os.write(w, transmute([]byte)msg.content)
+						os.close(w)
+						p, p_err := os.process_start(
+							os.Process_Desc{command = {"wl-copy"}, stdin = r},
+						)
 						os.close(r)
 						if p_err == nil {
 							track_subprocess(app, p, "wl-copy")
@@ -156,7 +173,10 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			app.td,
 			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_ids[:]),
 		)
-		push_notification(app, fmt.tprintf("Forwarding %d message(s) to %s", len(app.yank_msg_ids), ci.title))
+		push_notification(
+			app,
+			fmt.aprintf("Forwarding %d message(s) to %s", len(app.yank_msg_ids), ci.title),
+		)
 		return true
 	case 'x':
 		cursor_idx := get_cursor_idx(ci)
@@ -191,14 +211,7 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 			if cursor_idx + 1 == count(&ci.messages) - 1 &&
 			   !ci.top_loaded &&
 			   !history_request_pending(app, ci.id, .Older) {
-				send_history_request(
-					app,
-					ci.id,
-					50,
-					back(&ci.messages).id,
-					0,
-					.Older,
-				)
+				send_history_request(app, ci.id, 50, back(&ci.messages).id, 0, .Older)
 			}
 		}
 		return true
@@ -268,30 +281,55 @@ build_messages_and_input :: proc(app: ^App) {
 	ci_seed := fmt.tprintf("ci_%d", ci.id)
 	if tui.begin_box(&app.ui, ci_seed, .Vertical, tui.fill()) {
 		if app.active_idx < 0 {
-			if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={
-				scroll={vertical=true, align=.Bottom},
-				text="Select a chat",
-				text_align=.Center,
-				text_valign=.Middle,
-				text_style={}
-			}) { }
+			if tui.begin_box(
+				&app.ui,
+				"msg_content",
+				.Vertical,
+				tui.fill(),
+				opts = {
+					scroll = {vertical = true, align = .Bottom},
+					text = "Select a chat",
+					text_align = .Center,
+					text_valign = .Middle,
+					text_style = {},
+				},
+			) {}
 			return
 		}
 
-		if tui.begin_box(&app.ui, "msg_content", .Vertical, tui.fill(), opts={scroll={vertical=true, align=.Bottom}}) {
+		if tui.begin_box(
+			&app.ui,
+			"msg_content",
+			.Vertical,
+			tui.fill(),
+			opts = {scroll = {vertical = true, align = .Bottom}},
+		) {
 			app.msg_content_id = tui.current_id(&app.ui)
 			ci := &app.chats[app.active_idx]
 			if count(&ci.messages) == 0 {
-				tui.text(&app.ui, "no_msg", tui.fill(), "No messages", app.theme.accent, app.theme.input_bg)
+				tui.text(
+					&app.ui,
+					"no_msg",
+					tui.fill(),
+					"No messages",
+					app.theme.accent,
+					app.theme.input_bg,
+				)
 			} else {
 				chat_w := 25
-				if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+				if chats_r, ok := tui.query_rect(
+					&app.ui,
+					tui.path_to_id(&app.ui, {"body", "chats"}),
+				); ok {
 					chat_w = chats_r.w
 				}
 				chat_info_w := 0
 				if app.show_chat_info {
 					chat_info_w = 30
-					if ci_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chat_info"})); ok {
+					if ci_r, ok := tui.query_rect(
+						&app.ui,
+						tui.path_to_id(&app.ui, {"body", "chat_info"}),
+					); ok {
 						chat_info_w = ci_r.w
 					}
 				}
@@ -305,69 +343,153 @@ build_messages_and_input :: proc(app: ^App) {
 			if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
 				// Context bar (reply or edit)
 				if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
-					if tui.begin_box(&app.ui, "input_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
+					if tui.begin_box(
+						&app.ui,
+						"input_ctx",
+						.Horizontal,
+						tui.fixed_h(1),
+						opts = {fg = app.theme.accent, bg = app.theme.input_bg},
+					) {
 						if app.input_box.editing_msg_id != 0 {
-							tui.text(&app.ui, "ctx", tui.fill(), "─ Editing message...", app.theme.accent, app.theme.input_bg)
+							tui.text(
+								&app.ui,
+								"ctx",
+								tui.fill(),
+								"─ Editing message...",
+								app.theme.accent,
+								app.theme.input_bg,
+							)
 						} else if app.input_box.reply_target.msg_id != 0 {
 							chat_w := 25
-							if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+							if chats_r, ok := tui.query_rect(
+								&app.ui,
+								tui.path_to_id(&app.ui, {"body", "chats"}),
+							); ok {
 								chat_w = chats_r.w
 							}
 							avail_w := max(app.cached_root_width - chat_w, 40)
 							max_vis_w := max(avail_w - 8, 1)
-							snippet := grapheme_truncate(app.input_box.reply_target.snippet, max_vis_w)
-							reply_line := fmt.tprintf("─  ↳%s: %s", app.input_box.reply_target.sender, snippet)
-							tui.text(&app.ui, "ctx", tui.fill(), reply_line, app.theme.accent, app.theme.input_bg)
+							snippet := grapheme_truncate(
+								app.input_box.reply_target.snippet,
+								max_vis_w,
+							)
+							reply_line := fmt.tprintf(
+								"─  ↳%s: %s",
+								app.input_box.reply_target.sender,
+								snippet,
+							)
+							tui.text(
+								&app.ui,
+								"ctx",
+								tui.fill(),
+								reply_line,
+								app.theme.accent,
+								app.theme.input_bg,
+							)
 						}
 					}
 				}
 				// Attachment indicator bar
 				if len(app.attach.files) > 0 {
-					if tui.begin_box(&app.ui, "attach_ctx", .Horizontal, tui.fixed_h(1), opts={fg=app.theme.accent, bg=app.theme.input_bg}) {
-						joined := make([dynamic]string, 0, len(app.attach.files), context.temp_allocator)
+					if tui.begin_box(
+						&app.ui,
+						"attach_ctx",
+						.Horizontal,
+						tui.fixed_h(1),
+						opts = {fg = app.theme.accent, bg = app.theme.input_bg},
+					) {
+						joined := make(
+							[dynamic]string,
+							0,
+							len(app.attach.files),
+							context.temp_allocator,
+						)
 						for f in app.attach.files {
 							append(&joined, base_filename(f))
 						}
 						names := strings.join(joined[:], ", ", context.temp_allocator)
 						snippet := grapheme_truncate(names, max(app.cached_root_width - 40, 10))
-						line := fmt.tprintf("─ 📎 %d attached: %s", len(app.attach.files), snippet)
-						tui.text(&app.ui, "attach", tui.fill(), line, app.theme.accent, app.theme.input_bg)
+						line := fmt.tprintf(
+							"─ 📎 %d attached: %s",
+							len(app.attach.files),
+							snippet,
+						)
+						tui.text(
+							&app.ui,
+							"attach",
+							tui.fill(),
+							line,
+							app.theme.accent,
+							app.theme.input_bg,
+						)
 					}
 				}
 				// Input text — scroll container sized by its wrapped lines
-				if tui.begin_box(&app.ui, "input_text", .Vertical, tui.fit_text(MAX_INPUT_VISIBLE_LINES), opts={scroll={vertical=true}}) {
+				if tui.begin_box(
+					&app.ui,
+					"input_text",
+					.Vertical,
+					tui.fit_text(MAX_INPUT_VISIBLE_LINES),
+					opts = {scroll = {vertical = true}},
+				) {
 					input_text_id := tui.current_id(&app.ui)
 					// Compute scroll offset from estimated width
 					chat_w := 25
-					if chats_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chats"})); ok {
+					if chats_r, ok := tui.query_rect(
+						&app.ui,
+						tui.path_to_id(&app.ui, {"body", "chats"}),
+					); ok {
 						chat_w = chats_r.w
 					}
 					chat_info_w := 0
 					if app.show_chat_info {
 						chat_info_w = 30
-						if ci_r, ok := tui.query_rect(&app.ui, tui.path_to_id(&app.ui, {"body", "chat_info"})); ok {
+						if ci_r, ok := tui.query_rect(
+							&app.ui,
+							tui.path_to_id(&app.ui, {"body", "chat_info"}),
+						); ok {
 							chat_info_w = ci_r.w
 						}
 					}
-					input_line_w := max(app.cached_root_width - chat_w - chat_info_w - INPUT_PREFIX_WIDTH, 1)
+					input_line_w := max(
+						app.cached_root_width - chat_w - chat_info_w - INPUT_PREFIX_WIDTH,
+						1,
+					)
 					lines := input_wrap(app.input_box.text[:], input_line_w)
 					max_scroll := max(len(lines) - MAX_INPUT_VISIBLE_LINES, 0)
 					delete(lines)
-					if app.input_box.scroll_offset > max_scroll {app.input_box.scroll_offset = max_scroll}
+					if app.input_box.scroll_offset >
+					   max_scroll {app.input_box.scroll_offset = max_scroll}
 					if app.input_box.scroll_offset < 0 {app.input_box.scroll_offset = 0}
 					input_box_ensure_cursor_visible(&app.input_box, input_line_w)
 					tui.set_scroll(&app.ui, input_text_id, app.input_box.scroll_offset)
 
 					// Input primitive
-					full_text := utf8.runes_to_string(app.input_box.text[:], context.temp_allocator)
+					full_text := utf8.runes_to_string(
+						app.input_box.text[:],
+						context.temp_allocator,
+					)
 					cursor_byte := 0
 					if app.input_box.cursor_pos > 0 {
-						cursor_str := utf8.runes_to_string(app.input_box.text[:app.input_box.cursor_pos], context.temp_allocator)
+						cursor_str := utf8.runes_to_string(
+							app.input_box.text[:app.input_box.cursor_pos],
+							context.temp_allocator,
+						)
 						cursor_byte = len(cursor_str)
 					}
-					tui.input(&app.ui, "editor", tui.elastic(), full_text, cursor_byte,
-						{fg=app.theme.input_fg, bg=app.theme.input_bg,
-						cursor_fg=app.theme.input_bg, cursor_bg=app.theme.accent})
+					tui.input(
+						&app.ui,
+						"editor",
+						tui.elastic(),
+						full_text,
+						cursor_byte,
+						{
+							fg = app.theme.input_fg,
+							bg = app.theme.input_bg,
+							cursor_fg = app.theme.input_bg,
+							cursor_bg = app.theme.accent,
+						},
+					)
 				}
 			}
 		}
@@ -389,7 +511,7 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 
 	MAX_WIN_MSGS :: 300
 	from := (n - 1)
-	to   := (0)
+	to := (0)
 
 	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
 
@@ -402,7 +524,10 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	// On mutation frames (history load, eviction) the cached rects are stale —
 	// keep the previous offset verbatim and let scroll anchoring in
 	// sync_msg_scroll hold the view steady instead.
-	if !mutated {
+	if ci.autoscroll {
+		ci.msg_scroll = 0
+		ci.msg_cursor_id = 0
+	} else if !mutated {
 		if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
 			if R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id); ok_r {
 				content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
@@ -412,7 +537,13 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 				} else if R.h >= C.h {
 					ci.msg_scroll = max(content_y, 0)
 				} else {
-					ci.msg_scroll = tui.scroll_ensure_visible(ci.msg_scroll, content_y, R.h, C.h, 0)
+					ci.msg_scroll = tui.scroll_ensure_visible(
+						ci.msg_scroll,
+						content_y,
+						R.h,
+						C.h,
+						0,
+					)
 				}
 			} else {
 				ci.recentre = false
@@ -470,7 +601,8 @@ sync_msg_scroll :: proc(app: ^App) {
 	if app.scroll_anchor_id != 0 {
 		anchor_seed := fmt.tprintf("box_%d", app.scroll_anchor_id)
 		app.scroll_anchor_id = 0
-		if Ra, ok_a := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, anchor_seed)); ok_a {
+		if Ra, ok_a := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, anchor_seed));
+		   ok_a {
 			fresh_rel := Ra.y - C.y
 			tui.set_scroll(&app.ui, app.msg_content_id, O + fresh_rel - app.scroll_anchor_rel)
 			tui.solve(&app.ui)
@@ -502,16 +634,23 @@ sync_msg_scroll :: proc(app: ^App) {
 	ci.msg_scroll_base = B
 }
 
-build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sticker_clip: tui.Rect, content_w: int) {
+build_message :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	midx: int,
+	is_cursor: bool,
+	sticker_clip: tui.Rect,
+	content_w: int,
+) {
 	n := count(&ci.messages)
 	msg := get(&ci.messages, midx)
 
-	is_first  := msg.forwarded || midx + 1 >= n || !same_group(msg, get(&ci.messages, midx + 1))
-	is_last   := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
-	is_reply  := msg.reply_to_msg_id != 0
+	is_first := msg.forwarded || midx + 1 >= n || !same_group(msg, get(&ci.messages, midx + 1))
+	is_last := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
+	is_reply := msg.reply_to_msg_id != 0
 
 	bg: UI_Color
-	if is_cursor {
+	if !ci.autoscroll && is_cursor {
 		bg = app.theme.cursor_bg
 	} else if _, marked := ci.marked[msg.id]; marked {
 		bg = app.theme.selection_bg
@@ -608,8 +747,7 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 
 	txt := msg.content != "" ? msg.content : "[non-text message]"
 	if msg.media_type != .Text && msg.media_type != .Other {
-		if msg.file_id != 0 &&
-		   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+		if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
 			txt = fmt.tprintf("⬇ %s", txt)
 		}
 	}
@@ -625,26 +763,40 @@ build_message :: proc (app: ^App, ci: ^ChatInfo, midx: int, is_cursor: bool, sti
 
 	content_seed := fmt.tprintf("cnt_%d", midx)
 	content_id: tui.UI_ID
-	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content(), opts={bg=bg}) {
+	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content(), opts = {bg = bg}) {
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 		if tui.begin_box(&app.ui, "lig", .Vertical, tui.fixed_w(3)) {
 			if !is_reply {
-				tui.text(&app.ui, "head", tui.fixed_h(1), is_last ? "╰─ " : "├─ ", app.theme.ligature, bg)
+				tui.text(
+					&app.ui,
+					"head",
+					tui.fixed_h(1),
+					is_last ? "╰─ " : "├─ ",
+					app.theme.ligature,
+					bg,
+				)
 			}
-			tui.text(&app.ui, "con", tui.elastic_w(3), is_last ? "   " : "│  ", app.theme.ligature, bg)
+			tui.text(
+				&app.ui,
+				"con",
+				tui.elastic_w(3),
+				is_last ? "   " : "│  ",
+				app.theme.ligature,
+				bg,
+			)
 		}
 		if is_graphic {
 			tui.graphic_leaf(
-				&app.ui, "img",
-				tui.Pane_Size{kind=.Fixed, w=content_w, h=NCSTICKER_ROWS},
+				&app.ui,
+				"img",
+				tui.Pane_Size{kind = .Fixed, w = content_w, h = NCSTICKER_ROWS},
 				msg.file_local_path,
 				sticker_clip,
-				bg=bg,
+				bg = bg,
 			)
 		} else {
-			size := msg.expanded ? tui.elastic() : tui.elastic_max(
-				max_h=4 if tui.was_clamped(&app.ui, content_id) else 5
-			)
+			size :=
+				msg.expanded ? tui.elastic() : tui.elastic_max(max_h = 4 if tui.was_clamped(&app.ui, content_id) else 5)
 			tui.text(&app.ui, "content", size, txt, content_fg, bg)
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)

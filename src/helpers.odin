@@ -23,7 +23,8 @@ grapheme_truncate :: proc(s: string, max_vis_w: int) -> string {
 		g := graphemes[i]
 		if vis + g.width > max_vis_w - 1 {break}
 		vis += g.width
-		gb := (graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(s) - g.byte_index)
+		gb :=
+			(graphemes[i + 1].byte_index - g.byte_index) if i + 1 < ng else (len(s) - g.byte_index)
 		byte_pos += gb
 	}
 	return fmt.tprintf("%s…", s[:byte_pos])

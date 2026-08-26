@@ -57,7 +57,7 @@ wrap_text :: proc(text: string, max_w: int) -> string {
 		ws := 0
 		for i := 0; i <= len(para); i += 1 {
 			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
-				if i > ws  do append(&words, para[ws:i])
+				if i > ws do append(&words, para[ws:i])
 				if i == ws do append(&words, "")
 				ws = i + 1
 			}
@@ -195,13 +195,16 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 		if node.kind == .Input && node.resolved_w > 0 && !node.is_floating {
 			prefix_w := visual_width(node.prefix)
 			text_w := node.resolved_w - prefix_w
-			if text_w < 1 { text_w = 1 }
+			if text_w < 1 {text_w = 1}
 
 			if len(node.style.text) > 0 {
 				// Wrap full text for rendering.
-				parts := strings.split_lines(wrap_text(node.style.text, text_w), context.temp_allocator)
+				parts := strings.split_lines(
+					wrap_text(node.style.text, text_w),
+					context.temp_allocator,
+				)
 				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts { append(&node.wrapped_text, p) }
+				for p in parts {append(&node.wrapped_text, p)}
 			} else {
 				node.wrapped_text = make([dynamic]string, 1, context.temp_allocator)
 				node.wrapped_text[0] = ""
@@ -214,7 +217,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				wtext := wrap_text(before, text_w)
 				bp := strings.split_lines(wtext, context.temp_allocator)
 				node.cursor_line = len(bp) - 1
-				if node.cursor_line < 0 { node.cursor_line = 0 }
+				if node.cursor_line < 0 {node.cursor_line = 0}
 				if len(bp) > 0 {
 					node.cursor_col = visual_width(bp[len(bp) - 1])
 				}
@@ -225,18 +228,26 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 		} else if len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
 			switch node.size.kind {
 			case .Content, .Elastic:
-				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
+				parts := strings.split_lines(
+					wrap_text(node.style.text, node.resolved_w),
+					context.temp_allocator,
+				)
 				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts { append(&node.wrapped_text, p) }
+				for p in parts {append(&node.wrapped_text, p)}
 				node.resolved_h = max(len(node.wrapped_text), 1)
-				if node.size.kind == .Elastic && node.size.max_h > 0 && node.resolved_h > node.size.max_h {
+				if node.size.kind == .Elastic &&
+				   node.size.max_h > 0 &&
+				   node.resolved_h > node.size.max_h {
 					node.resolved_h = node.size.max_h
 					node.clamped_h = true
 				}
 			case .Fit_Text:
-				parts := strings.split_lines(wrap_text(node.style.text, node.resolved_w), context.temp_allocator)
+				parts := strings.split_lines(
+					wrap_text(node.style.text, node.resolved_w),
+					context.temp_allocator,
+				)
 				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts { append(&node.wrapped_text, p) }
+				for p in parts {append(&node.wrapped_text, p)}
 				node.resolved_h = max(len(node.wrapped_text), 1)
 				if node.size.h > 0 {
 					node.resolved_h = min(node.resolved_h, node.size.h)
@@ -626,7 +637,7 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			co := ctx.clip_offsets[node_idx]
 			for i in 0 ..< r.h {
 				line_idx := co + i
-				if line_idx >= line_count { line_idx = line_count - 1 }
+				if line_idx >= line_count {line_idx = line_count - 1}
 				line := node.wrapped_text[line_idx]
 
 				// Choose prefix: first line of text gets prefix, rest get cont_prefix.
@@ -647,7 +658,14 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 
 				// Emit line text.
 				if len(line) > 0 {
-					emit_putstr(ctx, {r.x + p_w, r.y + i, r.w - p_w, 1}, line, node.style.fg, node.style.bg, node.style.text_style)
+					emit_putstr(
+						ctx,
+						{r.x + p_w, r.y + i, r.w - p_w, 1},
+						line,
+						node.style.fg,
+						node.style.bg,
+						node.style.text_style,
+					)
 				}
 			}
 
@@ -659,7 +677,11 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 				line := node.wrapped_text[node.cursor_line]
 				if node.cursor_col < visual_width(line) {
 					// Find grapheme at cursor_col.
-					graphemes, _, _, _ := utf8.decode_grapheme_clusters(line, true, context.temp_allocator)
+					graphemes, _, _, _ := utf8.decode_grapheme_clusters(
+						line,
+						true,
+						context.temp_allocator,
+					)
 					byte_off := 0
 					vis := 0
 					gh_bytes := 0
@@ -667,13 +689,20 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 						g := graphemes[gi]
 						if vis + g.width > node.cursor_col {
 							byte_off = g.byte_index
-							gh_bytes = (graphemes[gi + 1].byte_index - g.byte_index) if gi + 1 < len(graphemes) else (len(line) - g.byte_index)
+							gh_bytes =
+								(graphemes[gi + 1].byte_index - g.byte_index) if gi + 1 < len(graphemes) else (len(line) - g.byte_index)
 							break
 						}
 						vis += g.width
 					}
 					if gh_bytes > 0 && byte_off + gh_bytes <= len(line) {
-						emit_putstr(ctx, {cx, cy, 1, 1}, line[byte_off:byte_off + gh_bytes], node.cursor_fg, node.cursor_bg)
+						emit_putstr(
+							ctx,
+							{cx, cy, 1, 1},
+							line[byte_off:byte_off + gh_bytes],
+							node.cursor_fg,
+							node.cursor_bg,
+						)
 					}
 				} else {
 					// Cursor at end of line — block.

@@ -65,7 +65,10 @@ restore_cursor :: proc(ci: ^ChatInfo) {
 
 // filter_new returns messages from `msgs` that don't already exist in the
 // window. The caller owns the returned dynamic array.
-filter_new :: proc(existing: ^Msg_Window(MessageInfo), msgs: []MessageInfo) -> [dynamic]MessageInfo {
+filter_new :: proc(
+	existing: ^Msg_Window(MessageInfo),
+	msgs: []MessageInfo,
+) -> [dynamic]MessageInfo {
 	result := make([dynamic]MessageInfo, 0, len(msgs))
 	for msg in msgs {
 		if !has_msg(existing, msg.id) {

@@ -124,15 +124,15 @@ NcvisualOption :: enum u64 {
 }
 
 Ncvgeom :: struct {
-	pixy, pixx:      c.uint,
-	cdimy, cdimx:    c.uint,
-	rpixy, rpixx:    c.uint,
-	rcelly, rcellx:  c.uint,
-	scaley, scalex:  c.uint,
-	begy, begx:      c.uint,
-	leny, lenx:      c.uint,
+	pixy, pixx:           c.uint,
+	cdimy, cdimx:         c.uint,
+	rpixy, rpixx:         c.uint,
+	rcelly, rcellx:       c.uint,
+	scaley, scalex:       c.uint,
+	begy, begx:           c.uint,
+	leny, lenx:           c.uint,
 	maxpixely, maxpixelx: c.uint,
-	blitter:         Ncblitter,
+	blitter:              Ncblitter,
 }
 
 NcplaneOptions :: struct {

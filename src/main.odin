@@ -13,6 +13,8 @@ import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
+CAPTURE_SESSION :: #config(CAPTURE_SESSION, false)
+
 TDLibEvent :: struct {
 	obj: json.Object,
 }
@@ -51,13 +53,13 @@ App :: struct {
 	ncs:                    ^nc.Notcurses,
 	pl:                     ^nc.Plane,
 	td:                     tdlib.Client,
+	ui:                     tui.Context,
 	theme:                  UI_Theme,
 	auth:                   Auth,
+	modal:                  Modal,
 	focus:                  FocusPane,
-	ui:                     tui.Context,
-	cached_root_width:      int,
 	input_box:              InputBox,
-	status_buf:             strings.Builder,
+	cached_root_width:      int,
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
 	chat_sel:               int,
@@ -68,7 +70,6 @@ App :: struct {
 	my_user_id:             i64,
 	my_username:            string,
 	editor:                 Editor,
-	modal:                  Modal,
 	show_chat_info:         bool,
 	subprocesses:           [dynamic]Proc_Entry,
 	procs_panel:            Procs_Panel,
@@ -91,46 +92,28 @@ App :: struct {
 	msg_count_prev:         int,
 }
 
-
-PID_FILE :: "/tmp/stogram.pid"
-
-check_single_instance :: proc() -> bool {
-	fd, err := os.open(PID_FILE, {.Write, .Create, .Excl})
-	if err == nil {
-		defer os.close(fd)
-		pid_str := fmt.tprintf("%d\n", os.get_pid())
-		_, _ = os.write(fd, transmute([]byte)pid_str)
-		return true
-	}
-	data, read_err := os.read_entire_file(PID_FILE, context.temp_allocator)
-	if read_err == nil && len(data) > 0 {
-		pid := strings.trim_right(string(data), "\n\r")
-		if len(pid) > 0 {
-			comm_path := fmt.tprintf("/proc/%s/comm", pid)
-			if comm_data, comm_err := os.read_entire_file(comm_path, context.temp_allocator); comm_err == nil {
-				comm := strings.trim_right(string(comm_data), "\n\r")
-				if comm == "stogram" {
-					fmt.eprintfln(
-						"WARNING: StoGram is already running (PID %s).\n" +
-						"Close the other instance or remove %s",
-						pid, PID_FILE,
-					)
-					return false
-				}
-			}
-		}
-	}
-	os.remove(PID_FILE)
-	fd2, err2 := os.open(PID_FILE, {.Write, .Create, .Trunc})
-	if err2 != nil {return true}
-	defer os.close(fd2)
-	pid_str := fmt.tprintf("%d\n", os.get_pid())
-	_, _ = os.write(fd2, transmute([]byte)pid_str)
-	return true
-}
-
-cleanup_pid_file :: proc() {
-	os.remove(PID_FILE)
+clean_app :: proc(app: ^App) {
+	for &chat in &app.chats do destroy_chat(&chat)
+	delete(app.chats)
+	tui.destroy_graphic_planes(&app.ui)
+	tui.destroy(&app.ui)
+	for _, user in app.users do delete(user.display_name)
+	delete(app.users)
+	for token, _ in app.pending_history do delete(token)
+	delete(app.pending_history)
+	for token, _ in app.pending_single_replies do delete(token)
+	delete(app.pending_single_replies)
+	destroy_search(&app.search)
+	delete(app.chat_search.query)
+	delete(app.chat_search.matches)
+	clear_attachments(app)
+	cleanup_attach_tmp(app)
+	delete(app.attach.files)
+	delete(app.yank_msg_ids)
+	strings.builder_destroy(&app.title_buf)
+	strings.builder_destroy(&app.auth.info_buf)
+	strings.builder_destroy(&app.auth.prompt_buf)
+	delete(app.input_box.text)
 }
 
 main :: proc() {
@@ -181,57 +164,36 @@ main :: proc() {
 	plane := nc.stdplane(ncs)
 
 	app := App {
-		ncs                    = ncs,
-		pl                     = plane,
-		td                     = td,
-		theme                  = stoogram_theme,
-		auth                   = {},
-		focus                  = .Auth,
-		chats                  = make([dynamic]ChatInfo),
-		active_idx             = -1,
-		users                  = make(map[i64]UserInfo),
-		pending_history        = make(map[string]HistoryRequest),
+		ncs = ncs,
+		pl = plane,
+		td = td,
+		theme = stoogram_theme,
+		auth = {step = .WaitTdlibParams},
+		focus = .Auth,
+		chats = make([dynamic]ChatInfo),
+		active_idx = -1,
+		users = make(map[i64]UserInfo),
+		pending_history = make(map[string]HistoryRequest),
 		pending_single_replies = make(map[string]struct {
-			chat_id:          i64,
-			referring_msg_id: i64,
-		}),
+				chat_id:          i64,
+				referring_msg_id: i64,
+			}),
 	}
 	input_box_init(&app.input_box)
-	strings.builder_init_len_cap(&app.status_buf, 0, 256)
 	strings.builder_init_len_cap(&app.title_buf, 0, 128)
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
 
 	defer {
 		cleanup_pid_file()
-		for &chat in &app.chats do destroy_chat(&chat)
-		delete(app.chats)
-		tui.destroy_graphic_planes(&app.ui)
-		tui.destroy(&app.ui)
-		for _, user in app.users do delete(user.display_name)
-		delete(app.users)
-		for token, _ in app.pending_history do delete(token)
-		delete(app.pending_history)
-		for token, _ in app.pending_single_replies do delete(token)
-		delete(app.pending_single_replies)
-		destroy_search(&app.search)
-		delete(app.chat_search.query)
-		delete(app.chat_search.matches)
-		clear_attachments(&app)
-		cleanup_attach_tmp(&app)
-		delete(app.attach.files)
-		delete(app.yank_msg_ids)
-		strings.builder_destroy(&app.status_buf)
-		strings.builder_destroy(&app.title_buf)
-		strings.builder_destroy(&app.auth.info_buf)
-		strings.builder_destroy(&app.auth.prompt_buf)
-		delete(app.input_box.text)
+		clean_app(&app)
 	}
 
 
-	app.auth.step = .WaitTdlibParams
-	// start_session() // INFO: For debugging
-	// defer stop_session()
+	when CAPTURE_SESSION {
+		start_session()
+		defer stop_session()
+	}
 
 	app_loop(&app)
 }
@@ -244,12 +206,11 @@ app_loop :: proc(app: ^App) {
 	for app.auth.step != .Closing {
 		free_all(context.temp_allocator)
 		clear(&msgs)
+
 		poll_events(app, &msgs)
 		reap_subprocesses(app)
 		if len(msgs) > 0 || len(app.notifications) > 0 {
-			for msg in msgs {
-				handle_msg(app, msg)
-			}
+			for msg in msgs do handle_msg(app, msg)
 			draw(app)
 			nc.render(app.ncs)
 		}
@@ -264,7 +225,7 @@ poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 		}
 		for {
 			val, ok := tdlib.receive(app.td, 0)
-			if !ok {break}
+			if !ok do break
 			if obj, obj_ok := val.(json.Object); obj_ok {
 				append(msgs, Msg(TDLibEvent{obj}))
 			}
@@ -365,17 +326,28 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 			input_box_add_text(&app.input_box, m.text)
 			input_box_ensure_cursor_visible(
 				&app.input_box,
-				max(app.cached_root_width - 25 - (app.show_chat_info ? 30 : 0) - INPUT_PREFIX_WIDTH, 1),
+				max(
+					app.cached_root_width -
+					25 -
+					(app.show_chat_info ? 30 : 0) -
+					INPUT_PREFIX_WIDTH,
+					1,
+				),
 			)
 		}
 	}
 }
 
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
-	if ni.evtype == nc.EventType.Release {return}
+	if ni.evtype == nc.EventType.Release do return
 	key := ni.id
 	ch := rune(ni.eff_text[0])
 	if ch == 0 {ch = key}
+
+	if handle_modal_key(app, key) do return
+	if handle_search_key(app, ni) do return
+	if handle_chat_search_key(app, ni) do return
+	if update_auth(app, ni) do return
 
 	if key == 'q' && !app.input_box.is_typing {
 		if app.editor.waiting {
@@ -427,73 +399,84 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	}
 
-	if handle_modal_key(app, key) {return}
-	if handle_search_key(app, ni) {return}
-	if handle_chat_search_key(app, ni) {return}
-	if update_auth(app, ni) {return}
-
 	if app.procs_panel.open {
-		if handle_procs_panel_key(app, ni) {return}
-	} else if key == 'P' && !app.input_box.is_typing && !app.editor.waiting &&
-	          !app.search.active && !app.chat_search.active &&
-	          len(app.chats) > 0 {
+		if handle_procs_panel_key(app, ni) do return
+	} else if key == 'P' &&
+	   !app.input_box.is_typing &&
+	   !app.editor.waiting &&
+	   !app.search.active &&
+	   !app.chat_search.active &&
+	   len(app.chats) > 0 {
 		app.procs_panel.open = true
 		app.procs_panel.sel = 0
 		return
 	}
 
-	if ni.modifiers - {.NUMLOCK, .SHIFT} == {.ALT} && key == 'a' &&
-	   !app.input_box.is_typing && !app.editor.waiting && !app.attach.waiting &&
-	   !app.search.active && !app.chat_search.active && !app.procs_panel.open &&
-	   app.focus == .Messages && app.active_idx >= 0 {
+	if ni.modifiers - {.NUMLOCK} == {.ALT} && key == 'a' &&
+	   !app.input_box.is_typing &&
+	   !app.editor.waiting &&
+	   !app.attach.waiting &&
+	   !app.search.active &&
+	   !app.chat_search.active &&
+	   !app.procs_panel.open &&
+	   app.focus == .Messages &&
+	   app.active_idx >= 0 {
 		launch_file_picker(app, true)
 		return
 	}
 
-	if key == '/' && !app.search.active &&
-	   app.focus == .Messages && app.active_idx >= 0 &&
-	   !app.input_box.is_typing && !app.editor.waiting {
-		app.search.active = true
-		clear(&app.search.query)
-		app.search.pending = false
-		app.search.total = 0
-		app.search.match_idx = 0
-		clear(&app.search.match_ids)
-		app.search.chat_id = app.active_chat
-		return
+	if key == '/' && ni.modifiers - {.NUMLOCK} == {} && !app.editor.waiting {
+		if !app.search.active &&
+		   app.focus == .Messages &&
+		   app.active_idx >= 0 &&
+		   !app.input_box.is_typing {
+			app.search.active = true
+			clear(&app.search.query)
+			app.search.pending = false
+			app.search.total = 0
+			app.search.match_idx = 0
+			clear(&app.search.match_ids)
+			app.search.chat_id = app.active_chat
+			return
+		}
+
+		if !app.chat_search.active &&
+		   app.focus == .Chats &&
+		   len(app.chats) > 0 &&
+		   !app.input_box.is_typing {
+			start_chat_search(app)
+			return
+		}
 	}
 
-	if key == '/' && !app.chat_search.active &&
-	   app.focus == .Chats && len(app.chats) > 0 &&
-	   !app.input_box.is_typing && !app.editor.waiting {
-		start_chat_search(app)
-		return
-	}
-
-	if app.focus == .Messages && app.active_idx >= 0 &&
-	   !app.input_box.is_typing && !app.editor.waiting && !app.search.active {
-		if key == 'n' && len(app.search.match_ids) > 0 {
+	if app.focus == .Messages &&
+	   app.active_idx >= 0 &&
+	   !app.input_box.is_typing &&
+	   !app.editor.waiting &&
+	   !app.search.active {
+		if ni.modifiers - {.NUMLOCK} == {} && key == 'n' && len(app.search.match_ids) > 0 {
 			search_navigate(app, true)
 			return
 		}
-		if key == 'N' && len(app.search.match_ids) > 0 {
+		if ni.modifiers - {.NUMLOCK} == {.SHIFT} && key == 'N' && len(app.search.match_ids) > 0 {
 			search_navigate(app, false)
 			return
 		}
-		if ni.modifiers - {.NUMLOCK} == {.CTRL} && (key == 's' || key == 'S') &&
-		   len(app.search.results) > 0 {
+		if ni.modifiers - {.NUMLOCK} == {.CTRL} && key == 's' && len(app.search.results) > 0 {
 			search_save_to_file(app)
 			return
 		}
 	}
 
-	if app.focus == .Chats && !app.chat_search.active &&
-	   !app.input_box.is_typing && !app.editor.waiting {
-		if key == 'n' && len(app.chat_search.matches) > 0 {
+	if app.focus == .Chats &&
+	   !app.chat_search.active &&
+	   !app.input_box.is_typing &&
+	   !app.editor.waiting {
+		if ni.modifiers - {.NUMLOCK} == {} && key == 'n' && len(app.chat_search.matches) > 0 {
 			chat_search_navigate(app, true)
 			return
 		}
-		if key == 'N' && len(app.chat_search.matches) > 0 {
+		if ni.modifiers - {.NUMLOCK} == {.SHIFT} && key == 'N' && len(app.chat_search.matches) > 0 {
 			chat_search_navigate(app, false)
 			return
 		}
@@ -552,7 +535,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		}
 		return
 	}
-	if update_chat_list(app, key) {return}
+	if update_chat_list(app, key) do return
 	if key == 'r' &&
 	   ni.modifiers - {.NUMLOCK} == {.CTRL} &&
 	   app.focus == .Messages &&
@@ -561,16 +544,18 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
 		return
 	}
-	if key == 'S' && ni.modifiers - {.NUMLOCK} == {.SHIFT} && app.active_idx >= 0 {
+	when CAPTURE_SESSION do if key == 'S' &&
+	   ni.modifiers - {.NUMLOCK} == {.SHIFT} &&
+	   app.active_idx >= 0 {
 		if capture_snapshot(app) {
 			chat_name := app.chats[app.active_idx].title
-			push_notification(app, fmt.tprintf("Snapshot saved for %s", chat_name))
+			push_notification(app, fmt.aprintf("Snapshot saved for %s", chat_name))
 		} else {
 			push_notification(app, "Failed to save snapshot")
 		}
 		return
 	}
-	if update_messages(app, key) {return}
+	if update_messages(app, key) do return
 }
 
 draw :: proc(app: ^App) {
@@ -590,12 +575,20 @@ draw :: proc(app: ^App) {
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
-		if len(app.search.match_ids) > 0 && !app.search.active &&
+		if len(app.search.match_ids) > 0 &&
+		   !app.search.active &&
 		   app.active_chat == app.search.chat_id {
 			q := utf8.runes_to_string(app.search.query[:])
 			defer delete(q)
-			status := fmt.tprintf(" /%s  [%d/%d]", q, app.search.match_idx + 1, len(app.search.match_ids))
+			status := fmt.tprintf(
+				" /%s  [%d/%d]",
+				q,
+				app.search.match_idx + 1,
+				len(app.search.match_ids),
+			)
 			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.text_dim, {}, {})
+		} else if app.active_idx >= 0 && app.chats[app.active_idx].autoscroll {
+			tui.text(&app.ui, "title", tui.fixed_h(1), " AUTO", app.theme.accent, {}, {})
 		} else if app.active_idx >= 0 && len(app.chats[app.active_idx].marked) > 0 {
 			status := fmt.tprintf(" %d marked", len(app.chats[app.active_idx].marked))
 			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.selection_bg, {}, {})
@@ -633,7 +626,15 @@ build_header :: proc(app: ^App) {
 				strings.write_string(&app.title_buf, ":")
 				strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
 			}
-			tui.text(&app.ui, "title", tui.fill(), strings.to_string(app.title_buf), app.theme.accent, {}, {.Bold})
+			tui.text(
+				&app.ui,
+				"title",
+				tui.fill(),
+				strings.to_string(app.title_buf),
+				app.theme.accent,
+				{},
+				{.Bold},
+			)
 		}
 	}
 }
@@ -645,10 +646,34 @@ build_chat_info :: proc(app: ^App) {
 			ci := &app.chats[app.active_idx]
 
 			tui.text(&app.ui, "hdr1", tui.fixed_h(1), "Chat Info", app.theme.accent)
-			tui.text(&app.ui, "id", tui.fixed_h(1), fmt.tprintf("ID: %d", ci.id), app.theme.text_secondary)
-			tui.text(&app.ui, "ri", tui.fixed_h(1), fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id), app.theme.text_secondary)
-			tui.text(&app.ui, "ro", tui.fixed_h(1), fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id), app.theme.text_secondary)
-			tui.text(&app.ui, "ur", tui.fixed_h(1), fmt.tprintf("unread:      %d", ci.unread_count), app.theme.text_secondary)
+			tui.text(
+				&app.ui,
+				"id",
+				tui.fixed_h(1),
+				fmt.tprintf("ID: %d", ci.id),
+				app.theme.text_secondary,
+			)
+			tui.text(
+				&app.ui,
+				"ri",
+				tui.fixed_h(1),
+				fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
+				app.theme.text_secondary,
+			)
+			tui.text(
+				&app.ui,
+				"ro",
+				tui.fixed_h(1),
+				fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
+				app.theme.text_secondary,
+			)
+			tui.text(
+				&app.ui,
+				"ur",
+				tui.fixed_h(1),
+				fmt.tprintf("unread:      %d", ci.unread_count),
+				app.theme.text_secondary,
+			)
 
 			tui.leaf(&app.ui, "spacer", tui.fill())
 
@@ -657,14 +682,62 @@ build_chat_info :: proc(app: ^App) {
 			cursor_idx := get_cursor_idx(ci)
 			if cursor_idx < count(&ci.messages) {
 				msg := get(&ci.messages, cursor_idx)
-				tui.text(&app.ui, "mid",   tui.fixed_h(1), fmt.tprintf("ID:      %d", msg.id), app.theme.text_secondary)
-				tui.text(&app.ui, "mdate", tui.fixed_h(1), fmt.tprintf("date:    %d", msg.date), app.theme.text_secondary)
-				tui.text(&app.ui, "msend", tui.fixed_h(1), fmt.tprintf("sender:  %d", msg.sender_id), app.theme.text_secondary)
-				tui.text(&app.ui, "mout",  tui.fixed_h(1), fmt.tprintf("outgoing: %v", msg.outgoing), app.theme.text_secondary)
-				tui.text(&app.ui, "medt",  tui.fixed_h(1), fmt.tprintf("edited:   %v", msg.edited), app.theme.text_secondary)
-				tui.text(&app.ui, "mfwd",  tui.fixed_h(1), fmt.tprintf("forwarded:%v", msg.forwarded), app.theme.text_secondary)
-				tui.text(&app.ui, "mrep",  tui.fixed_h(1), fmt.tprintf("reply_to: %d", msg.reply_to_msg_id), app.theme.text_secondary)
-				tui.text(&app.ui, "mpnd",  tui.fixed_h(1), fmt.tprintf("pending:  %v", msg.pending), app.theme.text_secondary)
+				tui.text(
+					&app.ui,
+					"mid",
+					tui.fixed_h(1),
+					fmt.tprintf("ID:      %d", msg.id),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"mdate",
+					tui.fixed_h(1),
+					fmt.tprintf("date:    %d", msg.date),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"msend",
+					tui.fixed_h(1),
+					fmt.tprintf("sender:  %d", msg.sender_id),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"mout",
+					tui.fixed_h(1),
+					fmt.tprintf("outgoing: %v", msg.outgoing),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"medt",
+					tui.fixed_h(1),
+					fmt.tprintf("edited:   %v", msg.edited),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"mfwd",
+					tui.fixed_h(1),
+					fmt.tprintf("forwarded:%v", msg.forwarded),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"mrep",
+					tui.fixed_h(1),
+					fmt.tprintf("reply_to: %d", msg.reply_to_msg_id),
+					app.theme.text_secondary,
+				)
+				tui.text(
+					&app.ui,
+					"mpnd",
+					tui.fixed_h(1),
+					fmt.tprintf("pending:  %v", msg.pending),
+					app.theme.text_secondary,
+				)
 			}
 		}
 	}

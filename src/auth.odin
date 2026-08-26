@@ -36,7 +36,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 	}
 
 	log.infof("Auth state: %v", auth_state)
-	update_sb(&app.status_buf, "Auth: %v", auth_state)
+	push_notification(app, fmt.aprintf("Auth: %v", auth_state))
 
 	#partial switch auth_state {
 	case .WaitTdlibParameters:
@@ -74,7 +74,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 		app.auth.step = .Ready
 		app.focus = .Chats
 		strings.builder_reset(&app.auth.prompt_buf)
-		write_sb(&app.status_buf, "Connected! Fetching chats...")
+		push_notification(app, "Connected! Fetching chats...")
 		write_sb(&app.auth.info_buf, "Ready")
 
 		req := tdlib.get_chats(50)
@@ -84,7 +84,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 
 	case .Closed:
 		app.auth.step = .Closing
-		write_sb(&app.status_buf, "Connection closed")
+		push_notification(app, "Connection closed")
 	}
 }
 
@@ -97,20 +97,20 @@ submit_input :: proc(app: ^App) {
 		app.auth.step = .WaitCode
 		strings.builder_reset(&app.auth.prompt_buf)
 		update_sb(&app.auth.info_buf, "Phone: %s", text)
-		write_sb(&app.status_buf, "Requesting code...")
+		push_notification(app, "Requesting code...")
 		req := tdlib.set_authentication_phone_number(text)
 		tdlib.send(app.td, req)
 
 	case .EnterCode:
 		app.auth.step = .WaitPassword
 		strings.builder_reset(&app.auth.prompt_buf)
-		write_sb(&app.status_buf, "Checking code...")
+		push_notification(app, "Checking code...")
 		req := tdlib.check_authentication_code(text)
 		tdlib.send(app.td, req)
 
 	case .EnterPassword:
 		strings.builder_reset(&app.auth.prompt_buf)
-		write_sb(&app.status_buf, "Checking password...")
+		push_notification(app, "Checking password...")
 		req := tdlib.check_authentication_password(text)
 		tdlib.send(app.td, req)
 	}
@@ -138,7 +138,10 @@ build_auth :: proc(app: ^App) {
 		prompt := strings.to_string(app.auth.prompt_buf)
 		if prompt != "" {
 			tui.text(&app.ui, "prompt", tui.fixed_h(1), prompt, app.theme.text_primary)
-			input_line := fmt.tprintf("> %s", input_box_text(&app.input_box, context.temp_allocator))
+			input_line := fmt.tprintf(
+				"> %s",
+				input_box_text(&app.input_box, context.temp_allocator),
+			)
 			tui.text(&app.ui, "input", tui.fixed_h(1), input_line, app.theme.text_primary)
 		}
 

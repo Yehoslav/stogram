@@ -33,6 +33,7 @@ ChatInfo :: struct {
 	msg_scroll:              int,
 	msg_scroll_base:         int,
 	recentre:                bool,
+	autoscroll:              bool,
 	loaded:                  bool,
 	last_read_outbox_msg_id: i64,
 	last_read_inbox_msg_id:  i64,
@@ -131,11 +132,10 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 	}
 
 	info := ChatInfo {
-		id       = id,
-		title    = strings.clone(title),
-		order    = 0,
-		user_id  = user_id,
-		
+		id      = id,
+		title   = strings.clone(title),
+		order   = 0,
+		user_id = user_id,
 	}
 	append(&app.chats, info)
 }
@@ -394,7 +394,11 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			// (oldest - 1) creates a cache gap that TDLib resolves from its
 			// own message database and/or the server.
 			if len(new_msgs) < 50 {
-				log.infof("History partial (%d < 50), filling from oldest-1 chat=%d", len(new_msgs), chat_id)
+				log.infof(
+					"History partial (%d < 50), filling from oldest-1 chat=%d",
+					len(new_msgs),
+					chat_id,
+				)
 				oldest := back(&ci.messages)^
 				send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
 			}

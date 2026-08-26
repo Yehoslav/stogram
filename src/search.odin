@@ -1,24 +1,24 @@
 package main
 
+import "core:c/libc"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:unicode/utf8"
 import "core:time"
 import "core:unicode"
-import "core:c/libc"
+import "core:unicode/utf8"
 
 import nc "notcurses"
-import tui "tui_layout"
 import "tdlib"
+import tui "tui_layout"
 
 SearchResult :: struct {
-	chat_id:  i64,
-	msg_id:   i64,
-	sender:   string,
-	content:  string,
-	date:     i64,
+	chat_id: i64,
+	msg_id:  i64,
+	sender:  string,
+	content: string,
+	date:    i64,
 }
 
 SearchState :: struct {
@@ -73,15 +73,7 @@ search_navigate :: proc(app: ^App, forward: bool) {
 		}
 	}
 	if !history_request_pending(app, ci.id, .AroundReply) {
-		send_history_request(
-			app,
-			ci.id,
-			50,
-			target_id,
-			-25,
-			.AroundReply,
-			target_id = target_id,
-		)
+		send_history_request(app, ci.id, 50, target_id, -25, .AroundReply, target_id = target_id)
 	}
 }
 
@@ -141,7 +133,11 @@ search_save_to_file :: proc(app: ^App) {
 	sanitized := make([]u8, len(chat_name), context.temp_allocator)
 	for i in 0 ..< len(chat_name) {
 		c := chat_name[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+		if !(c >= 'a' && c <= 'z' ||
+			   c >= 'A' && c <= 'Z' ||
+			   c >= '0' && c <= '9' ||
+			   c == '_' ||
+			   c == '-') {
 			sanitized[i] = '_'
 		} else {
 			sanitized[i] = c
@@ -150,10 +146,15 @@ search_save_to_file :: proc(app: ^App) {
 	now := time.now()
 	y, m, d := time.date(now)
 	h, mi, s := time.clock(now)
-	filename := fmt.tprintf("search_%s_%04d%02d%02d_%02d%02d%02d.json",
+	filename := fmt.tprintf(
+		"search_%s_%04d%02d%02d_%02d%02d%02d.json",
 		string(sanitized),
-		y, m, d,
-		h, mi, s,
+		y,
+		m,
+		d,
+		h,
+		mi,
+		s,
 	)
 
 	SearchEntry :: struct {
@@ -164,11 +165,10 @@ search_save_to_file :: proc(app: ^App) {
 
 	entries := make([dynamic]SearchEntry, 0, len(app.search.results), context.temp_allocator)
 	for r in app.search.results {
-		append(&entries, SearchEntry{
-			text   = r.content,
-			date   = format_date(r.date),
-			sender = r.sender,
-		})
+		append(
+			&entries,
+			SearchEntry{text = r.content, date = format_date(r.date), sender = r.sender},
+		)
 	}
 
 	if data, err := json.marshal(entries); err == nil {
@@ -176,9 +176,12 @@ search_save_to_file :: proc(app: ^App) {
 		if ferr == nil {
 			_, _ = os.write(f, transmute([]byte)string(data))
 			os.close(f)
-			push_notification(app, fmt.tprintf("Saved %d messages to %s", len(app.search.results), filename))
+			push_notification(
+				app,
+				fmt.aprintf("Saved %d messages to %s", len(app.search.results), filename),
+			)
 		} else {
-			push_notification(app, fmt.tprintf("Failed to open %s", filename))
+			push_notification(app, fmt.aprintf("Failed to open %s", filename))
 		}
 		delete(data)
 	} else {
@@ -190,9 +193,14 @@ search_save_to_file :: proc(app: ^App) {
 format_date :: proc(unix_ts: i64) -> string {
 	ts := libc.time_t(unix_ts)
 	tm := libc.localtime(&ts)
-	return fmt.tprintf("%04d-%02d-%02d %02d:%02d:%02d",
-		tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-		tm.tm_hour, tm.tm_min, tm.tm_sec,
+	return fmt.tprintf(
+		"%04d-%02d-%02d %02d:%02d:%02d",
+		tm.tm_year + 1900,
+		tm.tm_mon + 1,
+		tm.tm_mday,
+		tm.tm_hour,
+		tm.tm_min,
+		tm.tm_sec,
 	)
 }
 
@@ -204,10 +212,20 @@ build_search_bar :: proc(app: ^App) {
 
 	prompt := fmt.tprintf("/ %s_", query_str)
 	char_w := len(prompt) + 4
-	tui.begin_floating(&app.ui, "search_bar", .Center, char_w, 0, opts={
-		bg = app.theme.modal_bg,
-		fg = app.theme.text_primary,
-		draw_border = true,
-	})
-	tui.text(&app.ui, "search_input", tui.fixed_h(1), prompt, app.theme.text_primary, app.theme.modal_bg)
+	tui.begin_floating(
+		&app.ui,
+		"search_bar",
+		.Center,
+		char_w,
+		0,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.text_primary, draw_border = true},
+	)
+	tui.text(
+		&app.ui,
+		"search_input",
+		tui.fixed_h(1),
+		prompt,
+		app.theme.text_primary,
+		app.theme.modal_bg,
+	)
 }

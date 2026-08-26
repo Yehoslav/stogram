@@ -23,21 +23,24 @@ destroy :: proc(ctx: ^Context) {
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	clear(&ctx.nodes)
-	for i in 0 ..< MAX_COMMANDS { ctx.clip_offsets[i] = 0 }
+	for i in 0 ..< MAX_COMMANDS {ctx.clip_offsets[i] = 0}
 	_ctx_stack_top = 0
 	_ctx_scissor.count = 0
 	_ctx_root_rect = screen_rect
 	_ctx_command_count = 0
 	_ctx_graphic_plane_count = 0
 
-	append(&ctx.nodes, UI_Node {
-		id           = ui_id("root", UI_ID(0)),
-		is_group     = true,
-		group_axis   = .Vertical,
-		parent       = -1,
-		first_child  = -1,
-		next_sibling = -1,
-	})
+	append(
+		&ctx.nodes,
+		UI_Node {
+			id = ui_id("root", UI_ID(0)),
+			is_group = true,
+			group_axis = .Vertical,
+			parent = -1,
+			first_child = -1,
+			next_sibling = -1,
+		},
+	)
 	_ctx_stack[_ctx_stack_top] = 0
 	_ctx_stack_top += 1
 }
@@ -78,15 +81,18 @@ destroy_graphic_planes :: proc(ctx: ^Context) {
 @(private)
 push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pane_Size) -> int {
 	idx := len(ctx.nodes)
-	append(&ctx.nodes, UI_Node {
-		id           = id,
-		is_group     = is_group,
-		group_axis   = axis,
-		size         = size,
-		parent       = -1,
-		first_child  = -1,
-		next_sibling = -1,
-	})
+	append(
+		&ctx.nodes,
+		UI_Node {
+			id = id,
+			is_group = is_group,
+			group_axis = axis,
+			size = size,
+			parent = -1,
+			first_child = -1,
+			next_sibling = -1,
+		},
+	)
 
 	if _ctx_stack_top > 0 {
 		parent_idx := _ctx_stack[_ctx_stack_top - 1]
@@ -106,7 +112,13 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 }
 
 @(require_results, deferred_none = end_box)
-begin_box :: proc(ctx: ^Context, seed: string, axis: Axis, size: Pane_Size, opts := Box_Options{}) -> bool {
+begin_box :: proc(
+	ctx: ^Context,
+	seed: string,
+	axis: Axis,
+	size: Pane_Size,
+	opts := Box_Options{},
+) -> bool {
 	if _ctx_stack_top == 0 do return false
 	parent_idx := _ctx_stack[_ctx_stack_top - 1]
 	parent_id := ctx.nodes[parent_idx].id
@@ -228,41 +240,55 @@ floating :: proc(
 ) -> UI_ID {
 	id := ui_id(seed, UI_ID(0))
 
-	append(&ctx.nodes, UI_Node {
-		id           = id,
-		is_group     = false,
-		is_floating  = true,
-		anchor       = anchor,
-		float_w      = w,
-		float_h      = h,
-		offset_x     = offset_x,
-		offset_y     = offset_y,
-		parent       = -1,
-		first_child  = -1,
-		next_sibling = -1,
-	})
+	append(
+		&ctx.nodes,
+		UI_Node {
+			id = id,
+			is_group = false,
+			is_floating = true,
+			anchor = anchor,
+			float_w = w,
+			float_h = h,
+			offset_x = offset_x,
+			offset_y = offset_y,
+			parent = -1,
+			first_child = -1,
+			next_sibling = -1,
+		},
+	)
 	return id
 }
 
 @(deferred_none = end_floating)
-begin_floating :: proc(ctx: ^Context, seed: string, anchor: Anchor, w, h: int, offset_x := 0, offset_y := 0, opts := Floating_Options{}) {
+begin_floating :: proc(
+	ctx: ^Context,
+	seed: string,
+	anchor: Anchor,
+	w, h: int,
+	offset_x := 0,
+	offset_y := 0,
+	opts := Floating_Options{},
+) {
 	id := ui_id(seed, UI_ID(0))
 
-	append(&ctx.nodes, UI_Node {
-		id           = id,
-		is_group     = true,
-		group_axis   = .Vertical,
-		is_floating  = true,
-		anchor       = anchor,
-		float_w      = w,
-		float_h      = h,
-		offset_x     = offset_x,
-		offset_y     = offset_y,
-		style        = {fg = opts.fg, bg = opts.bg, draw_border = opts.draw_border},
-		parent       = -1,
-		first_child  = -1,
-		next_sibling = -1,
-	})
+	append(
+		&ctx.nodes,
+		UI_Node {
+			id = id,
+			is_group = true,
+			group_axis = .Vertical,
+			is_floating = true,
+			anchor = anchor,
+			float_w = w,
+			float_h = h,
+			offset_x = offset_x,
+			offset_y = offset_y,
+			style = {fg = opts.fg, bg = opts.bg, draw_border = opts.draw_border},
+			parent = -1,
+			first_child = -1,
+			next_sibling = -1,
+		},
+	)
 	idx := len(ctx.nodes) - 1
 
 	_ctx_stack[_ctx_stack_top] = idx
@@ -337,7 +363,7 @@ begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
 	if idx < 0 {return UI_ID(0)}
 	node := &ctx.nodes[idx]
 	if !node.is_group || !node.scroll.vertical {return UI_ID(0)}
-	node.style.text = ""  // clear empty-state text on re-entry
+	node.style.text = "" // clear empty-state text on re-entry
 	_ctx_stack[_ctx_stack_top] = idx
 	_ctx_stack_top += 1
 	return id
@@ -396,12 +422,31 @@ emit_command :: proc(ctx: ^Context, c: Render_Command) {
 	_ctx_command_count += 1
 }
 
-emit_putstr :: proc(ctx: ^Context, rect: Rect, text: string, fg, bg: UI_Color, text_style := Text_Style{}) {
-	emit_command(ctx, Render_Command{kind = .PutStr, rect = rect, text = text, fg = fg, bg = bg, text_style = text_style})
+emit_putstr :: proc(
+	ctx: ^Context,
+	rect: Rect,
+	text: string,
+	fg, bg: UI_Color,
+	text_style := Text_Style{},
+) {
+	emit_command(
+		ctx,
+		Render_Command {
+			kind = .PutStr,
+			rect = rect,
+			text = text,
+			fg = fg,
+			bg = bg,
+			text_style = text_style,
+		},
+	)
 }
 
 emit_fill :: proc(ctx: ^Context, rect: Rect, fg, bg: UI_Color, fill_char: rune = 0) {
-	emit_command(ctx, Render_Command{kind = .Fill_Rect, rect = rect, fg = fg, bg = bg, fill_char = fill_char})
+	emit_command(
+		ctx,
+		Render_Command{kind = .Fill_Rect, rect = rect, fg = fg, bg = bg, fill_char = fill_char},
+	)
 }
 
 emit_border :: proc(ctx: ^Context, rect: Rect, fg, bg: UI_Color) {
@@ -409,5 +454,8 @@ emit_border :: proc(ctx: ^Context, rect: Rect, fg, bg: UI_Color) {
 }
 
 emit_graphic :: proc(ctx: ^Context, rect: Rect, clip: Rect, path: string, bg := UI_Color{}) {
-	emit_command(ctx, Render_Command{kind = .Render_Graphic, rect = rect, clip = clip, text = path, bg = bg})
+	emit_command(
+		ctx,
+		Render_Command{kind = .Render_Graphic, rect = rect, clip = clip, text = path, bg = bg},
+	)
 }

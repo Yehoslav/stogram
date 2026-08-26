@@ -186,16 +186,16 @@ UI_Node :: struct {
 	anchor:             Anchor,
 	float_w, float_h:   int,
 	offset_x, offset_y: int,
-	graphic_path:       string,  // if non-empty, emit as Render_Graphic in emit_subtree
-	graphic_clip:       Rect,    // clip rect for graphic (w/h<=0 = no clip)
+	graphic_path:       string, // if non-empty, emit as Render_Graphic in emit_subtree
+	graphic_clip:       Rect, // clip rect for graphic (w/h<=0 = no clip)
 	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
-	clamped_h:          bool,            // set by solver when max_h truncates resolved_h
+	clamped_h:          bool, // set by solver when max_h truncates resolved_h
 	// Input-specific fields
-	cursor_pos:         int,      // byte index into style.text
-	cursor_line:        int,      // computed by solver: line index of cursor
-	cursor_col:         int,      // computed by solver: column within cursor line
-	prefix:             string,   // first-line prefix (e.g. "> ")
-	cont_prefix:        string,   // continuation prefix (e.g. "· ")
+	cursor_pos:         int, // byte index into style.text
+	cursor_line:        int, // computed by solver: line index of cursor
+	cursor_col:         int, // computed by solver: column within cursor line
+	prefix:             string, // first-line prefix (e.g. "> ")
+	cont_prefix:        string, // continuation prefix (e.g. "· ")
 	cursor_fg:          UI_Color, // cursor foreground (inverted)
 	cursor_bg:          UI_Color, // cursor background (inverted)
 }
@@ -227,19 +227,19 @@ Render_Command :: struct {
 }
 
 Context :: struct {
-	nodes:          [dynamic]UI_Node,
-	clip_offsets:   [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
-	layout_cache:   map[UI_ID]Rect,    // previous frame's calculated_rects, queried during build
-	clamped_cache:  map[UI_ID]bool,     // previous frame's clamped_h flags, queried during build
+	nodes:         [dynamic]UI_Node,
+	clip_offsets:  [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
+	layout_cache:  map[UI_ID]Rect, // previous frame's calculated_rects, queried during build
+	clamped_cache: map[UI_ID]bool, // previous frame's clamped_h flags, queried during build
 }
 
 // Package-private state: not part of Context so the consumer's stack frame
 // stays small.  Only tui_layout procs touch these directly.
-_ctx_root_rect:           Rect
-_ctx_stack:               [MAX_DEPTH]int
-_ctx_stack_top:           int
-_ctx_scissor:             Scissor_Stack
-_ctx_commands:            [MAX_COMMANDS]Render_Command
-_ctx_command_count:       int
-_ctx_graphic_planes:      [MAX_GRAPHIC_PLANES]^nc.Plane
+_ctx_root_rect: Rect
+_ctx_stack: [MAX_DEPTH]int
+_ctx_stack_top: int
+_ctx_scissor: Scissor_Stack
+_ctx_commands: [MAX_COMMANDS]Render_Command
+_ctx_command_count: int
+_ctx_graphic_planes: [MAX_GRAPHIC_PLANES]^nc.Plane
 _ctx_graphic_plane_count: int

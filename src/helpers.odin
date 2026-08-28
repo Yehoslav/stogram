@@ -25,6 +25,23 @@ tdlib_data_dir :: proc() -> string {
 	return dir
 }
 
+// log_dir returns the XDG-conformant directory for logs:
+// $XDG_STATE_HOME/stogram, defaulting to ~/.local/state/stogram. It is created
+// if missing and freed with context.temp_allocator.
+log_dir :: proc() -> string {
+	buf: [4096]u8
+	state_home := os.get_env_buf(buf[:], "XDG_STATE_HOME")
+	if state_home == "" {
+		home := os.get_env_buf(buf[:], "HOME")
+		state_home, _ = filepath.join({home, ".local", "state"}, context.temp_allocator)
+	}
+	dir, _ := filepath.join({state_home, "stogram"}, context.temp_allocator)
+	if !os.exists(dir) {
+		os.make_directory_all(dir)
+	}
+	return dir
+}
+
 string_visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)
 	return w

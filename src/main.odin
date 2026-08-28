@@ -123,7 +123,15 @@ main :: proc() {
 		os.exit(1)
 	}
 
-	log_file, log_err := os.open("stogram.log", {.Write, .Create, .Trunc})
+	log_dir := log_dir()
+	defer delete(log_dir, context.temp_allocator)
+
+	now := time.now()
+	session_stamp := time.to_unix_nanoseconds(now)
+	log_file, log_err := os.open(
+		fmt.tprintf("%s/stogram_%d_%d.log", log_dir, session_stamp, os.get_pid()),
+		{.Write, .Create, .Excl},
+	)
 	_logger := context.logger
 	if log_err == nil {
 		_logger = log.create_file_logger(log_file)
@@ -138,16 +146,16 @@ main :: proc() {
 
 		defer {
 			if len(track.allocation_map) > 0 {
-				log.infof("=== %v	allocations	not	freed: ===\n", len(track.allocation_map))
+				log.infof("=== %v allocations not freed: ===", len(track.allocation_map))
 				for _, entry in track.allocation_map {
-					log.infof("- %v bytes	@ %v\n", entry.size, entry.location)
+					log.infof("- %v B	@ %v", entry.size, entry.location)
 				}
 			}
 			mem.tracking_allocator_destroy(&track)
 		}
 	}
 
-	tdlib.set_log_file_path("stogram_td.log")
+	tdlib.set_log_file_path(fmt.tprintf("%s/tdlib_%d_%d.log", log_dir, session_stamp, os.get_pid()))
 	tdlib.set_log_verbosity(3)
 
 	td := tdlib.create()

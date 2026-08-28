@@ -3,8 +3,27 @@ package main
 import "core:c/libc"
 import "core:fmt"
 import "core:log"
+import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:unicode/utf8"
+
+// tdlib_data_dir returns the XDG-conformant location for the TDLib database
+// (and files): $XDG_DATA_HOME/stogram, defaulting to ~/.local/share/stogram.
+// TDLib requires the directory to exist (it does not create it).
+tdlib_data_dir :: proc() -> string {
+	buf: [4096]u8
+	data_home := os.get_env_buf(buf[:], "XDG_DATA_HOME")
+	if data_home == "" {
+		home := os.get_env_buf(buf[:], "HOME")
+		data_home, _ = filepath.join({home, ".local", "share"}, context.temp_allocator)
+	}
+	dir, _ := filepath.join({data_home, "stogram"}, context.temp_allocator)
+	if !os.exists(dir) {
+		os.make_directory_all(dir)
+	}
+	return dir
+}
 
 string_visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)

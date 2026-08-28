@@ -40,7 +40,7 @@ handle_auth_state :: proc(app: ^App, state: json.Object) {
 
 	#partial switch auth_state {
 	case .WaitTdlibParameters:
-		params := tdlib.set_tdlib_parameters(api_id, api_hash, "./tdlib_data", test_dc)
+		params := tdlib.set_tdlib_parameters(api_id, api_hash, tdlib_data_dir(), test_dc)
 		tdlib.send(app.td, params)
 
 	case .WaitPhoneNumber:

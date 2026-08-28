@@ -267,7 +267,22 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - **Partial graphic rendering (crop-and-blit)**: stickers now render even when only partially scrolled into view instead of vanishing. `Render_Command` gains a `clip: Rect` (graphics only; w/h≤0 = no clip); `emit_graphic(ctx, rect, clip, path)`. `render_graphic` intersects the rect with the clip and, when partial, extracts the visible rows from the source pixel data (via the newly bound `Ncvisual.data` field + `ncvisual_from_rgba`), creates a cropped ncvisual, and blits it with `Ncscale.Scale` to the visible plane — this produces a faithful "window" into the full render without aspect distortion. The `ncvisual_options` subregion fields (`begy/begx/leny/lenx`) are not usable for viewport clipping because `scale_visual` resizes the whole image to the plane before the blitter runs. `msg_content_overlays` passes the pane rect as clip (with a 1-row bottom margin to avoid input-box overlap); fully-visible fast path (whole visual) is unchanged.
 
 ### In Progress
-- (none)
+- **Approach C — threaded readers feeding a unified channel** (idle CPU / memory fix):
+  `src/event_loop.odin` (new) runs 3 background threads each blocking in its own
+  primitive and pushing into ONE buffered `chan.Chan(RawEvent)` (cap 256):
+  TDLib reader thread (`receive_owned(0.25)` → `chan.send` blocking = backpressure
+  → bounded memory, fixes Approach A's leak), key reader thread (`get_nblock` +
+  `sleep(2ms)` → ≤2ms key latency while sleeping ≈0% CPU, avoiding `get_blocking`
+  shutdown-hang), timer thread (reads `poll_ms` atomic, `try_send(TickEvent)` at
+  idle-cadence 200ms or 50ms under work). Main loop: drain via `chan.try_recv`,
+  collapse bracketed paste, free each `TDLibEvent.owned` with `json.destroy_value`
+  (heap allocator via `receive_owned`), render if events/notifications, then set
+  `poll_ms` from `next_poll_ms` (50ms if editor/attach/subprocesses, else
+  time-to-notification-expiry, else idle) and **block on `chan.recv`** (true idle).
+  Verified: `nix build` + 42 tests pass; idle = **0 CPU ticks**, **RSS flat ~4.2MB**
+  (no leak) — vs Approach A's 300-600MB/s leak + 100% spin. Notes: `core:sync/atomic`
+  procs live in the `sync` package (import `core:sync`, call `sync.atomic_store`),
+  not an `atomic` subpackage. Not-a-separate-file gotcha resolved.
 
 ### Blocked
 - (none)

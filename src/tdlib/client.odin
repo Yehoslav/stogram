@@ -3,6 +3,7 @@ package tdlib
 import "core:c"
 import "core:encoding/json"
 import "core:log"
+import "core:mem"
 import "core:strings"
 
 Client :: distinct rawptr
@@ -29,6 +30,12 @@ send :: proc(cl: Client, req: any) {
 }
 
 receive :: proc(cl: Client, timeout_secs: f64) -> (json.Value, bool) {
+	return receive_owned(cl, timeout_secs, context.temp_allocator)
+}
+
+// receive_owned parses into the given allocator (caller owns the returned
+// value and must free it with json.destroy_value(val, allocator)).
+receive_owned :: proc(cl: Client, timeout_secs: f64, allocator: mem.Allocator) -> (json.Value, bool) {
 	c_str := _client_receive(cl, c.double(timeout_secs))
 	if c_str == nil {
 		return nil, false
@@ -36,7 +43,7 @@ receive :: proc(cl: Client, timeout_secs: f64) -> (json.Value, bool) {
 	data := string(c_str)
 	val: json.Value
 	err: json.Error
-	val, err = json.parse(transmute([]u8)data, allocator = context.temp_allocator)
+	val, err = json.parse(transmute([]u8)data, allocator = allocator)
 	if err != nil {
 		log.errorf("tdlib receive parse: %v", err)
 		return nil, false

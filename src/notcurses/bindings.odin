@@ -1,6 +1,7 @@
 package notcurses
 
 import "core:c"
+import libc "core:c/libc"
 
 foreign import lib "system:notcurses"
 
@@ -167,6 +168,9 @@ foreign lib {
 	@(link_name = "notcurses_get_blocking")
 	_get_blocking :: proc(nc: ^Notcurses, ni: ^NcInput) -> u32 ---
 
+	@(link_name = "notcurses_get")
+	_get_timeout :: proc(nc: ^Notcurses, ts: ^libc.timespec, ni: ^NcInput) -> u32 ---
+
 	@(link_name = "notcurses_mice_enable")
 	_mice_enable :: proc(nc: ^Notcurses, events: u32) -> c.int ---
 
@@ -241,4 +245,16 @@ foreign lib {
 
 	@(link_name = "ncvisual_destroy")
 	_visual_destroy :: proc(ncv: ^Ncvisual) ---
+}
+
+// clock_gettime on CLOCK_MONOTONIC, used to compute the absolute deadline that
+// notcurses_get() expects. In libc since glibc 2.17 (no -lrt needed).
+CLOCK_MONOTONIC :: c.int(1)
+
+foreign import c_lib "system:c"
+
+@(default_calling_convention = "c")
+foreign c_lib {
+	@(link_name = "clock_gettime")
+	_clock_gettime :: proc(clock_id: c.int, tp: ^libc.timespec) -> c.int ---
 }

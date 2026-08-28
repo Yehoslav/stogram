@@ -6,8 +6,10 @@ import "core:log"
 import "core:mem"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:time"
 import "core:unicode/utf8"
+import "base:runtime"
 
 import nc "notcurses"
 import "tdlib"
@@ -16,7 +18,8 @@ import tui "tui_layout"
 CAPTURE_SESSION :: #config(CAPTURE_SESSION, false)
 
 TDLibEvent :: struct {
-	obj: json.Object,
+	obj:   json.Object,
+	owned: json.Value, // full parsed value; freed after handle_msg
 }
 KeyPress :: nc.NcInput
 EditorPoll :: struct {}
@@ -85,6 +88,7 @@ App :: struct {
 	yank_chat_id:           i64,
 	yank_msg_ids:           [dynamic]i64,
 	attach:                 Attach,
+	ev:                     EventCenter,
 	msg_content_id:         tui.UI_ID,
 	cursor_row_id:          tui.UI_ID,
 	scroll_anchor_id:       i64,
@@ -93,6 +97,7 @@ App :: struct {
 }
 
 clean_app :: proc(app: ^App) {
+	event_center_shutdown(&app.ev)
 	for &chat in &app.chats do destroy_chat(&chat)
 	delete(app.chats)
 	tui.destroy_graphic_planes(&app.ui)
@@ -192,6 +197,8 @@ main :: proc() {
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
 
+	event_center_init(&app.ev, td, ncs, runtime.heap_allocator())
+
 	defer {
 		cleanup_pid_file()
 		clean_app(&app)
@@ -208,115 +215,110 @@ main :: proc() {
 
 app_loop :: proc(app: ^App) {
 	msgs: [dynamic]Msg
-	waiting: Editor
 	defer delete(msgs)
 
 	for app.auth.step != .Closing {
-		free_all(context.temp_allocator)
-		clear(&msgs)
+		// Block first: wakes on a keypress, TDLib update, or periodic tick.
+		// The single event consumed here stays in msgs and is processed below
+		// (never cleared out-of-band, so no lost/leaked events).
+		event_center_wait(&app.ev, &msgs)
 
-		poll_events(app, &msgs)
+		free_all(context.temp_allocator)
+		event_center_drain(&app.ev, &msgs)
 		reap_subprocesses(app)
+		collapse_paste(app, &msgs)
+		if app.editor.waiting {
+			append(&msgs, Msg(EditorPoll{}))
+		}
+		if app.attach.waiting {
+			append(&msgs, Msg(AttachPoll{}))
+		}
+
 		if len(msgs) > 0 || len(app.notifications) > 0 {
-			for msg in msgs do handle_msg(app, msg)
+			for msg in msgs {
+				handle_msg(app, msg)
+				if ev, ok := msg.(TDLibEvent); ok {
+					json.destroy_value(ev.owned, app.ev.alloc)
+				}
+			}
 			draw(app)
 			nc.render(app.ncs)
 		}
+		clear(&msgs)
+
+		// Set the timer cadence from current scheduled work before the next block.
+		sync.atomic_store(&app.ev.poll_ms, next_poll_ms(app))
 	}
 }
 
-poll_events :: proc(app: ^App, msgs: ^[dynamic]Msg) {
-	val, ok := tdlib.receive(app.td, 0)
-	if ok {
-		if obj, obj_ok := val.(json.Object); obj_ok {
-			append(msgs, Msg(TDLibEvent{obj}))
-		}
-		for {
-			val, ok := tdlib.receive(app.td, 0)
-			if !ok do break
-			if obj, obj_ok := val.(json.Object); obj_ok {
-				append(msgs, Msg(TDLibEvent{obj}))
+// collapse_paste scans the trailing KeyPress messages in msgs for a
+// bracketed-paste sequence and replaces it with a single PasteMsg.
+collapse_paste :: proc(app: ^App, msgs: ^[dynamic]Msg) {
+	key_buf: [dynamic]rune
+	key_idx: [dynamic]int
+	defer delete(key_buf)
+	defer delete(key_idx)
+	for msg, i in msgs {
+		if kp, ok := msg.(KeyPress); ok {
+			if kp.id == nc.NCKEY_RESIZE {
+				_ = kp.id
 			}
+			append(&key_buf, kp.id)
+			append(&key_idx, i)
 		}
-	} else {
-		time.sleep(15 * time.Millisecond)
+	}
+	if len(key_buf) < 12 {
+		return
 	}
 
-	// ── Collect keys and scan for bracketed paste ──
-	key_buf: [dynamic]rune
-	defer delete(key_buf)
-	for {
-		if _, ni, ok := nc.get_nblock(app.ncs); ok {
-			if ni.id == nc.NCKEY_RESIZE {
-				_ = 2 + 2
-			}
-			append(&key_buf, ni.id)
-			append(msgs, Msg(KeyPress(ni)))
-		} else {
+	MARKER_LEN :: 6 // esc + '[' + '2' + '0' + '0'/'1' + '~'
+	start := -1
+	for i := 0; i <= len(key_buf) - MARKER_LEN; i += 1 {
+		if key_buf[i] == 27 &&
+		   key_buf[i + 1] == '[' &&
+		   key_buf[i + 2] == '2' &&
+		   key_buf[i + 3] == '0' &&
+		   key_buf[i + 4] == '0' &&
+		   key_buf[i + 5] == '~' {
+			start = i
 			break
 		}
 	}
-	key_start := len(msgs) - len(key_buf)
-
-	if len(key_buf) >= 12 {
-		MARKER_LEN :: 6 // esc + '[' + '2' + '0' + '0'/'1' + '~'
-		start_idx := -1
-		for i := 0; i <= len(key_buf) - MARKER_LEN; i += 1 {
-			if key_buf[i] == 27 &&
-			   key_buf[i + 1] == '[' &&
-			   key_buf[i + 2] == '2' &&
-			   key_buf[i + 3] == '0' &&
-			   key_buf[i + 4] == '0' &&
-			   key_buf[i + 5] == '~' {
-				start_idx = i
-				break
-			}
-		}
-		if start_idx >= 0 {
-			end_idx := -1
-			for i := start_idx + MARKER_LEN; i <= len(key_buf) - MARKER_LEN; i += 1 {
-				if key_buf[i] == 27 &&
-				   key_buf[i + 1] == '[' &&
-				   key_buf[i + 2] == '2' &&
-				   key_buf[i + 3] == '0' &&
-				   key_buf[i + 4] == '1' &&
-				   key_buf[i + 5] == '~' {
-					end_idx = i
-					break
-				}
-			}
-			if end_idx > start_idx {
-				sb: strings.Builder
-				defer strings.builder_destroy(&sb)
-				for i := start_idx + MARKER_LEN; i < end_idx; i += 1 {
-					r := key_buf[i]
-					if r == nc.NCKEY_ENTER {
-						r = '\n'
-					}
-					strings.write_rune(&sb, r)
-				}
-				paste_text := strings.clone(
-					strings.to_string(sb),
-					allocator = context.temp_allocator,
-				)
-
-				// Remove paste key events from msgs
-				rem_start := key_start + start_idx
-				rem_end := key_start + end_idx + MARKER_LEN
-				for i := rem_end - 1; i >= rem_start; i -= 1 {
-					ordered_remove(msgs, i)
-				}
-				append(msgs, Msg(PasteMsg{paste_text}))
-			}
+	if start < 0 {
+		return
+	}
+	end := -1
+	for i := start + MARKER_LEN; i <= len(key_buf) - MARKER_LEN; i += 1 {
+		if key_buf[i] == 27 &&
+		   key_buf[i + 1] == '[' &&
+		   key_buf[i + 2] == '2' &&
+		   key_buf[i + 3] == '0' &&
+		   key_buf[i + 4] == '1' &&
+		   key_buf[i + 5] == '~' {
+			end = i
+			break
 		}
 	}
+	if end <= start {
+		return
+	}
 
-	if app.editor.waiting {
-		append(msgs, Msg(EditorPoll{}))
+	sb: strings.Builder
+	defer strings.builder_destroy(&sb)
+	for i := start + MARKER_LEN; i < end; i += 1 {
+		r := key_buf[i]
+		if r == nc.NCKEY_ENTER {
+			r = '\n'
+		}
+		strings.write_rune(&sb, r)
 	}
-	if app.attach.waiting {
-		append(msgs, Msg(AttachPoll{}))
+	paste_text := strings.clone(strings.to_string(sb), allocator = context.temp_allocator)
+
+	// Remove the bracketed KeyPress msgs in reverse so indices stay valid.
+	for i := end + MARKER_LEN - 1; i >= start; i -= 1 {
+		ordered_remove(msgs, key_idx[i])
 	}
+	append(msgs, Msg(PasteMsg{paste_text}))
 }
 
 handle_msg :: proc(app: ^App, msg: Msg) {

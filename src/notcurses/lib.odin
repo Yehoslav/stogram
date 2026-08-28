@@ -1,6 +1,7 @@
 package notcurses
 
 import "core:c"
+import libc "core:c/libc"
 import "core:fmt"
 import "core:strings"
 
@@ -42,6 +43,33 @@ get_blocking :: proc(nc: ^Notcurses) -> (u32, NcInput) {
 	ni: NcInput
 	id := _get_blocking(nc, &ni)
 	return id, ni
+}
+
+// get_timeout blocks up to timeout_ms inside notcurses' own input layer for a
+// codepoint or special key. Returns (id, input, ok) where ok is true on a real
+// key, false on timeout. Unlike get_blocking, it returns on timeout so a
+// reader loop can still check its own stop flag (clean shutdown).
+get_timeout :: proc(nc: ^Notcurses, timeout_ms: u64) -> (u32, NcInput, bool) {
+	ni: NcInput
+
+	// notcurses_get() expects an ABSOLUTE deadline against CLOCK_MONOTONIC,
+	// so read the current monotonic time and add the timeout to it.
+	ts: libc.timespec
+	_clock_gettime(CLOCK_MONOTONIC, &ts)
+
+	ns := c.long((timeout_ms % 1000) * 1_000_000)
+	ts.tv_nsec += ns
+	if ts.tv_nsec >= 1_000_000_000 {
+		ts.tv_sec += 1
+		ts.tv_nsec -= 1_000_000_000
+	}
+	ts.tv_sec += libc.time_t(timeout_ms / 1000)
+
+	id := _get_timeout(nc, &ts, &ni)
+	if id == 0 {
+		return 0, {}, false // timeout
+	}
+	return id, ni, true
 }
 
 mice_enable :: proc(nc: ^Notcurses, events: MouseEvents) -> bool {

@@ -2,6 +2,9 @@ package main
 
 import "core:fmt"
 import "core:slice"
+import "core:strings"
+import "core:unicode"
+import "core:unicode/utf8"
 
 import tui "tui_layout"
 
@@ -11,23 +14,35 @@ import "tdlib"
 ModalType :: enum {
 	Delete,
 	Download,
+	SaveAs,
 }
 
 Modal :: struct {
-	active:  bool,
-	type:    ModalType,
-	chat_id: i64,
-	msg_id:  i64,
-	msg_ids: [dynamic]i64,
-	revoke:  bool,
+	active:      bool,
+	type:        ModalType,
+	chat_id:     i64,
+	msg_id:      i64,
+	msg_ids:     [dynamic]i64,
+	revoke:      bool,
+	name_buffer: [dynamic]rune,
+	name_cursor: int,
 }
 
-handle_modal_key :: proc(app: ^App, key: rune) -> bool {
+close_modal :: proc(app: ^App) {
+	app.modal.active = false
+	delete(app.modal.msg_ids)
+	app.modal.msg_ids = nil
+	clear(&app.modal.name_buffer)
+	app.modal.name_cursor = 0
+}
+
+handle_modal_key :: proc(app: ^App, key: rune, ch: rune) -> bool {
 	if !app.modal.active do return false
+	if app.modal.type == .SaveAs {
+		return handle_save_as_key(app, key, ch)
+	}
 	if key == 27 || key == 'n' {
-		app.modal.active = false
-		delete(app.modal.msg_ids)
-		app.modal.msg_ids = nil
+		close_modal(app)
 		return true
 	}
 	if app.modal.type == .Delete && key == 't' {
@@ -73,7 +88,7 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 					app.td,
 					tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
 				)
-				app.modal.active = false
+				close_modal(app)
 				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
 					ci := &app.chats[app.active_idx]
 					for i in 0 ..< count(&ci.messages) {
@@ -89,7 +104,7 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 				}
 				push_notification(app, "Message deleted")
 			}
-			app.modal.active = false
+			close_modal(app)
 		case .Download:
 			if app.active_idx >= 0 {
 				ci := &app.chats[app.active_idx]
@@ -104,13 +119,71 @@ handle_modal_key :: proc(app: ^App, key: rune) -> bool {
 					}
 				}
 			}
-			app.modal.active = false
+			close_modal(app)
 		case:
-			app.modal.active = false
+			close_modal(app)
 		}
 		return true
 	}
 	return true
+}
+
+handle_save_as_key :: proc(app: ^App, key: rune, ch: rune) -> bool {
+	m := &app.modal
+	switch key {
+	case 27:
+		close_modal(app)
+	case 10, 13, nc.NCKEY_ENTER:
+		perform_save(app)
+		close_modal(app)
+	case 127, 8, nc.NCKEY_BACKSPACE:
+		if m.name_cursor > 0 {
+			m.name_cursor -= 1
+			ordered_remove(&m.name_buffer, m.name_cursor)
+		}
+	case nc.NCKEY_DEL, 4:
+		if m.name_cursor < len(m.name_buffer) {
+			ordered_remove(&m.name_buffer, m.name_cursor)
+		}
+	case nc.NCKEY_LEFT, 2:
+		if m.name_cursor > 0 {m.name_cursor -= 1}
+	case nc.NCKEY_RIGHT, 6, 12:
+		if m.name_cursor < len(m.name_buffer) {m.name_cursor += 1}
+	case nc.NCKEY_HOME, 1:
+		m.name_cursor = 0
+	case nc.NCKEY_END, 5:
+		m.name_cursor = len(m.name_buffer)
+	case:
+		// Only accept genuine text-producing keys. Modifier-only keypresses
+		// (kitty protocol reports Shift/Ctrl/etc. as their own events, id in
+		// the NCKEY range) must not leak into the filename.
+		if unicode.is_graphic(ch) {
+			inject_at(&m.name_buffer, m.name_cursor, ch)
+			m.name_cursor += 1
+		}
+	}
+	return true
+}
+
+perform_save :: proc(app: ^App) {
+	raw_name := utf8.runes_to_string(app.modal.name_buffer[:])
+	defer delete(raw_name)
+	name := strings.trim_space(raw_name)
+	if len(name) == 0 {
+		push_notification(app, "No filename entered")
+		return
+	}
+	ci := find_chat_by_id(app.chats, app.modal.chat_id)
+	if ci == nil {
+		push_notification(app, "Chat not found")
+		return
+	}
+	msg := find_msg_by_id(&ci.messages, app.modal.msg_id)
+	if msg == nil {
+		push_notification(app, "Message not found")
+		return
+	}
+	save_message_file(app, msg, name)
 }
 
 
@@ -140,6 +213,21 @@ build_modal :: proc(app: ^App) {
 			{text = "Download this file?", color = app.theme.modal_title},
 			{text = ""},
 			{text = "y=yes  n=no", color = app.theme.modal_hint},
+		}
+	case .SaveAs:
+		name_before := utf8.runes_to_string(
+			app.modal.name_buffer[:app.modal.name_cursor],
+			context.temp_allocator,
+		)
+		name_after := utf8.runes_to_string(
+			app.modal.name_buffer[app.modal.name_cursor:],
+			context.temp_allocator,
+		)
+		display := fmt.tprintf("%s\u258e%s", name_before, name_after)
+		lines = {
+			{text = "Save file as:", color = app.theme.modal_title},
+			{text = fmt.tprintf(" ./%s", display), color = app.theme.text_primary},
+			{text = "Enter=save  Esc=cancel", color = app.theme.modal_hint},
 		}
 	}
 

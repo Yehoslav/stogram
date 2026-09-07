@@ -79,6 +79,24 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 	case 'E':
 		launch_editor(app)
 		return true
+	case 's':
+		if app.editor.waiting {return true}
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			if msg.media_type != .Text && msg.media_type != .Other {
+				if msg.file_id != 0 &&
+				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+					app.modal.active = true
+					app.modal.type = .Download
+					app.modal.chat_id = app.active_chat
+					app.modal.msg_id = msg.id
+				} else {
+					open_save_as_modal(app, msg)
+				}
+			}
+		}
+		return true
 	case 'I':
 		app.show_chat_info = !app.show_chat_info
 		return true
@@ -273,6 +291,22 @@ update_messages :: proc(app: ^App, key: rune) -> bool {
 		return true
 	}
 	return false
+}
+
+// open_save_as_modal pops up the Save-As name prompt pre-filled with the
+// original filename (or a sensible default) for the cursor message.
+open_save_as_modal :: proc(app: ^App, msg: ^MessageInfo) {
+	app.modal.active = true
+	app.modal.type = .SaveAs
+	app.modal.chat_id = app.active_chat
+	app.modal.msg_id = msg.id
+	clear(&app.modal.name_buffer)
+	name := default_save_name(msg)
+	defer delete(name)
+	for r in name {
+		append(&app.modal.name_buffer, r)
+	}
+	app.modal.name_cursor = len(app.modal.name_buffer)
 }
 
 build_messages_and_input :: proc(app: ^App) {

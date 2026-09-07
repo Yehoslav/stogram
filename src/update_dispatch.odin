@@ -266,6 +266,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					delete(m.file_local_path)
 					m.file_local_path = strings.clone(parsed.file_local_path)
 				}
+				if parsed.file_name != "" {
+					delete(m.file_name)
+					m.file_name = strings.clone(parsed.file_name)
+				}
 				if parsed.caption != "" {
 					delete(m.caption)
 					m.caption = strings.clone(parsed.caption)

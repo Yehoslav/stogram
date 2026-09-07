@@ -325,6 +325,71 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 	}
 }
 
+// ── Save file as ──
+
+save_ext_for_media :: proc(mt: MediaType) -> string {
+	#partial switch mt {
+	case .Photo:
+		return "jpg"
+	case .Sticker:
+		return "webp"
+	case .Video, .VideoNote, .Animation:
+		return "mp4"
+	case .Audio:
+		return "mp3"
+	case .VoiceNote:
+		return "ogg"
+	case:
+		return "bin"
+	}
+}
+
+// default_save_name returns the filename the Save-As modal is pre-filled
+// with: the original remote filename when available, else a generated name.
+default_save_name :: proc(msg: ^MessageInfo) -> string {
+	if msg.file_name != "" {
+		return strings.clone(base_filename(msg.file_name))
+	}
+	return fmt.aprintf("download_%d_%d.%s", msg.chat_id, msg.id, save_ext_for_media(msg.media_type))
+}
+
+// save_message_file copies a downloaded message's file from TDLib's cache
+// into the current working directory under `name`. Returns true on success.
+save_message_file :: proc(app: ^App, msg: ^MessageInfo, name: string) -> bool {
+	if msg.file_local_path == "" {
+		push_notification(app, "File not downloaded yet")
+		return false
+	}
+	if !os.exists(msg.file_local_path) {
+		push_notification(app, "File not found on disk")
+		return false
+	}
+	cwd: string
+	cwd_ok := false
+	if wd, err := os.get_working_directory(context.allocator); err == nil {
+		cwd = wd
+		cwd_ok = true
+	} else {
+		cwd = "."
+	}
+	defer if cwd_ok do delete(cwd)
+
+	dst := name
+	own_dst := false
+	defer if own_dst do delete(dst)
+	if !strings.has_prefix(name, "/") {
+		dst = fmt.aprintf("%s/%s", cwd, name)
+		own_dst = true
+	}
+
+	if err := os.copy_file(dst, msg.file_local_path); err != nil {
+		push_notification(app, fmt.aprintf("Save failed: %s", os.error_string(err)))
+		return false
+	}
+	push_notification(app, fmt.aprintf("Saved to ./%s", base_filename(dst)))
+	return true
+}
+
 reap_subprocesses :: proc(app: ^App) {
 	i := 0
 	for i < len(app.subprocesses) {

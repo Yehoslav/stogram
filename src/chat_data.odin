@@ -74,6 +74,7 @@ MessageInfo :: struct {
 	media_type:        MediaType,
 	file_id:           i32,
 	file_local_path:   string,
+	file_name:         string,
 	caption:           string,
 	pending:           bool,
 	edited:            bool,
@@ -87,6 +88,7 @@ MessageInfo :: struct {
 destroy_message :: proc(msg: ^MessageInfo) {
 	delete(msg.content)
 	delete(msg.file_local_path)
+	delete(msg.file_name)
 	delete(msg.caption)
 	delete(msg.forward_from_name)
 	delete(msg.reply_to_content)
@@ -298,6 +300,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		reply_to_msg_id   = reply_to_msg_id,
 		file_id           = parsed.file_id,
 		file_local_path   = strings.clone(parsed.file_local_path),
+		file_name         = strings.clone(parsed.file_name),
 		caption           = strings.clone(parsed.caption),
 		pending           = id < 0,
 		edited            = edited,

@@ -23,6 +23,19 @@ extract_file_from_obj :: proc(obj: json.Object, sub_key: string) -> (file_id: i3
 	return
 }
 
+extract_file_name :: proc(obj: json.Object, sub_key: string) -> string {
+	target: json.Object
+	if len(sub_key) > 0 {
+		sub, ok := tdlib.get_object(obj, sub_key)
+		if !ok {return ""}
+		target = sub
+	} else {
+		target = obj
+	}
+	name, _ := tdlib.get_string(target, "file_name")
+	return name
+}
+
 extract_caption :: proc(content_obj: json.Object) -> string {
 	if cap_obj, ok := tdlib.get_object(content_obj, "caption"); ok {
 		if t, ok := tdlib.get_string(cap_obj, "text"); ok && t != "" {
@@ -37,6 +50,7 @@ ParsedContent :: struct {
 	media_type:      MediaType,
 	file_id:         i32,
 	file_local_path: string,
+	file_name:       string,
 	caption:         string,
 }
 
@@ -93,6 +107,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "[Video]"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(video_obj, "video")
+			result.file_name = extract_file_name(content_obj, "video")
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {
@@ -109,6 +124,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "[Video Note]"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "video")
+			result.file_name = extract_file_name(content_obj, "video_note")
 		}
 	case "messageAudio":
 		result.media_type = .Audio
@@ -123,6 +139,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "[Audio]"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(audio_obj, "audio")
+			result.file_name = extract_file_name(content_obj, "audio")
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {
@@ -139,6 +156,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "[Voice]"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "voice")
+			result.file_name = extract_file_name(content_obj, "voice_note")
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {
@@ -153,6 +171,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "[Document]"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(doc_obj, "document")
+			result.file_name, _ = tdlib.get_string(doc_obj, "file_name")
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {
@@ -163,6 +182,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 		if anim_obj, ok := tdlib.get_object(content_obj, "animation"); ok {
 			result.content_str = "[GIF]"
 			result.file_id, result.file_local_path = extract_file_from_obj(anim_obj, "animation")
+			result.file_name = extract_file_name(content_obj, "animation")
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {

@@ -119,6 +119,7 @@ clean_app :: proc(app: ^App) {
 	strings.builder_destroy(&app.auth.info_buf)
 	strings.builder_destroy(&app.auth.prompt_buf)
 	delete(app.input_box.text)
+	delete(app.modal.name_buffer)
 }
 
 main :: proc() {
@@ -354,7 +355,7 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	ch := rune(ni.eff_text[0])
 	if ch == 0 {ch = key}
 
-	if handle_modal_key(app, key) do return
+	if handle_modal_key(app, key, ch) do return
 	if handle_search_key(app, ni) do return
 	if handle_chat_search_key(app, ni) do return
 	if update_auth(app, ni) do return

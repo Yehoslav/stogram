@@ -1,19 +1,6 @@
 package main
 
-import "core:fmt"
-import "core:log"
-import "core:unicode"
 import "core:unicode/utf8"
-
-import tui "tui_layout"
-
-import nc "notcurses"
-
-InputResult :: enum {
-	None,
-	Submitted,
-	Cancelled,
-}
 
 InputLine :: struct {
 	start:        int, // rune index (inclusive)
@@ -354,105 +341,7 @@ input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: in
 	return result
 }
 
-// ── Key processing ──
-
-input_box_process_key :: proc(box: ^InputBox, ni: nc.NcInput, avail_w: int) -> InputResult {
-	text_w := avail_w - INPUT_PREFIX_WIDTH
-	if text_w < 1 {text_w = 1}
-
-	key := ni.id
-	ch := rune(ni.eff_text[0])
-	if ch == 0 {ch = key}
-
-	if key == 10 || key == 13 || key == nc.NCKEY_ENTER {return .Submitted}
-	if key == 27 {return .Cancelled}
-
-	ctrl := ni.modifiers - {.NUMLOCK} == {.CTRL}
-
-	switch key {
-	case 127, 8, nc.NCKEY_BACKSPACE:
-		if ctrl do input_box_delete_word_backward(box)
-		else do input_box_backspace(box)
-	case nc.NCKEY_DEL:
-		input_box_delete(box)
-	case nc.NCKEY_LEFT:
-		input_box_move_left(box)
-	case nc.NCKEY_RIGHT:
-		input_box_move_right(box)
-	case nc.NCKEY_UP:
-		line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
-		if line_idx > 0 {
-			box.cursor_pos = input_display_to_cursor(box.text[:], line_idx - 1, col, text_w)
-		}
-	case nc.NCKEY_DOWN:
-		line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
-		box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
-	case:
-		if ctrl {
-			switch key {
-			case 'A':
-				// Ctrl+A — home
-				input_box_move_home(box)
-			case 'E':
-				// Ctrl+E — end
-				input_box_move_end(box)
-			case 'U':
-				// Ctrl+U — delete to start
-				input_box_delete_to_start(box)
-			case 'D':
-				// Ctrl+D — delete forward
-				input_box_delete(box)
-			case 'H':
-				// Ctrl+H — left
-				input_box_move_left(box)
-			case 'L':
-				// Ctrl+L — right
-				input_box_move_right(box)
-			case 'J':
-				// Ctrl+J — down
-				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
-				box.cursor_pos = input_display_to_cursor(box.text[:], line_idx + 1, col, text_w)
-				line_idx, col = input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
-				_ = col
-			case 'K':
-				// Ctrl+K — up
-				line_idx, col := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)
-				if line_idx > 0 {
-					box.cursor_pos = input_display_to_cursor(
-						box.text[:],
-						line_idx - 1,
-						col,
-						text_w,
-					)
-				}
-			}
-		} else if key < 32 {
-			// Legacy: raw control characters (some terminals still send these)
-			switch key {
-			case 1:
-				input_box_move_home(box)
-			case 5:
-				input_box_move_end(box)
-			case 23:
-				input_box_delete_word_backward(box)
-			case 21:
-				input_box_delete_to_start(box)
-			case 4:
-				input_box_delete(box)
-			case 2:
-				input_box_move_left(box)
-			case 6:
-				input_box_move_right(box)
-			}
-		} else if unicode.is_graphic(ch) {
-			input_box_add_rune(box, ch)
-		}
-	}
-
-	// Ensure cursor is visible in scroll viewport
-	input_box_ensure_cursor_visible(box, text_w)
-	return .None
-}
+// ── Cursor visibility ──
 
 input_box_ensure_cursor_visible :: proc(box: ^InputBox, text_w: int) {
 	line_idx, _ := input_cursor_to_display(box.text[:], box.cursor_pos, text_w)

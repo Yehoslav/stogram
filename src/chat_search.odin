@@ -2,10 +2,8 @@ package main
 
 import "core:fmt"
 import "core:strings"
-import "core:unicode"
 import "core:unicode/utf8"
 
-import nc "notcurses"
 import tui "tui_layout"
 
 // Incremental chat-name search for the chat list pane. Typing jumps the
@@ -99,43 +97,6 @@ chat_search_navigate :: proc(app: ^App, forward: bool) {
 	if app.chat_sel != prev {
 		preview_chat(app, app.chat_sel)
 	}
-}
-
-// Handles keys while the chat-name prompt is open. Swallows everything else
-// so list navigation doesn't fight the editor.
-handle_chat_search_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
-	s := &app.chat_search
-	if !s.active {return false}
-	key := ni.id
-	ch := rune(ni.eff_text[0])
-	if ch == 0 {ch = key}
-
-	switch key {
-	case 27:
-		cancel_chat_search(app)
-		return true
-	case 10, 13, nc.NCKEY_ENTER:
-		finish_chat_search(app)
-		return true
-	case 'j', nc.NCKEY_DOWN:
-		chat_search_navigate(app, true)
-		return true
-	case 'k', nc.NCKEY_UP:
-		chat_search_navigate(app, false)
-		return true
-	case nc.NCKEY_BACKSPACE, 8, 127:
-		if len(s.query) > 0 {
-			resize(&s.query, len(s.query) - 1)
-			chat_search_recompute(app)
-		}
-		return true
-	}
-	if ni.evtype == nc.EventType.Press && ch != 0 && unicode.is_graphic(ch) {
-		append(&s.query, ch)
-		chat_search_recompute(app)
-		return true
-	}
-	return true
 }
 
 build_chat_search_bar :: proc(app: ^App) {

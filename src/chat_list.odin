@@ -7,7 +7,6 @@ import "core:unicode/utf8"
 
 import tui "tui_layout"
 
-import nc "notcurses"
 import "tdlib"
 
 preview_chat :: proc(app: ^App, idx: int) {
@@ -40,36 +39,6 @@ preview_chat :: proc(app: ^App, idx: int) {
 	} else {
 		send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
 	}
-}
-
-update_chat_list :: proc(app: ^App, key: rune) -> bool {
-	if app.focus != .Chats {return false}
-	switch key {
-	case 'j', nc.NCKEY_DOWN:
-		count := len(app.chats)
-		if count > 0 && app.chat_sel < count - 1 {
-			app.chat_sel += 1
-			preview_chat(app, app.chat_sel)
-		}
-		return true
-	case 'k', nc.NCKEY_UP:
-		if app.chat_sel > 0 {
-			app.chat_sel -= 1
-			preview_chat(app, app.chat_sel)
-		}
-		return true
-	case 'l', nc.NCKEY_RIGHT, 10, 13, nc.NCKEY_ENTER:
-		if len(app.chats) > 0 {
-			sel := &app.chats[app.chat_sel]
-			if app.active_idx != app.chat_sel {
-				preview_chat(app, app.chat_sel)
-			}
-			tdlib.send(app.td, tdlib.open_chat(sel.id))
-			app.focus = .Messages
-		}
-		return true
-	}
-	return false
 }
 
 // chat_list_content emits chat rows directly inside the chats scroll container

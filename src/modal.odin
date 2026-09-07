@@ -1,15 +1,10 @@
 package main
 
 import "core:fmt"
-import "core:slice"
 import "core:strings"
-import "core:unicode"
 import "core:unicode/utf8"
 
 import tui "tui_layout"
-
-import nc "notcurses"
-import "tdlib"
 
 ModalType :: enum {
 	Delete,
@@ -34,135 +29,6 @@ close_modal :: proc(app: ^App) {
 	app.modal.msg_ids = nil
 	clear(&app.modal.name_buffer)
 	app.modal.name_cursor = 0
-}
-
-handle_modal_key :: proc(app: ^App, key: rune, ch: rune) -> bool {
-	if !app.modal.active do return false
-	if app.modal.type == .SaveAs {
-		return handle_save_as_key(app, key, ch)
-	}
-	if key == 27 || key == 'n' {
-		close_modal(app)
-		return true
-	}
-	if app.modal.type == .Delete && key == 't' {
-		app.modal.revoke = !app.modal.revoke
-		return true
-	}
-	if key == 'y' || key == 10 || key == 13 || key == nc.NCKEY_ENTER {
-		#partial switch app.modal.type {
-		case .Delete:
-			if len(app.modal.msg_ids) > 0 {
-				slice.sort(app.modal.msg_ids[:])
-				tdlib.send(
-					app.td,
-					tdlib.delete_messages(
-						app.modal.chat_id,
-						app.modal.msg_ids[:],
-						app.modal.revoke,
-					),
-				)
-				n := len(app.modal.msg_ids)
-				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
-					ci := &app.chats[app.active_idx]
-					for id in app.modal.msg_ids {
-						for i in 0 ..< count(&ci.messages) {
-							if get(&ci.messages, i).id == id {
-								destroy_message(get(&ci.messages, i))
-								remove_at(&ci.messages, i)
-								if ci.msg_cursor_id == id {
-									ci.msg_cursor_id = 0
-								}
-								delete_key(&ci.marked, id)
-								break
-							}
-						}
-					}
-				}
-				delete(app.modal.msg_ids)
-				app.modal.msg_ids = nil
-				push_notification(app, fmt.aprintf("Deleted %d message(s)", n))
-			} else {
-				// Single-message fallback.
-				tdlib.send(
-					app.td,
-					tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
-				)
-				close_modal(app)
-				if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
-					ci := &app.chats[app.active_idx]
-					for i in 0 ..< count(&ci.messages) {
-						if get(&ci.messages, i).id == app.modal.msg_id {
-							destroy_message(get(&ci.messages, i))
-							remove_at(&ci.messages, i)
-							if ci.msg_cursor_id == app.modal.msg_id {
-								ci.msg_cursor_id = 0
-							}
-							break
-						}
-					}
-				}
-				push_notification(app, "Message deleted")
-			}
-			close_modal(app)
-		case .Download:
-			if app.active_idx >= 0 {
-				ci := &app.chats[app.active_idx]
-				for i in 0 ..< count(&ci.messages) {
-					if get(&ci.messages, i).id == app.modal.msg_id {
-						msg := get(&ci.messages, i)
-						if msg.file_id != 0 {
-							tdlib.send(app.td, tdlib.download_file(msg.file_id))
-							push_notification(app, "Downloading...")
-						}
-						break
-					}
-				}
-			}
-			close_modal(app)
-		case:
-			close_modal(app)
-		}
-		return true
-	}
-	return true
-}
-
-handle_save_as_key :: proc(app: ^App, key: rune, ch: rune) -> bool {
-	m := &app.modal
-	switch key {
-	case 27:
-		close_modal(app)
-	case 10, 13, nc.NCKEY_ENTER:
-		perform_save(app)
-		close_modal(app)
-	case 127, 8, nc.NCKEY_BACKSPACE:
-		if m.name_cursor > 0 {
-			m.name_cursor -= 1
-			ordered_remove(&m.name_buffer, m.name_cursor)
-		}
-	case nc.NCKEY_DEL, 4:
-		if m.name_cursor < len(m.name_buffer) {
-			ordered_remove(&m.name_buffer, m.name_cursor)
-		}
-	case nc.NCKEY_LEFT, 2:
-		if m.name_cursor > 0 {m.name_cursor -= 1}
-	case nc.NCKEY_RIGHT, 6, 12:
-		if m.name_cursor < len(m.name_buffer) {m.name_cursor += 1}
-	case nc.NCKEY_HOME, 1:
-		m.name_cursor = 0
-	case nc.NCKEY_END, 5:
-		m.name_cursor = len(m.name_buffer)
-	case:
-		// Only accept genuine text-producing keys. Modifier-only keypresses
-		// (kitty protocol reports Shift/Ctrl/etc. as their own events, id in
-		// the NCKEY range) must not leak into the filename.
-		if unicode.is_graphic(ch) {
-			inject_at(&m.name_buffer, m.name_cursor, ch)
-			m.name_cursor += 1
-		}
-	}
-	return true
 }
 
 perform_save :: proc(app: ^App) {

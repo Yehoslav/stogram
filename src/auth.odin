@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:log"
 import "core:strings"
 
-import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
@@ -116,18 +115,6 @@ submit_input :: proc(app: ^App) {
 	}
 
 	input_box_clear(&app.input_box)
-}
-
-update_auth :: proc(app: ^App, ni: nc.NcInput) -> bool {
-	if app.focus != .Auth {return false}
-	#partial switch app.auth.step {
-	case .EnterPhone, .EnterCode, .EnterPassword:
-		if input_box_process_key(&app.input_box, ni, app.cached_root_width) == .Submitted {
-			submit_input(app)
-		}
-		return true
-	}
-	return false
 }
 
 build_auth :: proc(app: ^App) {

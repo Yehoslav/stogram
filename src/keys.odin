@@ -1,0 +1,76 @@
+package main
+
+import nc "notcurses"
+
+// ── Normalized key representation ──
+//
+// handle_key never inspects raw notcurses fields directly. Every event is first
+// reduced to a canonical KeyChord — a base key plus an exact modifier set — and
+// only bindings keyed by KeyChord are consulted. This is what makes "i",
+// "S-i" and "C-i" three distinct keys instead of three ways to hit one handler.
+//
+// Because bindings are pure data (keymatch tables), a user-config layer can
+// later swap/override tables without touching any dispatch logic.
+
+Mods :: bit_set[nc.KEY_MOD; u32]
+
+KeyChord :: struct {
+	key:  u32,
+	mods: Mods,
+}
+
+// Pre-built modifier sets for default bindings.
+M_SHIFT :: Mods{nc.KEY_MOD.SHIFT}
+M_CTRL :: Mods{nc.KEY_MOD.CTRL}
+M_ALT :: Mods{nc.KEY_MOD.ALT}
+
+// canonicalize_key normalizes a raw notcurses event into a KeyChord:
+//   - CAPSLOCK / NUMLOCK never change the meaning of a binding and are
+//     stripped from the modifier set.
+//   - Upper-case ASCII letters imply the SHIFT modifier unless Ctrl is held
+//     (classic terminal mode reports "I" with no modifier bits; kitty-style
+//     protocols report modifiers explicitly, but Ctrl+letter can surface as
+//     an upper-case id without a shift bit — treat that as plain Ctrl+letter).
+//   - Legacy control characters (0x01..0x1a) fold into their Ctrl+letter
+//     form so both legacy and kitty keyboard protocol reach the same
+//     binding. The values that double as real keys — BS(8), Tab(9), LF(10),
+//     CR(13) — keep their plain identities.
+canonicalize_key :: proc(ni: nc.NcInput) -> KeyChord {
+	mods := ni.modifiers - {.NUMLOCK, .CAPSLOCK}
+	key := u32(ni.id)
+
+	if key >= u32('A') && key <= u32('Z') {
+		if !(.SHIFT in mods) && !(.CTRL in mods) {
+			mods = mods + {.SHIFT}
+		}
+		key += 32
+	}
+
+	if mods == {} && key >= 1 && key <= 26 {
+		switch key {
+		case 8, 9, 10, 13:
+			// Backspace / Tab / Enter double as Ctrl letters — keep as-is.
+		case:
+			mods = mods + {.CTRL}
+			key += 96 // 0x01 -> 'a', 0x12 -> 'r', ...
+		}
+	}
+
+	return {key = key, mods = mods}
+}
+
+// effect_rune is the rune the key would produce as text (trusting eff_text,
+// falling back to the id for plain presses). It is 0 for non-text events.
+effect_rune :: proc(ni: nc.NcInput) -> rune {
+	if r := rune(ni.eff_text[0]); r != 0 {
+		return r
+	}
+	return ni.id
+}
+
+// insertable reports whether a chord may be treated as plain text. Only SHIFT
+// and ALT are safe companions for a printable char; Ctrl/Super/Hyper/Meta are
+// always structural and must be explicit bindings to do anything.
+insertable :: proc(chord: KeyChord) -> bool {
+	return chord.mods & {.CTRL, .SUPER, .HYPER, .META} == {}
+}

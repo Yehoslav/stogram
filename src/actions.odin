@@ -1,0 +1,819 @@
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:strings"
+
+import nc "notcurses"
+import "tdlib"
+
+// ── Action catalog ──
+//
+// Action is the stable contract between the (configurable) keymap tables and
+// the (fixed) application behavior. Remapping a key, or binding a new one, is
+// always "chord → Action"; the handler bodies below never change shape.
+Action :: enum {
+	// global
+	Quit,
+
+	// navigation / focus (Normal)
+	SwitchFocus,
+	ChatListDown,
+	ChatListUp,
+	OpenChat,
+	FocusChats,
+	MsgDown,
+	MsgUp,
+	JumpToReply,
+	JumpToNewest,
+	OpenMedia,
+	ClearMarks,
+
+	// messaging (Normal · Messages)
+	StartInsert,
+	Reply,
+	EditMessage,
+	LaunchEditor,
+	SaveMedia,
+	ToggleChatInfo,
+	ToggleAutoscroll,
+	ToggleMark,
+	Yank,
+	ForwardYank,
+	ExpandMessage,
+	DeleteMessage,
+	RefreshChatInfo,
+	AttachFiles,
+	Snapshot,
+
+	// panels / overlays
+	OpenProcsPanel,
+	ProcsClose,
+	ProcsDown,
+	ProcsUp,
+	ProcsKill,
+
+	// message search prompt + post-prompt navigation
+	StartSearch,
+	SearchSubmit,
+	SearchCancel,
+	SearchBackspace,
+	SearchNext,
+	SearchPrev,
+	SaveSearchResults,
+
+	// chat-name search prompt + post-prompt navigation
+	StartChatSearch,
+	ChatSearchSubmit,
+	ChatSearchCancel,
+	ChatSearchDown,
+	ChatSearchUp,
+	ChatSearchBackspace,
+	ChatNavNext,
+	ChatNavPrev,
+
+	// modal dialogs
+	ModalConfirm,
+	ModalCancel,
+	ModalToggleRevoke,
+	SaveAsConfirm,
+	SaveAsCancel,
+	SaveAsBackspace,
+	SaveAsDelete,
+	SaveAsLeft,
+	SaveAsRight,
+	SaveAsHome,
+	SaveAsEnd,
+
+	// input box / auth text entry
+	InputSubmit,
+	InputCancel,
+	InputBackspace,
+	InputDeleteWord,
+	InputDelete,
+	InputDeleteToStart,
+	InputLeft,
+	InputRight,
+	InputUp,
+	InputDown,
+	InputHome,
+	InputEnd,
+
+	None,
+}
+
+// input_text_w is the available text width for the input box / auth prompts,
+// after the chat-list and chat-info panes are accounted for.
+input_text_w :: proc(app: ^App, mode: Mode) -> int {
+	avail := app.cached_root_width
+	if mode != .AuthPrompt {
+		avail -= 25
+		if app.show_chat_info {avail -= 30}
+	}
+	return max(avail - INPUT_PREFIX_WIDTH, 1)
+}
+
+dispatch_action :: proc(
+	app: ^App,
+	a: Action,
+	mode: Mode,
+	focus: FocusPane,
+	chord: KeyChord,
+	ni: nc.NcInput,
+) {
+	#partial switch a {
+	case .Quit:
+		if app.input_box.is_typing {return}
+		if app.editor.waiting {
+			_ = os.process_kill(app.editor.process)
+			app.editor.waiting = false
+			cleanup_editor(app)
+		}
+		for &e in app.subprocesses {
+			_ = os.process_kill(e.process)
+			delete(e.label)
+		}
+		delete(app.subprocesses)
+		tdlib.send(app.td, tdlib.close())
+		app.auth.step = .Closing
+
+	case .SwitchFocus:
+		if app.focus == .Chats && app.active_idx >= 0 {
+			app.focus = .Messages
+		} else if app.focus == .Messages {
+			app.focus = .Chats
+		}
+
+	case .ChatListDown:
+		if app.focus != .Chats {return}
+		count := len(app.chats)
+		if count > 0 && app.chat_sel < count - 1 {
+			app.chat_sel += 1
+			preview_chat(app, app.chat_sel)
+		}
+
+	case .ChatListUp:
+		if app.focus != .Chats {return}
+		if app.chat_sel > 0 {
+			app.chat_sel -= 1
+			preview_chat(app, app.chat_sel)
+		}
+
+	case .OpenChat:
+		if app.focus != .Chats {return}
+		if len(app.chats) > 0 {
+			sel := &app.chats[app.chat_sel]
+			if app.active_idx != app.chat_sel {
+				preview_chat(app, app.chat_sel)
+			}
+			tdlib.send(app.td, tdlib.open_chat(sel.id))
+			app.focus = .Messages
+		}
+
+	case .FocusChats:
+		if app.active_idx < 0 {return}
+		app.focus = .Chats
+
+	case .ClearMarks:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		if len(ci.marked) > 0 {
+			clear(&ci.marked)
+			push_notification(app, "Marks cleared")
+		}
+
+	case .StartInsert:
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		app.input_box.is_typing = true
+		input_box_clear(&app.input_box)
+		push_notification(app, "Input box opened")
+
+	case .Reply:
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			app.input_box.reply_target.msg_id = msg.id
+			app.input_box.reply_target.sender = get_sender_name(app, msg)
+			app.input_box.reply_target.snippet = msg.content
+			if nl := strings.index_byte(app.input_box.reply_target.snippet, '\n'); nl >= 0 {
+				app.input_box.reply_target.snippet = app.input_box.reply_target.snippet[:nl]
+			}
+		}
+		app.input_box.is_typing = true
+		input_box_clear(&app.input_box)
+
+	case .EditMessage:
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			app.input_box.editing_msg_id = msg.id
+			input_box_clear(&app.input_box)
+			input_box_add_text(&app.input_box, msg.content)
+			app.input_box.is_typing = true
+		}
+
+	case .LaunchEditor:
+		launch_editor(app)
+
+	case .SaveMedia:
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			if msg.media_type != .Text && msg.media_type != .Other {
+				if msg.file_id != 0 &&
+				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+					app.modal.active = true
+					app.modal.type = .Download
+					app.modal.chat_id = app.active_chat
+					app.modal.msg_id = msg.id
+				} else {
+					open_save_as_modal(app, msg)
+				}
+			}
+		}
+
+	case .ToggleChatInfo:
+		app.show_chat_info = !app.show_chat_info
+
+	case .ToggleAutoscroll:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		if ci.autoscroll {
+			ci.autoscroll = false
+			if count(&ci.messages) > 0 {
+				ci.msg_cursor_id = front(&ci.messages).id
+				ci.recentre = true
+			}
+			push_notification(app, "Auto-scroll off")
+		} else {
+			ci.autoscroll = true
+			ci.msg_cursor_id = 0
+			ci.msg_scroll = 0
+			push_notification(app, "Auto-scroll on — F to stop")
+		}
+
+	case .ToggleMark:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg_id := get(&ci.messages, cursor_idx).id
+			if _, exists := ci.marked[msg_id]; exists {
+				delete_key(&ci.marked, msg_id)
+			} else {
+				ci.marked[msg_id] = true
+			}
+		}
+
+	case .Yank:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		clear(&app.yank_msg_ids)
+		app.yank_chat_id = app.active_chat
+		if len(ci.marked) > 0 {
+			texts: [dynamic]string
+			for i in 0 ..< count(&ci.messages) {
+				msg := get(&ci.messages, i)
+				if _, ok := ci.marked[msg.id]; ok {
+					append(&app.yank_msg_ids, msg.id)
+					if len(msg.content) > 0 {
+						append(&texts, msg.content)
+					}
+				}
+			}
+			n := len(app.yank_msg_ids)
+			joined := strings.join(texts[:], "\n", context.temp_allocator)
+			if len(joined) > 0 {
+				r, w, err := os.pipe()
+				if err == nil {
+					_, _ = os.write(w, transmute([]byte)joined)
+					os.close(w)
+					p, p_err := os.process_start(os.Process_Desc{command = {"wl-copy"}, stdin = r})
+					os.close(r)
+					if p_err == nil {
+						track_subprocess(app, p, "wl-copy")
+					}
+				}
+			}
+			delete(texts)
+			push_notification(app, fmt.aprintf("Yanked %d messages — p pastes (forwards)", n))
+		} else {
+			cursor_idx := get_cursor_idx(ci)
+			if cursor_idx < count(&ci.messages) {
+				msg := get(&ci.messages, cursor_idx)
+				append(&app.yank_msg_ids, msg.id)
+				if len(msg.content) > 0 {
+					r, w, err := os.pipe()
+					if err == nil {
+						_, _ = os.write(w, transmute([]byte)msg.content)
+						os.close(w)
+						p, p_err := os.process_start(
+							os.Process_Desc{command = {"wl-copy"}, stdin = r},
+						)
+						os.close(r)
+						if p_err == nil {
+							track_subprocess(app, p, "wl-copy")
+						}
+					}
+				}
+				push_notification(app, "Yanked — p pastes (forwards)")
+			}
+		}
+
+	case .ForwardYank:
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		if len(app.yank_msg_ids) == 0 {
+			push_notification(app, "Nothing yanked")
+			return
+		}
+		slice.sort(app.yank_msg_ids[:])
+		tdlib.send(
+			app.td,
+			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_ids[:]),
+		)
+		push_notification(
+			app,
+			fmt.aprintf("Forwarding %d message(s) to %s", len(app.yank_msg_ids), ci.title),
+		)
+
+	case .ExpandMessage:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			m := get(&ci.messages, cursor_idx)
+			m.expanded = !m.expanded
+		}
+
+	case .MsgDown:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx > 0 {
+			ci.msg_cursor_id = get(&ci.messages, cursor_idx - 1).id
+			mark_cursor_seen(app, ci)
+			if cursor_idx - 1 == 0 &&
+			   !ci.bot_loaded &&
+			   !history_request_pending(app, ci.id, .Newer) {
+				send_history_request(app, ci.id, 31, front(&ci.messages).id, -30, .Newer)
+			}
+		}
+
+	case .MsgUp:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) - 1 {
+			ci.msg_cursor_id = get(&ci.messages, cursor_idx + 1).id
+			mark_cursor_seen(app, ci)
+			if cursor_idx + 1 == count(&ci.messages) - 1 &&
+			   !ci.top_loaded &&
+			   !history_request_pending(app, ci.id, .Older) {
+				send_history_request(app, ci.id, 50, back(&ci.messages).id, 0, .Older)
+			}
+		}
+
+	case .JumpToReply:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			if msg.reply_to_msg_id != 0 {
+				found := false
+				for i in 0 ..< count(&ci.messages) {
+					if get(&ci.messages, i).id == msg.reply_to_msg_id {
+						ci.msg_cursor_id = msg.reply_to_msg_id
+						ci.recentre = true
+						found = true
+						break
+					}
+				}
+				if !found && !history_request_pending(app, ci.id, .AroundReply) {
+					send_history_request(
+						app,
+						ci.id,
+						21,
+						msg.reply_to_msg_id,
+						-10,
+						.AroundReply,
+						target_id = msg.reply_to_msg_id,
+					)
+				}
+			}
+		}
+
+	case .JumpToNewest:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		if count(&ci.messages) > 0 {
+			ci.msg_cursor_id = front(&ci.messages).id
+			ci.recentre = true
+		}
+		if !ci.bot_loaded && !history_request_pending(app, ci.id, .Initial) {
+			send_history_request(app, ci.id, 50, 0, 0, .Initial)
+			push_notification(app, "Loading newest messages...")
+		}
+
+	case .OpenMedia:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx < count(&ci.messages) {
+			msg := get(&ci.messages, cursor_idx)
+			if msg.media_type != .Text && msg.media_type != .Other {
+				if msg.file_id != 0 &&
+				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+					app.modal.active = true
+					app.modal.type = .Download
+					app.modal.chat_id = app.active_chat
+					app.modal.msg_id = msg.id
+				} else {
+					launch_media(app, msg)
+				}
+			}
+		}
+
+	case .DeleteMessage:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if len(ci.marked) > 0 {
+			app.modal.active = true
+			app.modal.type = .Delete
+			app.modal.chat_id = app.active_chat
+			app.modal.msg_id = 0
+			app.modal.msg_ids = make([dynamic]i64)
+			for id, _ in ci.marked {
+				append(&app.modal.msg_ids, id)
+			}
+			app.modal.revoke = true
+		} else if cursor_idx < count(&ci.messages) {
+			app.modal.active = true
+			app.modal.type = .Delete
+			app.modal.chat_id = app.active_chat
+			app.modal.msg_id = get(&ci.messages, cursor_idx).id
+			app.modal.msg_ids = nil
+			app.modal.revoke = true
+		}
+
+	case .RefreshChatInfo:
+		if app.active_idx < 0 {return}
+		push_notification(app, "Refreshing chat info...")
+		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
+
+	case .AttachFiles:
+		if app.attach.waiting {return}
+		if mode == .Insert {
+			if app.input_box.editing_msg_id != 0 {
+				push_notification(app, "Cannot attach while editing")
+			} else {
+				launch_file_picker(app, false)
+			}
+		} else if focus == .Messages && app.active_idx >= 0 {
+			if app.editor.waiting {return}
+			launch_file_picker(app, true)
+		}
+
+	case .Snapshot:
+		when CAPTURE_SESSION {
+			if app.active_idx >= 0 {
+				if capture_snapshot(app) {
+					chat_name := app.chats[app.active_idx].title
+					push_notification(app, fmt.aprintf("Snapshot saved for %s", chat_name))
+				} else {
+					push_notification(app, "Failed to save snapshot")
+				}
+			}
+		}
+
+	case .OpenProcsPanel:
+		if app.input_box.is_typing {return}
+		if app.editor.waiting {return}
+		if app.search.active || app.chat_search.active {return}
+		if len(app.chats) == 0 {return}
+		app.procs_panel.open = true
+		app.procs_panel.sel = 0
+
+	case .ProcsClose:
+		app.procs_panel.open = false
+
+	case .ProcsDown:
+		if len(app.subprocesses) > 0 {
+			app.procs_panel.sel = min(app.procs_panel.sel + 1, len(app.subprocesses) - 1)
+		}
+
+	case .ProcsUp:
+		if app.procs_panel.sel > 0 {app.procs_panel.sel -= 1}
+
+	case .ProcsKill:
+		kill_subprocess(app, app.procs_panel.sel)
+
+	case .StartSearch:
+		if app.editor.waiting {return}
+		if app.search.active || app.input_box.is_typing {return}
+		if app.active_idx < 0 {return}
+		app.search.active = true
+		clear(&app.search.query)
+		app.search.pending = false
+		app.search.total = 0
+		app.search.match_idx = 0
+		clear(&app.search.match_ids)
+		app.search.chat_id = app.active_chat
+
+	case .SearchSubmit:
+		if !app.search.pending {
+			search_execute(app)
+			app.search.active = false
+		}
+
+	case .SearchCancel:
+		clear(&app.search.query)
+		app.search.active = false
+
+	case .SearchBackspace:
+		if len(app.search.query) > 0 {
+			resize(&app.search.query, len(app.search.query) - 1)
+		}
+
+	case .SearchNext:
+		if app.editor.waiting {return}
+		search_navigate(app, true)
+
+	case .SearchPrev:
+		if app.editor.waiting {return}
+		search_navigate(app, false)
+
+	case .SaveSearchResults:
+		search_save_to_file(app)
+
+	case .StartChatSearch:
+		if app.editor.waiting {return}
+		if app.chat_search.active || app.input_box.is_typing {return}
+		if len(app.chats) == 0 {return}
+		start_chat_search(app)
+
+	case .ChatSearchSubmit:
+		finish_chat_search(app)
+
+	case .ChatSearchCancel:
+		cancel_chat_search(app)
+
+	case .ChatSearchDown:
+		chat_search_navigate(app, true)
+
+	case .ChatSearchUp:
+		chat_search_navigate(app, false)
+
+	case .ChatSearchBackspace:
+		s := &app.chat_search
+		if len(s.query) > 0 {
+			resize(&s.query, len(s.query) - 1)
+			chat_search_recompute(app)
+		}
+
+	case .ChatNavNext:
+		if app.editor.waiting {return}
+		if !app.chat_search.active && app.focus == .Chats {
+			chat_search_navigate(app, true)
+		}
+
+	case .ChatNavPrev:
+		if app.editor.waiting {return}
+		if !app.chat_search.active && app.focus == .Chats {
+			chat_search_navigate(app, false)
+		}
+
+	case .ModalConfirm:
+		confirm_modal(app)
+
+	case .ModalCancel:
+		close_modal(app)
+
+	case .ModalToggleRevoke:
+		app.modal.revoke = !app.modal.revoke
+
+	case .SaveAsConfirm:
+		perform_save(app)
+		close_modal(app)
+
+	case .SaveAsCancel:
+		close_modal(app)
+
+	case .SaveAsBackspace:
+		m := &app.modal
+		if m.name_cursor > 0 {
+			m.name_cursor -= 1
+			ordered_remove(&m.name_buffer, m.name_cursor)
+		}
+
+	case .SaveAsDelete:
+		m := &app.modal
+		if m.name_cursor < len(m.name_buffer) {
+			ordered_remove(&m.name_buffer, m.name_cursor)
+		}
+
+	case .SaveAsLeft:
+		if app.modal.name_cursor > 0 {app.modal.name_cursor -= 1}
+
+	case .SaveAsRight:
+		if app.modal.name_cursor < len(app.modal.name_buffer) {app.modal.name_cursor += 1}
+
+	case .SaveAsHome:
+		app.modal.name_cursor = 0
+
+	case .SaveAsEnd:
+		app.modal.name_cursor = len(app.modal.name_buffer)
+
+	case .InputSubmit:
+		input_submit(app, mode)
+
+	case .InputCancel:
+		if mode == .AuthPrompt {return}
+		app.input_box.is_typing = false
+		app.input_box.editing_msg_id = 0
+		app.input_box.reply_target.msg_id = 0
+		clear_attachments(app)
+
+	case .InputBackspace:
+		input_box_backspace(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputDeleteWord:
+		input_box_delete_word_backward(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputDelete:
+		input_box_delete(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputDeleteToStart:
+		input_box_delete_to_start(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputLeft:
+		input_box_move_left(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputRight:
+		input_box_move_right(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputUp:
+		text_w := input_text_w(app, mode)
+		line_idx, col := input_cursor_to_display(app.input_box.text[:], app.input_box.cursor_pos, text_w)
+		if line_idx > 0 {
+			app.input_box.cursor_pos = input_display_to_cursor(app.input_box.text[:], line_idx - 1, col, text_w)
+		}
+		input_box_ensure_cursor_visible(&app.input_box, text_w)
+
+	case .InputDown:
+		text_w := input_text_w(app, mode)
+		line_idx, col := input_cursor_to_display(app.input_box.text[:], app.input_box.cursor_pos, text_w)
+		app.input_box.cursor_pos = input_display_to_cursor(app.input_box.text[:], line_idx + 1, col, text_w)
+		input_box_ensure_cursor_visible(&app.input_box, text_w)
+
+	case .InputHome:
+		input_box_move_home(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .InputEnd:
+		input_box_move_end(&app.input_box)
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
+
+	case .None:
+		// no-op
+	}
+}
+
+// input_submit sends the composed message (or advances an auth step),
+// depending on which mode is asking.
+input_submit :: proc(app: ^App, mode: Mode) {
+	if mode == .AuthPrompt {
+		submit_input(app)
+		return
+	}
+	text := input_box_text(&app.input_box)
+	defer delete(text)
+	n_attach := len(app.attach.files)
+	if n_attach > 0 {
+		reply_id := app.input_box.reply_target.msg_id
+		send_attachments(app, app.active_chat, text, reply_id)
+	} else if len(text) > 0 {
+		if app.input_box.editing_msg_id != 0 {
+			tdlib.send(
+				app.td,
+				tdlib.edit_message_text(
+					app.active_chat,
+					app.input_box.editing_msg_id,
+					text,
+				),
+			)
+		} else if app.input_box.reply_target.msg_id != 0 {
+			tdlib.send(
+				app.td,
+				tdlib.send_message_with_reply(
+					app.active_chat,
+					text,
+					app.input_box.reply_target.msg_id,
+				),
+			)
+		} else {
+			tdlib.send(app.td, tdlib.send_message(app.active_chat, text))
+		}
+	}
+	input_box_clear(&app.input_box)
+	app.input_box.is_typing = false
+	app.input_box.editing_msg_id = 0
+	app.input_box.reply_target.msg_id = 0
+}
+
+// confirm_modal executes the confirm action of the open Delete/Download modal
+// (the SaveAs modal is handled by the SaveAs* actions).
+confirm_modal :: proc(app: ^App) {
+	#partial switch app.modal.type {
+	case .Delete:
+		if len(app.modal.msg_ids) > 0 {
+			slice.sort(app.modal.msg_ids[:])
+			tdlib.send(
+				app.td,
+				tdlib.delete_messages(
+					app.modal.chat_id,
+					app.modal.msg_ids[:],
+					app.modal.revoke,
+				),
+			)
+			n := len(app.modal.msg_ids)
+			if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
+				ci := &app.chats[app.active_idx]
+				for id in app.modal.msg_ids {
+					for i in 0 ..< count(&ci.messages) {
+						if get(&ci.messages, i).id == id {
+							destroy_message(get(&ci.messages, i))
+							remove_at(&ci.messages, i)
+							if ci.msg_cursor_id == id {
+								ci.msg_cursor_id = 0
+							}
+							delete_key(&ci.marked, id)
+							break
+						}
+					}
+				}
+			}
+			delete(app.modal.msg_ids)
+			app.modal.msg_ids = nil
+			push_notification(app, fmt.aprintf("Deleted %d message(s)", n))
+		} else {
+			tdlib.send(
+				app.td,
+				tdlib.delete_messages(app.modal.chat_id, {app.modal.msg_id}, app.modal.revoke),
+			)
+			close_modal(app)
+			if app.active_chat == app.modal.chat_id && app.active_idx >= 0 {
+				ci := &app.chats[app.active_idx]
+				for i in 0 ..< count(&ci.messages) {
+					if get(&ci.messages, i).id == app.modal.msg_id {
+						destroy_message(get(&ci.messages, i))
+						remove_at(&ci.messages, i)
+						if ci.msg_cursor_id == app.modal.msg_id {
+							ci.msg_cursor_id = 0
+						}
+						break
+					}
+				}
+			}
+			push_notification(app, "Message deleted")
+		}
+		close_modal(app)
+	case .Download:
+		if app.active_idx >= 0 {
+			ci := &app.chats[app.active_idx]
+			for i in 0 ..< count(&ci.messages) {
+				if get(&ci.messages, i).id == app.modal.msg_id {
+					msg := get(&ci.messages, i)
+					if msg.file_id != 0 {
+						tdlib.send(app.td, tdlib.download_file(msg.file_id))
+						push_notification(app, "Downloading...")
+					}
+					break
+				}
+			}
+		}
+		close_modal(app)
+	case:
+		close_modal(app)
+	}
+}

@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
-import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
@@ -419,33 +418,6 @@ kill_subprocess :: proc(app: ^App, idx: int) {
 	e := &app.subprocesses[idx]
 	_ = os.process_kill(e.process)
 	push_notification(app, fmt.aprintf("Killed %s", e.label))
-}
-
-handle_procs_panel_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
-	p := &app.procs_panel
-	if !p.open do return false
-	key := ni.id
-
-	if ni.modifiers - {.NUMLOCK} == {.SHIFT} {
-		if key == 'P' do p.open = false
-		return true
-	}
-
-	if ni.modifiers - {.NUMLOCK} != {} do return false
-
-	switch key {
-	case 'j', nc.NCKEY_DOWN:
-		if len(app.subprocesses) > 0 {
-			p.sel = min(p.sel + 1, len(app.subprocesses) - 1)
-		}
-	case 'k', nc.NCKEY_UP:
-		if p.sel > 0 do p.sel -= 1
-	case 'x', 'd':
-		kill_subprocess(app, p.sel)
-	case nc.NCKEY_ESC:
-		p.open = false
-	}
-	return true
 }
 
 build_procs_panel :: proc(app: ^App) {

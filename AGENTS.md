@@ -187,6 +187,9 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 
 ## Relevant Files
 - `/src/main.odin` — Entry point, auth flow, UI drawing loop, logger setup, API credentials
+- `/src/keys.odin` — KeyChord normalization + modifier canonicalization
+- `/src/keymap.odin` — Mode enum, binding tables, active_mode, handle_key
+- `/src/actions.odin` — Action enum, dispatch_action, key-action catalog
 - `/src/messages.odin` — Message display, display rows, input_box_measure callback
 - `/src/input_box.odin` — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
 - `/src/chat_list.odin` — Chat list pane: update, draw, preview
@@ -266,6 +269,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - **Overlays emitted after the tree** (not as render procs): status marks (edited ✎ / seen ◆✓) and stickers via `msg_content_overlays`, input cursor grapheme/block via `input_box_overlay` (recomputes wrapped lines from the resolved rect), chat-list separator via `chat_list_overlay`. Removed `measure_text_proc`/`measure_tui_text`/`text_lines`/`rune_count`/`input_box_width` dead code. Sticker frames use `ctx.graphic_planes` (destroyed at frame start, re-created during render).
 - **Partial graphic rendering (crop-and-blit)**: stickers now render even when only partially scrolled into view instead of vanishing. `Render_Command` gains a `clip: Rect` (graphics only; w/h≤0 = no clip); `emit_graphic(ctx, rect, clip, path)`. `render_graphic` intersects the rect with the clip and, when partial, extracts the visible rows from the source pixel data (via the newly bound `Ncvisual.data` field + `ncvisual_from_rgba`), creates a cropped ncvisual, and blits it with `Ncscale.Scale` to the visible plane — this produces a faithful "window" into the full render without aspect distortion. The `ncvisual_options` subregion fields (`begy/begx/leny/lenx`) are not usable for viewport clipping because `scale_visual` resizes the whole image to the plane before the blitter runs. `msg_content_overlays` passes the pane rect as clip (with a 1-row bottom margin to avoid input-box overlap); fully-visible fast path (whole visual) is unchanged.
 - Save media to disk: `s` on a media message opens a `SaveAs` modal pre-filled with the original filename (from a new `MessageInfo.file_name`, extracted in `content_parse.odin` for document/video/audio/voice/video-note/animation); not-yet-downloaded files open the existing Download modal first. The name prompt is a text-entry modal (`Modal.name_buffer`/`name_cursor`, Edit/Move keys, caret `▎` shown in `build_modal`). Enter copies the file from TDLib's cache into the current working directory via `os.copy_file` (`save_message_file` in `subprocess.odin`), with `default_save_name`/`save_ext_for_media` generating `download_<chat>_<msg>.<ext>` fallbacks.
+- **Modal/mode-aware key system** (replaced the one big `handle_key` switch): every keypress is normalized in `keys.odin` into a canonical `KeyChord{key, mods}` (`canonicalize_key`: strips NUMLOCK/CAPSLOCK; uppercase ASCII implies SHIFT unless Ctrl held; legacy control chars 0x01..0x1a fold into Ctrl+letter, but BS(8)/Tab(9)/LF(10)/CR(13) keep plain identity). `keymap.odin` defines `Mode` (Normal/Insert/Search/ChatSearch/Modal/SaveAs/ProcsPanel/AuthPrompt), per-`FocusPane` Normal tables plus overlay tables, and `active_mode(app)` resolves the active table by overlay precedence: Modal → Search → ChatSearch → ProcsPanel → AuthPrompt (only during Enter* auth steps) → Insert (focus==Messages && is_typing) → Normal. `keybinds` live on `App` (`default_keybinds()`); bindings are exact-match chords → `Action` enum values (pure data, no modifier wildcarding — `i`, `S-i`, `C-i` are three different keys). New `handle_key` (keymap.odin) filters `.Release`, canonicalizes, looks up, and either dispatches to `dispatch_action` (actions.odin, a `#partial switch` over the ~70-action catalog) or routes printable text via `handle_unbound` into the focused field (input box / modal name / search / chat-search query). `insertable()` blocks Ctrl/Super/Hyper/Meta from ever inserting text. All old per-pane key handlers (`update_auth`, `update_chat_list`, `update_messages`, `handle_modal_key`, `handle_search_key`, `handle_chat_search_key`, `handle_procs_panel_key`, `input_box_process_key`, old `handle_key`) deleted; their bodies live on as `Action` cases. User-config basket: remapping = swapping `[]Binding` tables, no dispatch changes needed.
 
 ### In Progress
 - **Approach C — threaded readers feeding a unified channel** (idle CPU / memory fix):
@@ -290,6 +294,6 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 
 ## Next Steps
 1. More content types (photo, voice captions)
-2. Vim-like key mode system (normal/insert/visual/command)
+2. Vim-like modes on top of the mode system (add Visual/Command as new `Mode` values + tables)
 3. Animated sticker formats (TGS Lottie, WebM)
-4. Lua/Umka configuration (post-prototype)
+4. User-configurable keybindings (swap `[]Binding` tables from a config file — pure data, no dispatch changes)

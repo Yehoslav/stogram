@@ -6,10 +6,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
-import "core:unicode"
 import "core:unicode/utf8"
 
-import nc "notcurses"
 import "tdlib"
 import tui "tui_layout"
 
@@ -85,39 +83,6 @@ search_execute :: proc(app: ^App) {
 	token := fmt.tprintf("search_%d", app.next_history_token)
 	app.next_history_token += 1
 	tdlib.send(app.td, tdlib.search_chat_messages(app.active_chat, query, token))
-}
-
-// Handles keys while the search prompt is open (`/` typing mode).
-handle_search_key :: proc(app: ^App, ni: nc.NcInput) -> bool {
-	if !app.search.active {return false}
-	key := ni.id
-	ch := rune(ni.eff_text[0])
-	if ch == 0 {ch = key}
-
-	if key == 27 {
-		clear(&app.search.query)
-		app.search.active = false
-		return true
-	}
-	if key == 10 || key == 13 || key == nc.NCKEY_ENTER {
-		if !app.search.pending {
-			search_execute(app)
-			app.search.active = false
-		}
-		return true
-	}
-	if key == nc.NCKEY_BACKSPACE || key == 8 || key == 127 {
-		if len(app.search.query) > 0 {
-			new_len := len(app.search.query) - 1
-			resize(&app.search.query, new_len)
-		}
-		return true
-	}
-	if ni.evtype == nc.EventType.Press && ch != 0 && unicode.is_graphic(ch) {
-		append(&app.search.query, ch)
-		return true
-	}
-	return true
 }
 
 search_save_to_file :: proc(app: ^App) {

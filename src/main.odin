@@ -82,6 +82,7 @@ App :: struct {
 	subprocesses:           [dynamic]Proc_Entry,
 	procs_panel:            Procs_Panel,
 	notifications:          [dynamic]Notification,
+	paste:                  PasteState,
 	next_history_token:     u64,
 	pending_history:        map[string]HistoryRequest,
 	pending_single_replies: map[string]struct {
@@ -126,6 +127,7 @@ clean_app :: proc(app: ^App) {
 	cleanup_attach_tmp(app)
 	delete(app.attach.files)
 	delete(app.yank_msg_ids)
+	paste_destroy(&app.paste)
 	strings.builder_destroy(&app.title_buf)
 	strings.builder_destroy(&app.auth.info_buf)
 	strings.builder_destroy(&app.auth.prompt_buf)
@@ -185,6 +187,9 @@ main :: proc() {
 	}
 	defer nc.destroy(ncs)
 	_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'h'})
+	defer {
+		_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'l'})
+	}
 
 	plane := nc.stdplane(ncs)
 
@@ -241,8 +246,8 @@ app_loop :: proc(app: ^App) {
 
 		free_all(context.temp_allocator)
 		event_center_drain(&app.ev, &msgs)
+		flush_expired_paste_prefix(app, &msgs)
 		reap_subprocesses(app)
-		collapse_paste(app, &msgs)
 		if app.editor.waiting {
 			append(&msgs, Msg(EditorPoll{}))
 		}
@@ -342,25 +347,13 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	case TDLibEvent:
 		handle_update(app, m.obj)
 	case KeyPress:
-		handle_key(app, m)
+		handle_paste_key(app, m)
 	case EditorPoll:
 		handle_editor_done(app)
 	case AttachPoll:
 		handle_attach_done(app)
 	case PasteMsg:
-		if app.focus == .Messages && app.active_idx >= 0 && app.input_box.is_typing {
-			input_box_add_text(&app.input_box, m.text)
-			input_box_ensure_cursor_visible(
-				&app.input_box,
-				max(
-					app.cached_root_width -
-					25 -
-					(app.show_chat_info ? 30 : 0) -
-					INPUT_PREFIX_WIDTH,
-					1,
-				),
-			)
-		}
+		insert_pasted_text(app, m.text)
 	}
 }
 

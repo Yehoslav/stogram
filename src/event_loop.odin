@@ -182,6 +182,13 @@ event_center_wait :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg) {
 
 // Poll cadence (ms) for the next scheduled work, or <= 0 for idle.
 next_poll_ms :: proc(app: ^App) -> i64 {
+	if len(app.paste.prefix) > 0 {
+		remaining := PASTE_PREFIX_TIMEOUT - time.since(app.paste.prefix_started)
+		if remaining < 0 {remaining = 0}
+		ms := i64(time.duration_milliseconds(remaining))
+		if ms < 1 {ms = 1}
+		return ms
+	}
 	if app.editor.waiting || app.attach.waiting || len(app.subprocesses) > 0 {
 		return 50
 	}

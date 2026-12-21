@@ -94,7 +94,10 @@ render_fill :: proc(pl: ^nc.Plane, c: Render_Command) {
 	for i in 0 ..< c.rect.w {
 		copy(fill_buf[i * n_bytes:], encoded[:n_bytes])
 	}
-	nc.putstr_yx(pl, c.rect.y, c.rect.x, string(fill_buf))
+	line := string(fill_buf)
+	for dy in 0 ..< c.rect.h {
+		nc.putstr_yx(pl, c.rect.y + dy, c.rect.x, line)
+	}
 	nc.set_fg_default(pl)
 }
 

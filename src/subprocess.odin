@@ -300,11 +300,18 @@ send_attachments :: proc(app: ^App, chat_id: i64, caption: string, reply_to_msg_
 }
 
 launch_media :: proc(app: ^App, msg: ^MessageInfo) {
-	if msg.file_local_path == "" {
+	path := msg.file_local_path
+	if msg.media_type == .Sticker &&
+	   msg.sticker_preview_required &&
+	   msg.thumbnail_local_path != "" &&
+	   os.exists(msg.thumbnail_local_path) {
+		path = msg.thumbnail_local_path
+	}
+	if path == "" {
 		push_notification(app, "File not downloaded yet")
 		return
 	}
-	if !os.exists(msg.file_local_path) {
+	if !os.exists(path) {
 		push_notification(app, "File not found on disk")
 		return
 	}
@@ -323,12 +330,12 @@ launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 		push_notification(app, "Cannot open this media type")
 		return
 	}
-	append(&args, msg.file_local_path)
+	append(&args, path)
 	p, err := os.process_start(os.Process_Desc{command = args[:]})
 	if err != nil {
 		push_notification(app, fmt.aprintf("Failed to open media: %s", os.error_string(err)))
 	} else {
-		track_subprocess(app, p, fmt.tprintf("%s %s", args[0], base_filename(msg.file_local_path)))
+		track_subprocess(app, p, fmt.tprintf("%s %s", args[0], base_filename(path)))
 	}
 }
 

@@ -45,13 +45,25 @@ extract_caption :: proc(content_obj: json.Object) -> string {
 	return ""
 }
 
+extract_thumbnail_from_obj :: proc(obj: json.Object, sub_key: string) -> (file_id: i32, path: string) {
+	sub, ok := tdlib.get_object(obj, sub_key)
+	if !ok {return}
+	if file_obj, file_ok := tdlib.get_object(sub, "file"); file_ok {
+		return extract_file_from_obj(file_obj, "")
+	}
+	return extract_file_from_obj(sub, "")
+}
+
 ParsedContent :: struct {
-	content_str:     string,
-	media_type:      MediaType,
-	file_id:         i32,
-	file_local_path: string,
-	file_name:       string,
-	caption:         string,
+	content_str:              string,
+	media_type:               MediaType,
+	file_id:                  i32,
+	file_local_path:          string,
+	file_name:                string,
+	caption:                  string,
+	thumbnail_file_id:        i32,
+	thumbnail_local_path:     string,
+	sticker_preview_required: bool,
 }
 
 parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
@@ -73,6 +85,15 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 				result.content_str = "🖼️"
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(sticker_obj, "sticker")
+			if fmt_obj, fmt_ok := tdlib.get_object(sticker_obj, "format"); fmt_ok {
+				fmt_type, _ := tdlib.get_type(fmt_obj)
+				result.sticker_preview_required =
+					fmt_type == "stickerFormatTgs" || fmt_type == "stickerFormatWebm"
+			}
+			result.thumbnail_file_id, result.thumbnail_local_path = extract_thumbnail_from_obj(
+				sticker_obj,
+				"thumbnail",
+			)
 		}
 	case "messagePhoto":
 		result.media_type = .Photo

@@ -301,6 +301,14 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					delete(m.file_local_path)
 					m.file_local_path = strings.clone(parsed.file_local_path)
 				}
+				if parsed.thumbnail_file_id != 0 {
+					m.thumbnail_file_id = parsed.thumbnail_file_id
+				}
+				if parsed.thumbnail_local_path != "" {
+					delete(m.thumbnail_local_path)
+					m.thumbnail_local_path = strings.clone(parsed.thumbnail_local_path)
+				}
+				m.sticker_preview_required = parsed.sticker_preview_required
 				if parsed.file_name != "" {
 					delete(m.file_name)
 					m.file_name = strings.clone(parsed.file_name)
@@ -311,6 +319,9 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				}
 				if parsed.file_local_path == "" && parsed.file_id != 0 {
 					tdlib.send(app.td, tdlib.download_file(parsed.file_id))
+				}
+				if parsed.thumbnail_local_path == "" && parsed.thumbnail_file_id != 0 {
+					tdlib.send(app.td, tdlib.download_file(parsed.thumbnail_file_id))
 				}
 				m.edited = true
 				break
@@ -351,12 +362,19 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				if path != "" && app.active_idx >= 0 {
 					ci := &app.chats[app.active_idx]
 					for i in 0 ..< count(&ci.messages) {
-						if get(&ci.messages, i).file_id == i32(fid) {
-							m := get(&ci.messages, i)
+						m := get(&ci.messages, i)
+						matched := false
+						if m.file_id == i32(fid) {
 							delete(m.file_local_path)
 							m.file_local_path = strings.clone(path)
-							break
+							matched = true
 						}
+						if m.thumbnail_file_id == i32(fid) {
+							delete(m.thumbnail_local_path)
+							m.thumbnail_local_path = strings.clone(path)
+							matched = true
+						}
+						if matched do break
 					}
 				}
 			}

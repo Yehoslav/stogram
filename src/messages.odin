@@ -522,10 +522,26 @@ build_message :: proc(
 		}
 	}
 	is_graphic := false
+	sticker_path := ""
 	if msg.media_type == .Sticker {
-		if msg.file_local_path != "" {
+		thumb_ok :=
+			msg.thumbnail_local_path != "" &&
+			msg.thumbnail_file_id != 0 &&
+			os.exists(msg.thumbnail_local_path)
+		main_ok := msg.file_local_path != "" && os.exists(msg.file_local_path)
+		if msg.sticker_preview_required {
+			if thumb_ok {
+				sticker_path = msg.thumbnail_local_path
+				is_graphic = true
+			}
+		} else if main_ok {
+			sticker_path = msg.file_local_path
 			is_graphic = true
-		} else {
+		} else if thumb_ok {
+			sticker_path = msg.thumbnail_local_path
+			is_graphic = true
+		}
+		if !is_graphic {
 			emoji := msg.content if msg.content != "" else "🖼️"
 			txt = fmt.tprintf("[sticker: %s]", emoji)
 		}
@@ -560,7 +576,7 @@ build_message :: proc(
 				&app.ui,
 				"img",
 				tui.Pane_Size{kind = .Fixed, w = content_w, h = NCSTICKER_ROWS},
-				msg.file_local_path,
+				sticker_path,
 				sticker_clip,
 				bg = bg,
 			)

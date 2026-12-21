@@ -114,6 +114,7 @@ msg_normal_bindings := []Binding{
 	{chord = {key = 'd', mods = M_CTRL}, action = .DeleteMessage},
 	{chord = {key = 'r', mods = M_CTRL}, action = .RefreshChatInfo},
 	{chord = {key = 'a', mods = M_ALT}, action = .AttachFiles},
+	{chord = {key = 'v', mods = M_CTRL}, action = .PasteImage},
 	{chord = {key = '/'}, action = .StartSearch},
 	{chord = {key = 'n'}, action = .SearchNext},
 	{chord = {key = 'n', mods = M_SHIFT}, action = .SearchPrev},
@@ -157,6 +158,7 @@ insert_bindings := []Binding{
 	{chord = {key = 'u', mods = M_CTRL}, action = .InputDeleteToStart},
 	{chord = {key = 'w', mods = M_CTRL}, action = .InputDeleteWord},
 	{chord = {key = 'a', mods = M_ALT}, action = .AttachFiles},
+	{chord = {key = 'v', mods = M_CTRL}, action = .PasteImage},
 	{chord = {key = nc.NCKEY_TAB}, action = .SwitchFocus},
 }
 

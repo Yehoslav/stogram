@@ -154,6 +154,7 @@ Attach :: struct {
 	direct:           bool, // true = send immediately, false = stage for caption
 	path:             string, // chooser output temp file
 	files:            [dynamic]string,
+	temp_files:       [dynamic]string, // pasted/created files to remove on exit
 }
 
 clear_attachments :: proc(app: ^App) {
@@ -258,8 +259,7 @@ handle_attach_done :: proc(app: ^App) {
 	if app.attach.direct {
 		topic_id := active_topic_id(app)
 		for f in paths {
-			req := tdlib.send_message_document(app.attach.chat_id, f, "", topic_id)
-			tdlib.send(app.td, req)
+			send_file_to_chat(app, app.attach.chat_id, f, "", 0, topic_id)
 		}
 		push_notification(app, fmt.aprintf("Sent %d file(s)", len(paths)))
 	} else {
@@ -271,26 +271,63 @@ handle_attach_done :: proc(app: ^App) {
 	}
 }
 
+is_photo_file :: proc(path: string) -> bool {
+	base := base_filename(path)
+	dot := strings.last_index_byte(base, '.')
+	if dot < 0 do return false
+	ext := strings.to_lower(base[dot + 1:])
+	defer delete(ext)
+	return ext == "png" || ext == "jpg" || ext == "jpeg"
+}
+
+send_file_to_chat :: proc(
+	app: ^App,
+	chat_id: i64,
+	path: string,
+	caption: string,
+	reply_to_msg_id: i64,
+	topic_id: i32,
+) {
+	if is_photo_file(path) {
+		if reply_to_msg_id != 0 {
+			tdlib.send(
+				app.td,
+				tdlib.send_message_photo_with_reply(
+					chat_id,
+					path,
+					caption,
+					reply_to_msg_id,
+					topic_id,
+				),
+			)
+		} else {
+			tdlib.send(app.td, tdlib.send_message_photo(chat_id, path, caption, topic_id))
+		}
+		return
+	}
+	if reply_to_msg_id != 0 {
+		tdlib.send(
+			app.td,
+			tdlib.send_message_document_with_reply(
+				chat_id,
+				path,
+				caption,
+				reply_to_msg_id,
+				topic_id,
+			),
+		)
+	} else {
+		tdlib.send(app.td, tdlib.send_message_document(chat_id, path, caption, topic_id))
+	}
+}
+
 send_attachments :: proc(app: ^App, chat_id: i64, caption: string, reply_to_msg_id: i64 = 0) {
 	n := len(app.attach.files)
 	topic_id := active_topic_id(app)
 	for f, i in app.attach.files {
 		cap := ""
 		if i == 0 do cap = caption
-		if reply_to_msg_id != 0 {
-			tdlib.send(
-				app.td,
-				tdlib.send_message_document_with_reply(
-					chat_id,
-					f,
-					cap,
-					reply_to_msg_id,
-					topic_id,
-				),
-			)
-		} else {
-			tdlib.send(app.td, tdlib.send_message_document(chat_id, f, cap, topic_id))
-		}
+		send_file_to_chat(app, chat_id, f, cap, reply_to_msg_id, topic_id)
 	}
 	push_notification(
 		app,

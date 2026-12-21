@@ -347,6 +347,83 @@ SendMessageDocument :: struct {
 	input_message_content: InputMessageDocument `json:"input_message_content"`,
 }
 
+InputPhoto :: struct {
+	type_: string `json:"@type"`,
+	photo: InputFileLocal `json:"photo"`,
+}
+
+InputMessagePhoto :: struct {
+	type_:    string `json:"@type"`,
+	photo:    InputPhoto `json:"photo"`,
+	caption:  FormattedText `json:"caption"`,
+}
+
+SendMessagePhoto :: struct {
+	type_:                 string `json:"@type"`,
+	extra:                 string `json:"@extra"`,
+	topic_id:              json.Value `json:"topic_id"`,
+	chat_id:               i64 `json:"chat_id"`,
+	input_message_content: InputMessagePhoto `json:"input_message_content"`,
+}
+
+send_message_photo :: proc(
+	chat_id: i64,
+	path: string,
+	caption: string,
+	topic_id: i32 = 0,
+) -> SendMessagePhoto {
+	return SendMessagePhoto {
+		type_ = "sendMessage",
+		extra = "",
+		topic_id = message_topic_value(topic_id),
+		chat_id = chat_id,
+		input_message_content = InputMessagePhoto {
+			type_ = "inputMessagePhoto",
+			photo = InputPhoto {
+				type_ = "inputPhoto",
+				photo = InputFileLocal{type_ = "inputFileLocal", path = path},
+			},
+			caption = FormattedText{type_ = "formattedText", text = caption},
+		},
+	}
+}
+
+SendMessagePhotoWithReply :: struct {
+	type_:                 string `json:"@type"`,
+	extra:                 string `json:"@extra"`,
+	topic_id:              json.Value `json:"topic_id"`,
+	chat_id:               i64 `json:"chat_id"`,
+	input_message_content: InputMessagePhoto `json:"input_message_content"`,
+	reply_to:              InputMessageReplyTo `json:"reply_to"`,
+}
+
+send_message_photo_with_reply :: proc(
+	chat_id: i64,
+	path: string,
+	caption: string,
+	reply_to_msg_id: i64,
+	topic_id: i32 = 0,
+) -> SendMessagePhotoWithReply {
+	return SendMessagePhotoWithReply {
+		type_ = "sendMessage",
+		extra = "",
+		topic_id = message_topic_value(topic_id),
+		chat_id = chat_id,
+		input_message_content = InputMessagePhoto {
+			type_ = "inputMessagePhoto",
+			photo = InputPhoto {
+				type_ = "inputPhoto",
+				photo = InputFileLocal{type_ = "inputFileLocal", path = path},
+			},
+			caption = FormattedText{type_ = "formattedText", text = caption},
+		},
+		reply_to = InputMessageReplyTo {
+			type_ = "inputMessageReplyToMessage",
+			message_id = reply_to_msg_id,
+		},
+	}
+}
+
 send_message_document :: proc(
 	chat_id: i64,
 	path: string,

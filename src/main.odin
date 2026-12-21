@@ -125,6 +125,11 @@ clean_app :: proc(app: ^App) {
 	delete(app.chat_search.matches)
 	clear_attachments(app)
 	cleanup_attach_tmp(app)
+	for f in app.attach.temp_files {
+		_ = os.remove(f)
+		delete(f)
+	}
+	delete(app.attach.temp_files)
 	delete(app.attach.files)
 	delete(app.yank_msg_ids)
 	paste_destroy(&app.paste)

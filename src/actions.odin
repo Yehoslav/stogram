@@ -45,6 +45,7 @@ Action :: enum {
 	DeleteMessage,
 	RefreshChatInfo,
 	AttachFiles,
+	PasteImage,
 	Snapshot,
 
 	// panels / overlays
@@ -499,6 +500,23 @@ dispatch_action :: proc(
 			if app.editor.waiting {return}
 			launch_file_picker(app, true)
 		}
+
+	case .PasteImage:
+		if app.editor.waiting || app.attach.waiting {return}
+		if app.active_idx < 0 {return}
+		if app.input_box.editing_msg_id != 0 {
+			push_notification(app, "Cannot attach while editing")
+			return
+		}
+		path, ok := clipboard_read_image()
+		if !ok {
+			push_notification(app, "No image in clipboard")
+			return
+		}
+		append(&app.attach.files, strings.clone(path))
+		append(&app.attach.temp_files, path)
+		app.input_box.is_typing = true
+		push_notification(app, "Image pasted — Enter to send")
 
 	case .Snapshot:
 		when CAPTURE_SESSION {

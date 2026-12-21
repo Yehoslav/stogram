@@ -65,6 +65,7 @@ App :: struct {
 	cached_root_width:      int,
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
+	hidden_chats:           [dynamic]ChatInfo,
 	chat_sel:               int,
 	chat_scroll:            int,
 	active_idx:             int,
@@ -101,6 +102,8 @@ clean_app :: proc(app: ^App) {
 	event_center_shutdown(&app.ev)
 	for &chat in &app.chats do destroy_chat(&chat)
 	delete(app.chats)
+	for &chat in &app.hidden_chats do destroy_chat(&chat)
+	delete(app.hidden_chats)
 	tui.destroy_graphic_planes(&app.ui)
 	tui.destroy(&app.ui)
 	for _, user in app.users do delete(user.display_name)
@@ -186,6 +189,7 @@ main :: proc() {
 		auth = {step = .WaitTdlibParams},
 		focus = .Auth,
 		chats = make([dynamic]ChatInfo),
+		hidden_chats = make([dynamic]ChatInfo),
 		active_idx = -1,
 		users = make(map[i64]UserInfo),
 		pending_history = make(map[string]HistoryRequest),

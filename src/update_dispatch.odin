@@ -171,6 +171,16 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		if !cid_ok || !pos_ok do return
 		update_chat_position(app, chat_id, pos_obj)
 
+	case .ChatLastMessage:
+		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
+		if !cid_ok do return
+		if positions, ok := tdlib.get_array(obj, "positions"); ok {
+			apply_chat_positions(app, chat_id, positions)
+		} else if order, order_ok := tdlib.get_int(obj, "order"); order_ok {
+			// Older TDLib payloads carry a single main-list order.
+			set_chat_main_position(app, chat_id, order, false, order == 0)
+		}
+
 	case .ChatReadOutbox:
 		chat_id, _ := tdlib.get_int(obj, "chat_id")
 		last_read, _ := tdlib.get_int(obj, "last_read_outbox_message_id")
@@ -392,6 +402,9 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "chat" {
 		id, _ := tdlib.get_int(obj, "id")
+		if order, pinned, has_pos := chat_order_from_json(obj); has_pos {
+			set_chat_main_position(app, id, order, pinned, true)
+		}
 		for i in 0 ..< len(app.chats) {
 			if app.chats[i].id == id {
 				app.chats[i].last_read_inbox_msg_id, _ = tdlib.get_int(

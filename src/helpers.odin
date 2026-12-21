@@ -66,17 +66,19 @@ grapheme_truncate :: proc(s: string, max_vis_w: int) -> string {
 	return fmt.tprintf("%s…", s[:byte_pos])
 }
 
+// sort_chats orders chats as specified by TDLib's chatPosition: by the pair
+// (order, chat id) in descending order. The sort is stable.
 sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	n := len(chats)
-	for i in 0 ..< n - 1 {
-		max_idx := i
-		for j in i + 1 ..< n {
-			if chats[j].order > chats[max_idx].order {
-				max_idx = j
-			}
-		}
-		if max_idx != i {
-			chats[i], chats[max_idx] = chats[max_idx], chats[i]
+	for i := 1; i < n; i += 1 {
+		j := i
+		for j > 0 {
+			a := &chats[j]
+			b := &chats[j - 1]
+			before := a.order > b.order || (a.order == b.order && a.id > b.id)
+			if !before {break}
+			chats[j], chats[j - 1] = chats[j - 1], chats[j]
+			j -= 1
 		}
 	}
 }
@@ -163,9 +165,7 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 		}
 		return fmt.tprintf("User%d", msg.sender_id)
 	}
-	for c in app.chats {
-		if c.id == msg.sender_id {return c.title}
-	}
+	if c := find_chat_anywhere(app, msg.sender_id); c != nil {return c.title}
 	return fmt.tprintf("Chat%d", msg.sender_id)
 }
 

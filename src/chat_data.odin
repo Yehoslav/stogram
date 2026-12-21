@@ -27,6 +27,7 @@ ChatInfo :: struct {
 	id:                      i64,
 	title:                   string,
 	order:                   i64,
+	pinned:                  bool,
 	user_id:                 i64,
 	messages:                Msg_Window(MessageInfo),
 	msg_cursor_id:           i64,
@@ -133,33 +134,331 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		}
 	}
 
+	order, pinned, has_position := chat_order_from_json(chat)
+	// If positions are present, membership in the main chat list is determined
+	// by them; this filters out chats merely referenced by messages/forwards.
+	// Legacy payloads without positions keep the old behavior.
+	in_main_list := !has_position || order != 0
+
+	if existing := find_chat_by_id(app.chats, id); existing != nil {
+		delete(existing.title)
+		existing.title = strings.clone(title)
+		existing.user_id = user_id
+		if has_position {
+			existing.order = order
+			existing.pinned = pinned
+		}
+		if !in_main_list {
+			hide_chat(app, id)
+		} else {
+			resort_chats(app)
+		}
+		return
+	}
+
+	if hidden := find_hidden_chat_by_id(app.hidden_chats, id); hidden != nil {
+		delete(hidden.title)
+		hidden.title = strings.clone(title)
+		hidden.user_id = user_id
+		if has_position {
+			hidden.order = order
+			hidden.pinned = pinned
+		}
+		if in_main_list {
+			show_chat(app, id)
+		}
+		return
+	}
+
 	info := ChatInfo {
 		id      = id,
 		title   = strings.clone(title),
-		order   = 0,
+		order   = order,
+		pinned  = pinned,
 		user_id = user_id,
 	}
-	append(&app.chats, info)
+	if in_main_list {
+		append(&app.chats, info)
+		resort_chats(app)
+	} else {
+		append(&app.hidden_chats, info)
+	}
 }
 
-update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
-	list_obj, list_ok := tdlib.get_object(position, "list")
-	if !list_ok do return
-	list_type, type_ok := tdlib.get_type(list_obj)
-	if !type_ok || list_type != "chatListMain" do return
+find_hidden_chat_by_id :: proc(chats: [dynamic]ChatInfo, id: i64) -> ^ChatInfo {
+	for i in 0 ..< len(chats) {
+		if chats[i].id == id {return &chats[i]}
+	}
+	return nil
+}
 
-	order, order_ok := tdlib.get_int(position, "order")
-	if !order_ok do return
-	if order == 0 do return
+// find_chat_anywhere finds a chat in the visible main list or among hidden
+// chats kept only for metadata (for example forwarded message senders).
+find_chat_anywhere :: proc(app: ^App, id: i64) -> ^ChatInfo {
+	if ci := find_chat_by_id(app.chats, id); ci != nil {return ci}
+	return find_hidden_chat_by_id(app.hidden_chats, id)
+}
 
-	for _, i in app.chats {
-		if app.chats[i].id == chat_id {
-			app.chats[i].order = order
-			break
+Chat_List_State :: struct {
+	old_ids:      []i64,
+	active_id:    i64,
+	has_active:   bool,
+	selected_id:  i64,
+	has_selected: bool,
+}
+
+capture_chat_list_state :: proc(app: ^App) -> Chat_List_State {
+	state: Chat_List_State
+	state.old_ids = make([]i64, len(app.chats), context.temp_allocator)
+	for c, i in app.chats do state.old_ids[i] = c.id
+	if app.active_idx >= 0 && app.active_idx < len(app.chats) {
+		state.has_active = true
+		state.active_id = app.chats[app.active_idx].id
+	}
+	if app.chat_sel >= 0 && app.chat_sel < len(app.chats) {
+		state.has_selected = true
+		state.selected_id = app.chats[app.chat_sel].id
+	}
+	return state
+}
+
+restore_chat_list_state :: proc(app: ^App, state: Chat_List_State) {
+	if len(app.chats) == 0 {
+		app.active_idx = -1
+		app.active_chat = 0
+		app.chat_sel = 0
+		clear(&app.chat_search.matches)
+		return
+	}
+
+	if state.has_active {
+		app.active_idx = -1
+		for c, i in app.chats {
+			if c.id == state.active_id {
+				app.active_idx = i
+				app.active_chat = state.active_id
+				break
+			}
+		}
+		if app.active_idx < 0 {
+			app.active_chat = 0
 		}
 	}
 
+	if state.has_selected {
+		for c, i in app.chats {
+			if c.id == state.selected_id {
+				app.chat_sel = i
+				break
+			}
+		}
+	}
+	app.chat_sel = clamp(app.chat_sel, 0, len(app.chats) - 1)
+
+	// Remap incremental chat-search matches from old indices to new ones and
+	// keep them in display order.
+	s := &app.chat_search
+	if len(s.matches) > 0 {
+		for old_idx, k in s.matches {
+			new_idx := -1
+			if old_idx >= 0 && old_idx < len(state.old_ids) {
+				for c, i in app.chats {
+					if c.id == state.old_ids[old_idx] {
+						new_idx = i
+						break
+					}
+				}
+			}
+			s.matches[k] = new_idx
+		}
+		// Drop stale entries and restore ascending index order.
+		w := 0
+		for m in s.matches {
+			if m >= 0 {
+				s.matches[w] = m
+				w += 1
+			}
+		}
+		resize(&s.matches, w)
+		for i := 1; i < len(s.matches); i += 1 {
+			j := i
+			for j > 0 && s.matches[j] < s.matches[j - 1] {
+				s.matches[j], s.matches[j - 1] = s.matches[j - 1], s.matches[j]
+				j -= 1
+			}
+		}
+		if len(s.matches) == 0 {
+			s.match_idx = 0
+		} else {
+			found := false
+			for m, i in s.matches {
+				if m == app.chat_sel {
+					s.match_idx = i
+					found = true
+					break
+				}
+			}
+			if !found do s.match_idx = clamp(s.match_idx, 0, len(s.matches) - 1)
+		}
+	}
+}
+
+// resort_chats re-sorts the chat list while preserving the identity of the
+// active/selected chat and any chat-search matches.
+resort_chats :: proc(app: ^App) {
+	state := capture_chat_list_state(app)
 	sort_chats(&app.chats)
+	restore_chat_list_state(app, state)
+}
+
+// hide_chat removes a chat from the visible main chat list without discarding
+// its metadata/history.
+hide_chat :: proc(app: ^App, chat_id: i64) {
+	for i in 0 ..< len(app.chats) {
+		if app.chats[i].id == chat_id {
+			state := capture_chat_list_state(app)
+			info := app.chats[i]
+			ordered_remove(&app.chats, i)
+			if hidden := find_hidden_chat_by_id(app.hidden_chats, chat_id); hidden != nil {
+				destroy_chat(hidden)
+				hidden^ = info
+			} else {
+				append(&app.hidden_chats, info)
+			}
+			restore_chat_list_state(app, state)
+			return
+		}
+	}
+}
+
+// show_chat moves a previously hidden chat back into the visible main chat
+// list and re-sorts it into position.
+show_chat :: proc(app: ^App, chat_id: i64) -> bool {
+	for i in 0 ..< len(app.hidden_chats) {
+		if app.hidden_chats[i].id == chat_id {
+			state := capture_chat_list_state(app)
+			info := app.hidden_chats[i]
+			ordered_remove(&app.hidden_chats, i)
+			append(&app.chats, info)
+			sort_chats(&app.chats)
+			restore_chat_list_state(app, state)
+			return true
+		}
+	}
+	return false
+}
+
+// set_chat_main_position applies a main-list position, showing/hiding the chat
+// as it enters/leaves the main chat list (order == 0 means removed).
+set_chat_main_position :: proc(
+	app: ^App,
+	chat_id: i64,
+	order: i64,
+	pinned: bool,
+	has_pinned: bool,
+) {
+	if ci := find_chat_by_id(app.chats, chat_id); ci != nil {
+		if order == 0 {
+			ci.order = 0
+			ci.pinned = false
+			hide_chat(app, chat_id)
+		} else {
+			ci.order = order
+			if has_pinned do ci.pinned = pinned
+			resort_chats(app)
+		}
+		return
+	}
+	if hidden := find_hidden_chat_by_id(app.hidden_chats, chat_id); hidden != nil {
+		if order == 0 {
+			hidden.order = 0
+			hidden.pinned = false
+		} else {
+			hidden.order = order
+			if has_pinned do hidden.pinned = pinned
+			show_chat(app, chat_id)
+		}
+	}
+}
+
+// is_main_chat_list_position reports whether position refers to the main chat
+// list (ignoring archive and custom folder lists).
+is_main_chat_list_position :: proc(position: json.Object) -> bool {
+	list_obj, list_ok := tdlib.get_object(position, "list")
+	if !list_ok do return false
+	list_type, type_ok := tdlib.get_type(list_obj)
+	return type_ok && list_type == "chatListMain"
+}
+
+// chat_position_from_json extracts the main-list order and pin state from a
+// chatPosition object. ok is false for non-main-list positions or malformed
+// objects.
+chat_position_from_json :: proc(position: json.Object) -> (order: i64, pinned: bool, has_pinned: bool, ok: bool) {
+	if !is_main_chat_list_position(position) do return
+	o, order_ok := tdlib.get_int(position, "order")
+	if !order_ok do return
+	order = o
+	pinned, has_pinned = tdlib.get_bool(position, "is_pinned")
+	return order, pinned, has_pinned, true
+}
+
+// chat_order_from_json extracts the main-list position from a chat object
+// returned by updateNewChat. Newer TDLib versions expose positions as an array
+// of chatPosition; fall back to a top-level order for older payloads.
+chat_order_from_json :: proc(chat: json.Object) -> (order: i64, pinned: bool, found: bool) {
+	if positions, arr_ok := tdlib.get_array(chat, "positions"); arr_ok {
+		for pos_val in positions {
+			pos_obj, obj_ok := pos_val.(json.Object)
+			if !obj_ok do continue
+			o, p, has_pinned, ok := chat_position_from_json(pos_obj)
+			if !ok do continue
+			return o, has_pinned && p, true
+		}
+		// The positions array is authoritative: no main-list entry means the
+		// chat is not in the main chat list (order 0).
+		return 0, false, true
+	}
+	if o, ok := tdlib.get_int(chat, "order"); ok {
+		p, _ := tdlib.get_bool(chat, "is_pinned")
+		return o, p, true
+	}
+	return 0, false, false
+}
+
+// apply_chat_positions replaces the chat's main-list position from a full
+// positions array (updateChatLastMessage). A missing main-list entry means the
+// chat was removed from the main list.
+apply_chat_positions :: proc(app: ^App, chat_id: i64, positions: json.Array) {
+	order: i64
+	pinned: bool
+	has_pinned: bool
+	for pos_val in positions {
+		pos_obj, obj_ok := pos_val.(json.Object)
+		if !obj_ok do continue
+		o, p, hp, ok := chat_position_from_json(pos_obj)
+		if !ok do continue
+		order = o
+		pinned = p
+		has_pinned = hp
+		break
+	}
+	if order == 0 {
+		pinned = false
+		has_pinned = true
+	}
+	set_chat_main_position(app, chat_id, order, pinned, has_pinned)
+}
+
+update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
+	order, pinned, has_pinned, ok := chat_position_from_json(position)
+	if !ok do return
+
+	// order == 0 means the chat was removed from the main chat list.
+	if order == 0 {
+		pinned = false
+		has_pinned = true
+	}
+	set_chat_main_position(app, chat_id, order, pinned, has_pinned)
 }
 
 send_history_request :: proc(
@@ -273,8 +572,8 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		case "messageForwardOriginChannel":
 			fwd_chat_id, _ := tdlib.get_int(fwd_obj, "chat_id")
 			chat_name := ""
-			for c in app.chats {
-				if c.id == fwd_chat_id {chat_name = c.title; break}
+			if c := find_chat_anywhere(app, fwd_chat_id); c != nil {
+				chat_name = c.title
 			}
 			if chat_name == "" {chat_name = fmt.tprintf("Chat%d", fwd_chat_id)}
 			forwarded = true

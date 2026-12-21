@@ -3,6 +3,7 @@
 package tdlib
 
 import "core:encoding/json"
+import "core:strconv"
 
 // ---------------------------------------------------------------------------
 // JSON helpers
@@ -30,6 +31,11 @@ get_int :: proc(obj: json.Object, key: string) -> (i64, bool) {
 		return i64(v), true
 	case json.Float:
 		return i64(v), true
+	case json.String:
+		// TDLib JSON serializes int64 fields as JSON strings.
+		s := string(v)
+		if n, ok := strconv.parse_i64(s); ok {return n, true}
+		if f, ok := strconv.parse_f64(s); ok {return i64(f), true}
 	}
 	return 0, false
 }

@@ -308,7 +308,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					delete(m.thumbnail_local_path)
 					m.thumbnail_local_path = strings.clone(parsed.thumbnail_local_path)
 				}
-				m.sticker_preview_required = parsed.sticker_preview_required
+				m.prefer_thumbnail = parsed.prefer_thumbnail
 				if parsed.file_name != "" {
 					delete(m.file_name)
 					m.file_name = strings.clone(parsed.file_name)

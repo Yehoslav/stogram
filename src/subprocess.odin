@@ -302,9 +302,12 @@ send_attachments :: proc(app: ^App, chat_id: i64, caption: string, reply_to_msg_
 launch_media :: proc(app: ^App, msg: ^MessageInfo) {
 	path := msg.file_local_path
 	if msg.media_type == .Sticker &&
-	   msg.sticker_preview_required &&
+	   msg.prefer_thumbnail &&
 	   msg.thumbnail_local_path != "" &&
 	   os.exists(msg.thumbnail_local_path) {
+		path = msg.thumbnail_local_path
+	}
+	if path == "" && msg.media_type == .Sticker && msg.thumbnail_local_path != "" {
 		path = msg.thumbnail_local_path
 	}
 	if path == "" {

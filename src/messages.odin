@@ -11,6 +11,7 @@ import tui "tui_layout"
 import "tdlib"
 
 NCSTICKER_ROWS :: 5
+NCMEDIA_PREVIEW_ROWS :: 10
 
 mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
 	if ci.msg_cursor_id == 0 {return}
@@ -522,28 +523,57 @@ build_message :: proc(
 		}
 	}
 	is_graphic := false
-	sticker_path := ""
-	if msg.media_type == .Sticker {
+	visual_path := ""
+	media_rows := NCSTICKER_ROWS
+	if msg.media_type == .Sticker ||
+	   msg.media_type == .Photo ||
+	   msg.media_type == .Video ||
+	   msg.media_type == .Animation ||
+	   msg.media_type == .VideoNote {
 		thumb_ok :=
 			msg.thumbnail_local_path != "" &&
 			msg.thumbnail_file_id != 0 &&
 			os.exists(msg.thumbnail_local_path)
 		main_ok := msg.file_local_path != "" && os.exists(msg.file_local_path)
-		if msg.sticker_preview_required {
-			if thumb_ok {
-				sticker_path = msg.thumbnail_local_path
+		media_rows = msg.media_type == .Sticker ? NCSTICKER_ROWS : NCMEDIA_PREVIEW_ROWS
+		#partial switch msg.media_type {
+		case .Sticker:
+			if msg.prefer_thumbnail {
+				if thumb_ok {
+					visual_path = msg.thumbnail_local_path
+					is_graphic = true
+				}
+			} else if main_ok {
+				visual_path = msg.file_local_path
+				is_graphic = true
+			} else if thumb_ok {
+				visual_path = msg.thumbnail_local_path
 				is_graphic = true
 			}
-		} else if main_ok {
-			sticker_path = msg.file_local_path
-			is_graphic = true
-		} else if thumb_ok {
-			sticker_path = msg.thumbnail_local_path
-			is_graphic = true
-		}
-		if !is_graphic {
-			emoji := msg.content if msg.content != "" else "🖼️"
-			txt = fmt.tprintf("[sticker: %s]", emoji)
+			if !is_graphic {
+				emoji := msg.content if msg.content != "" else "🖼️"
+				txt = fmt.tprintf("[sticker: %s]", emoji)
+			}
+		case .Photo:
+			if main_ok {
+				visual_path = msg.file_local_path
+				is_graphic = true
+			} else if thumb_ok {
+				visual_path = msg.thumbnail_local_path
+				is_graphic = true
+			}
+		case .Video, .Animation, .VideoNote:
+			if msg.prefer_thumbnail && thumb_ok {
+				visual_path = msg.thumbnail_local_path
+				is_graphic = true
+			} else if main_ok {
+				visual_path = msg.file_local_path
+				is_graphic = true
+			} else if thumb_ok {
+				visual_path = msg.thumbnail_local_path
+				is_graphic = true
+			}
+		case:
 		}
 	}
 
@@ -572,14 +602,19 @@ build_message :: proc(
 			)
 		}
 		if is_graphic {
-			tui.graphic_leaf(
-				&app.ui,
-				"img",
-				tui.Pane_Size{kind = .Fixed, w = content_w, h = NCSTICKER_ROWS},
-				sticker_path,
-				sticker_clip,
-				bg = bg,
-			)
+			if tui.begin_box(&app.ui, "media", .Vertical, tui.elastic()) {
+				tui.graphic_leaf(
+					&app.ui,
+					"img",
+					tui.fixed_h(media_rows),
+					visual_path,
+					sticker_clip,
+					bg = bg,
+				)
+				if msg.caption != "" {
+					tui.text(&app.ui, "caption", tui.content(), msg.caption, content_fg, bg)
+				}
+			}
 		} else {
 			size :=
 				msg.expanded ? tui.elastic() : tui.elastic_max(max_h = 4 if tui.was_clamped(&app.ui, content_id) else 5)

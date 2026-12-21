@@ -61,9 +61,9 @@ ParsedContent :: struct {
 	file_local_path:          string,
 	file_name:                string,
 	caption:                  string,
-	thumbnail_file_id:        i32,
-	thumbnail_local_path:     string,
-	sticker_preview_required: bool,
+	thumbnail_file_id:    i32,
+	thumbnail_local_path: string,
+	prefer_thumbnail:     bool,
 }
 
 parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
@@ -87,7 +87,7 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.file_id, result.file_local_path = extract_file_from_obj(sticker_obj, "sticker")
 			if fmt_obj, fmt_ok := tdlib.get_object(sticker_obj, "format"); fmt_ok {
 				fmt_type, _ := tdlib.get_type(fmt_obj)
-				result.sticker_preview_required =
+				result.prefer_thumbnail =
 					fmt_type == "stickerFormatTgs" || fmt_type == "stickerFormatWebm"
 			}
 			result.thumbnail_file_id, result.thumbnail_local_path = extract_thumbnail_from_obj(
@@ -129,6 +129,11 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(video_obj, "video")
 			result.file_name = extract_file_name(content_obj, "video")
+			result.prefer_thumbnail = true
+			result.thumbnail_file_id, result.thumbnail_local_path = extract_thumbnail_from_obj(
+				video_obj,
+				"thumbnail",
+			)
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {
@@ -146,6 +151,11 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			}
 			result.file_id, result.file_local_path = extract_file_from_obj(vn_obj, "video")
 			result.file_name = extract_file_name(content_obj, "video_note")
+			result.prefer_thumbnail = true
+			result.thumbnail_file_id, result.thumbnail_local_path = extract_thumbnail_from_obj(
+				vn_obj,
+				"thumbnail",
+			)
 		}
 	case "messageAudio":
 		result.media_type = .Audio
@@ -204,6 +214,11 @@ parse_message_content :: proc(content_obj: json.Object) -> ParsedContent {
 			result.content_str = "[GIF]"
 			result.file_id, result.file_local_path = extract_file_from_obj(anim_obj, "animation")
 			result.file_name = extract_file_name(content_obj, "animation")
+			result.prefer_thumbnail = true
+			result.thumbnail_file_id, result.thumbnail_local_path = extract_thumbnail_from_obj(
+				anim_obj,
+				"thumbnail",
+			)
 		}
 		result.caption = extract_caption(content_obj)
 		if result.caption != "" {

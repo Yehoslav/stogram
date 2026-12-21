@@ -66,6 +66,10 @@ App :: struct {
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
 	hidden_chats:           [dynamic]ChatInfo,
+	folders:                [dynamic]Chat_Folder,
+	main_list_position:     i32,
+	active_folder_id:       i32, // 0 = main chat list
+	topics:                 TopicsState,
 	chat_sel:               int,
 	chat_scroll:            int,
 	active_idx:             int,
@@ -104,6 +108,9 @@ clean_app :: proc(app: ^App) {
 	delete(app.chats)
 	for &chat in &app.hidden_chats do destroy_chat(&chat)
 	delete(app.hidden_chats)
+	for &f in &app.folders do delete(f.title)
+	delete(app.folders)
+	destroy_topics(&app.topics)
 	tui.destroy_graphic_planes(&app.ui)
 	tui.destroy(&app.ui)
 	for _, user in app.users do delete(user.display_name)
@@ -190,6 +197,8 @@ main :: proc() {
 		focus = .Auth,
 		chats = make([dynamic]ChatInfo),
 		hidden_chats = make([dynamic]ChatInfo),
+		folders = make([dynamic]Chat_Folder),
+		topics = TopicsState{items = make([dynamic]TopicInfo)},
 		active_idx = -1,
 		users = make(map[i64]UserInfo),
 		pending_history = make(map[string]HistoryRequest),
@@ -398,6 +407,7 @@ draw :: proc(app: ^App) {
 	build_search_bar(app)
 	build_chat_search_bar(app)
 	build_procs_panel(app)
+	build_topics_panel(app)
 	build_notifications(app, cols)
 
 	tui.solve(&app.ui)
@@ -420,8 +430,24 @@ build_header :: proc(app: ^App) {
 				strings.write_string(&app.title_buf, "StoGram")
 			}
 			if app.active_idx >= 0 {
-				strings.write_string(&app.title_buf, ":")
-				strings.write_string(&app.title_buf, app.chats[app.active_idx].title)
+				ci := &app.chats[app.active_idx]
+				strings.write_string(&app.title_buf, ":/")
+				if app.active_folder_id != 0 {
+					if f := find_folder(app, app.active_folder_id); f != nil {
+						strings.write_string(&app.title_buf, f.title)
+						strings.write_string(&app.title_buf, "/")
+					}
+				}
+				strings.write_string(&app.title_buf, ci.title)
+				if ci.active_topic_id != 0 && ci.active_topic_title != "" {
+					strings.write_string(&app.title_buf, "/")
+					strings.write_string(&app.title_buf, ci.active_topic_title)
+				}
+			} else if app.active_folder_id != 0 {
+				strings.write_string(&app.title_buf, ":/")
+				if f := find_folder(app, app.active_folder_id); f != nil {
+					strings.write_string(&app.title_buf, f.title)
+				}
 			}
 			tui.text(
 				&app.ui,

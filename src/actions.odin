@@ -53,6 +53,13 @@ Action :: enum {
 	ProcsDown,
 	ProcsUp,
 	ProcsKill,
+	FolderPrev,
+	FolderNext,
+	ToggleTopics,
+	TopicsClose,
+	TopicsDown,
+	TopicsUp,
+	TopicsSelect,
 
 	// message search prompt + post-prompt navigation
 	StartSearch,
@@ -342,7 +349,12 @@ dispatch_action :: proc(
 		slice.sort(app.yank_msg_ids[:])
 		tdlib.send(
 			app.td,
-			tdlib.forward_messages(app.active_chat, app.yank_chat_id, app.yank_msg_ids[:]),
+			tdlib.forward_messages(
+				app.active_chat,
+				app.yank_chat_id,
+				app.yank_msg_ids[:],
+				active_topic_id(app),
+			),
 		)
 		push_notification(
 			app,
@@ -521,6 +533,37 @@ dispatch_action :: proc(
 
 	case .ProcsKill:
 		kill_subprocess(app, app.procs_panel.sel)
+
+	case .FolderPrev:
+		if !app.input_box.is_typing {
+			cycle_folder(app, -1)
+		}
+
+	case .FolderNext:
+		if !app.input_box.is_typing {
+			cycle_folder(app, 1)
+		}
+
+	case .ToggleTopics:
+		if app.topics.open {
+			app.topics.open = false
+		} else {
+			open_topics_panel(app)
+		}
+
+	case .TopicsClose:
+		app.topics.open = false
+
+	case .TopicsDown:
+		if len(app.topics.items) > 0 {
+			app.topics.sel = min(app.topics.sel + 1, len(app.topics.items))
+		}
+
+	case .TopicsUp:
+		if app.topics.sel > 0 {app.topics.sel -= 1}
+
+	case .TopicsSelect:
+		topics_select_current(app)
 
 	case .StartSearch:
 		if app.editor.waiting {return}
@@ -708,6 +751,7 @@ input_submit :: proc(app: ^App, mode: Mode) {
 	}
 	text := input_box_text(&app.input_box)
 	defer delete(text)
+	topic_id := active_topic_id(app)
 	n_attach := len(app.attach.files)
 	if n_attach > 0 {
 		reply_id := app.input_box.reply_target.msg_id
@@ -729,10 +773,11 @@ input_submit :: proc(app: ^App, mode: Mode) {
 					app.active_chat,
 					text,
 					app.input_box.reply_target.msg_id,
+					topic_id,
 				),
 			)
 		} else {
-			tdlib.send(app.td, tdlib.send_message(app.active_chat, text))
+			tdlib.send(app.td, tdlib.send_message(app.active_chat, text, topic_id))
 		}
 	}
 	input_box_clear(&app.input_box)

@@ -40,6 +40,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			cache_my_user(app, obj)
 			return
 		}
+		if strings.has_prefix(token, "topics_") {
+			handle_topics_response(app, obj, token)
+			return
+		}
 		if request, pending := app.pending_history[token]; pending {
 			_, _ = delete_key(&app.pending_history, token)
 			delete(request.token)
@@ -180,6 +184,27 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			// Older TDLib payloads carry a single main-list order.
 			set_chat_main_position(app, chat_id, order, false, order == 0)
 		}
+
+	case .ChatAddedToList:
+		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
+		list_obj, list_ok := tdlib.get_object(obj, "chat_list")
+		if !cid_ok || !list_ok do return
+		update_chat_list_membership(app, chat_id, list_obj, true)
+
+	case .ChatRemovedFromList:
+		chat_id, cid_ok := tdlib.get_int(obj, "chat_id")
+		list_obj, list_ok := tdlib.get_object(obj, "chat_list")
+		if !cid_ok || !list_ok do return
+		update_chat_list_membership(app, chat_id, list_obj, false)
+
+	case .ChatFolders:
+		update_chat_folders_from_json(app, obj)
+
+	case .ForumTopicInfo:
+		handle_forum_topic_info_update(app, obj)
+
+	case .ForumTopic:
+		handle_forum_topic_update(app, obj)
 
 	case .ChatReadOutbox:
 		chat_id, _ := tdlib.get_int(obj, "chat_id")
@@ -402,8 +427,26 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 
 	if type_str, type_ok := tdlib.get_type(obj); type_ok && type_str == "chat" {
 		id, _ := tdlib.get_int(obj, "id")
-		if order, pinned, has_pos := chat_order_from_json(obj); has_pos {
-			set_chat_main_position(app, id, order, pinned, true)
+		positions, has_positions := parse_chat_positions(obj)
+		if has_positions {
+			if ci := find_chat_anywhere(app, id); ci != nil {
+				delete(ci.positions)
+				ci.positions = positions
+				sync_chat_active_position(app, ci)
+				if _, in_active := ci.positions[app.active_folder_id]; in_active {
+					if find_chat_by_id(app.chats, id) != nil {
+						resort_chats(app)
+					} else {
+						show_chat(app, id)
+					}
+				} else if find_chat_by_id(app.chats, id) != nil {
+					hide_chat(app, id)
+				}
+			} else {
+				delete(positions)
+			}
+		} else {
+			delete(positions)
 		}
 		for i in 0 ..< len(app.chats) {
 			if app.chats[i].id == id {

@@ -21,6 +21,7 @@ preview_chat :: proc(app: ^App, idx: int) {
 	app.active_chat = app.chats[idx].id
 
 	ci := &app.chats[idx]
+	topics_on_chat_changed(app, ci)
 	if ci.loaded do return
 
 	tdlib.send(app.td, tdlib.get_chat(ci.id))

@@ -256,8 +256,9 @@ handle_attach_done :: proc(app: ^App) {
 	}
 
 	if app.attach.direct {
+		topic_id := active_topic_id(app)
 		for f in paths {
-			req := tdlib.send_message_document(app.attach.chat_id, f, "")
+			req := tdlib.send_message_document(app.attach.chat_id, f, "", topic_id)
 			tdlib.send(app.td, req)
 		}
 		push_notification(app, fmt.aprintf("Sent %d file(s)", len(paths)))
@@ -272,16 +273,23 @@ handle_attach_done :: proc(app: ^App) {
 
 send_attachments :: proc(app: ^App, chat_id: i64, caption: string, reply_to_msg_id: i64 = 0) {
 	n := len(app.attach.files)
+	topic_id := active_topic_id(app)
 	for f, i in app.attach.files {
 		cap := ""
 		if i == 0 do cap = caption
 		if reply_to_msg_id != 0 {
 			tdlib.send(
 				app.td,
-				tdlib.send_message_document_with_reply(chat_id, f, cap, reply_to_msg_id),
+				tdlib.send_message_document_with_reply(
+					chat_id,
+					f,
+					cap,
+					reply_to_msg_id,
+					topic_id,
+				),
 			)
 		} else {
-			tdlib.send(app.td, tdlib.send_message_document(chat_id, f, cap))
+			tdlib.send(app.td, tdlib.send_message_document(chat_id, f, cap, topic_id))
 		}
 	}
 	push_notification(

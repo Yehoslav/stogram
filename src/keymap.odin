@@ -19,6 +19,7 @@ Mode :: enum {
 	Modal,
 	SaveAs,
 	ProcsPanel,
+	TopicsPanel,
 	AuthPrompt,
 }
 
@@ -50,6 +51,7 @@ Keybinds :: struct {
 	modal:       Keymap,
 	save_as:     Keymap,
 	procs:       Keymap,
+	topics:      Keymap,
 	auth:        Keymap,
 }
 
@@ -76,6 +78,9 @@ chats_normal_bindings := []Binding{
 	{chord = {key = '/'}, action = .StartChatSearch},
 	{chord = {key = 'n'}, action = .ChatNavNext},
 	{chord = {key = 'n', mods = M_SHIFT}, action = .ChatNavPrev},
+	{chord = {key = '['}, action = .FolderPrev},
+	{chord = {key = ']'}, action = .FolderNext},
+	{chord = {key = 't'}, action = .ToggleTopics},
 	{chord = {key = 'p', mods = M_SHIFT}, action = .OpenProcsPanel},
 	{chord = {key = 'q'}, action = .Quit},
 }
@@ -115,6 +120,9 @@ msg_normal_bindings := []Binding{
 	{chord = {key = 's', mods = M_CTRL}, action = .SaveSearchResults},
 	{chord = {key = 'p', mods = M_SHIFT}, action = .OpenProcsPanel},
 	{chord = {key = 's', mods = M_SHIFT}, action = .Snapshot},
+	{chord = {key = '['}, action = .FolderPrev},
+	{chord = {key = ']'}, action = .FolderNext},
+	{chord = {key = 't'}, action = .ToggleTopics},
 	{chord = {key = 'q'}, action = .Quit},
 }
 
@@ -257,6 +265,19 @@ procs_bindings := []Binding{
 	{chord = {key = 'd'}, action = .ProcsKill},
 }
 
+@(private)
+topics_bindings := []Binding{
+	{chord = {key = nc.NCKEY_ESC}, action = .TopicsClose},
+	{chord = {key = 't'}, action = .TopicsClose},
+	{chord = {key = 'j'}, action = .TopicsDown},
+	{chord = {key = nc.NCKEY_DOWN}, action = .TopicsDown},
+	{chord = {key = 'k'}, action = .TopicsUp},
+	{chord = {key = nc.NCKEY_UP}, action = .TopicsUp},
+	{chord = {key = 10}, action = .TopicsSelect},
+	{chord = {key = 13}, action = .TopicsSelect},
+	{chord = {key = nc.NCKEY_ENTER}, action = .TopicsSelect},
+}
+
 default_keybinds :: proc() -> Keybinds {
 	return {
 		normal = {
@@ -270,6 +291,7 @@ default_keybinds :: proc() -> Keybinds {
 		modal =       {bindings = modal_bindings,             fallback = .Swallow},
 		save_as =     {bindings = save_as_bindings,           fallback = .InsertChar},
 		procs =       {bindings = procs_bindings,             fallback = .Swallow},
+		topics =      {bindings = topics_bindings,            fallback = .Swallow},
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
 	}
 }
@@ -286,6 +308,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 	if app.search.active {return .Search, focus}
 	if app.chat_search.active {return .ChatSearch, focus}
 	if app.procs_panel.open {return .ProcsPanel, focus}
+	if app.topics.open {return .TopicsPanel, focus}
 	if app.focus == .Auth {
 		#partial switch app.auth.step {
 		case .EnterPhone, .EnterCode, .EnterPassword:
@@ -316,6 +339,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.save_as
 	case .ProcsPanel:
 		return kb.procs
+	case .TopicsPanel:
+		return kb.topics
 	case .AuthPrompt:
 		return kb.auth
 	}
@@ -380,7 +405,7 @@ handle_unbound :: proc(
 	case .ChatSearch:
 		append(&app.chat_search.query, ch)
 		chat_search_recompute(app)
-	case .Normal, .Modal, .ProcsPanel:
+	case .Normal, .Modal, .ProcsPanel, .TopicsPanel:
 		// no text field targeted
 	}
 }

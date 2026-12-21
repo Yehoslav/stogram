@@ -82,7 +82,15 @@ search_execute :: proc(app: ^App) {
 	app.search.pending = true
 	token := fmt.tprintf("search_%d", app.next_history_token)
 	app.next_history_token += 1
-	tdlib.send(app.td, tdlib.search_chat_messages(app.active_chat, query, token))
+	tdlib.send(
+		app.td,
+		tdlib.search_chat_messages(
+			app.active_chat,
+			query,
+			token,
+			active_topic_id(app),
+		),
+	)
 }
 
 search_save_to_file :: proc(app: ^App) {

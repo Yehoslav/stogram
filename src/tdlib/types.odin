@@ -154,6 +154,8 @@ Update :: enum {
 	NewMessage,
 	ChatLastMessage,
 	ChatPosition,
+	ChatAddedToList,
+	ChatRemovedFromList,
 	ChatReadInbox,
 	ChatReadOutbox,
 	ChatAction,
@@ -167,6 +169,8 @@ Update :: enum {
 	UserStatus,
 	UnreadMessageCount,
 	ChatFolders,
+	ForumTopicInfo,
+	ForumTopic,
 	Other,
 }
 
@@ -185,6 +189,10 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .ChatLastMessage
 	case "updateChatPosition":
 		return .ChatPosition
+	case "updateChatAddedToList":
+		return .ChatAddedToList
+	case "updateChatRemovedFromList":
+		return .ChatRemovedFromList
 	case "updateChatReadInbox":
 		return .ChatReadInbox
 	case "updateChatReadOutbox":
@@ -209,6 +217,10 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .UnreadMessageCount
 	case "updateChatFolders":
 		return .ChatFolders
+	case "updateForumTopicInfo":
+		return .ForumTopicInfo
+	case "updateForumTopic":
+		return .ForumTopic
 	}
 	return .Other
 }

@@ -21,6 +21,12 @@ HistoryRequest :: struct {
 	target_id:  i64,
 	generation: u64,
 	only_local: bool,
+	topic_id:   i32,
+}
+
+Chat_Position :: struct {
+	order:  i64,
+	pinned: bool,
 }
 
 ChatInfo :: struct {
@@ -29,6 +35,10 @@ ChatInfo :: struct {
 	order:                   i64,
 	pinned:                  bool,
 	user_id:                 i64,
+	is_forum:                bool,
+	active_topic_id:         i32,
+	active_topic_title:      string,
+	positions:               map[i32]Chat_Position,
 	messages:                Msg_Window(MessageInfo),
 	msg_cursor_id:           i64,
 	msg_scroll:              int,
@@ -84,6 +94,7 @@ MessageInfo :: struct {
 	reply_to_content:  string,
 	reply_to_sender:   string,
 	expanded:          bool,
+	topic_id:          i32,
 }
 
 destroy_message :: proc(msg: ^MessageInfo) {
@@ -98,6 +109,8 @@ destroy_message :: proc(msg: ^MessageInfo) {
 
 destroy_chat :: proc(chat: ^ChatInfo) {
 	delete(chat.title)
+	delete(chat.active_topic_title)
+	delete(chat.positions)
 	for i in 0 ..< count(&chat.messages) {
 		destroy_message(get(&chat.messages, i))
 	}
@@ -116,8 +129,62 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 	ci.loaded = false
 	ci.top_loaded = false
 	ci.bot_loaded = false
-	ci.history_generation = 0
+	ci.history_generation += 1
 	clear(&ci.marked)
+}
+
+parse_chat_positions :: proc(
+	chat: json.Object,
+) -> (
+	positions: map[i32]Chat_Position,
+	has_position_data: bool,
+) {
+	positions = make(map[i32]Chat_Position)
+	if arr, ok := tdlib.get_array(chat, "positions"); ok {
+		has_position_data = true
+		for val in arr {
+			pos_obj, obj_ok := val.(json.Object)
+			if !obj_ok do continue
+			key, order, pinned, has_pinned, pos_ok := chat_position_entry_from_json(pos_obj)
+			if !pos_ok do continue
+			if order != 0 {
+				if !has_pinned {
+					if old, found := positions[key]; found {
+						pinned = old.pinned
+					}
+				}
+				positions[key] = Chat_Position{order = order, pinned = pinned}
+			}
+		}
+		return
+	}
+	if order, ok := tdlib.get_int(chat, "order"); ok {
+		has_position_data = true
+		if order != 0 {
+			pinned, _ := tdlib.get_bool(chat, "is_pinned")
+			positions[0] = Chat_Position{order = order, pinned = pinned}
+		}
+		return
+	}
+	// Legacy payloads without positioning info are treated as main-list chats.
+	positions[0] = Chat_Position{order = 0, pinned = false}
+	return
+}
+
+chat_is_forum_from_json :: proc(chat: json.Object) -> (is_forum: bool, found: bool) {
+	if v, ok := tdlib.get_bool(chat, "view_as_topics"); ok {return v, true}
+	if v, ok := tdlib.get_bool(chat, "is_forum"); ok {return v, true}
+	return false, false
+}
+
+sync_chat_active_position :: proc(app: ^App, ci: ^ChatInfo) {
+	if pos, ok := ci.positions[app.active_folder_id]; ok {
+		ci.order = pos.order
+		ci.pinned = pos.pinned
+	} else {
+		ci.order = 0
+		ci.pinned = false
+	}
 }
 
 add_chat_from_json :: proc(app: ^App, chat: json.Object) {
@@ -134,50 +201,51 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		}
 	}
 
-	order, pinned, has_position := chat_order_from_json(chat)
-	// If positions are present, membership in the main chat list is determined
-	// by them; this filters out chats merely referenced by messages/forwards.
-	// Legacy payloads without positions keep the old behavior.
-	in_main_list := !has_position || order != 0
+	positions, has_position_data := parse_chat_positions(chat)
+	is_forum, has_forum_flag := chat_is_forum_from_json(chat)
 
-	if existing := find_chat_by_id(app.chats, id); existing != nil {
+	if existing := find_chat_anywhere(app, id); existing != nil {
 		delete(existing.title)
 		existing.title = strings.clone(title)
 		existing.user_id = user_id
-		if has_position {
-			existing.order = order
-			existing.pinned = pinned
-		}
-		if !in_main_list {
-			hide_chat(app, id)
+		if has_forum_flag do existing.is_forum = is_forum
+		if has_position_data {
+			delete(existing.positions)
+			existing.positions = positions
 		} else {
-			resort_chats(app)
+			delete(positions)
+		}
+		sync_chat_active_position(app, existing)
+		_, in_active := existing.positions[app.active_folder_id]
+		in_visible := find_chat_by_id(app.chats, id) != nil
+		if in_active {
+			if in_visible {
+				resort_chats(app)
+			} else {
+				show_chat(app, id)
+			}
+		} else if in_visible {
+			hide_chat(app, id)
 		}
 		return
 	}
 
-	if hidden := find_hidden_chat_by_id(app.hidden_chats, id); hidden != nil {
-		delete(hidden.title)
-		hidden.title = strings.clone(title)
-		hidden.user_id = user_id
-		if has_position {
-			hidden.order = order
-			hidden.pinned = pinned
-		}
-		if in_main_list {
-			show_chat(app, id)
-		}
-		return
+	order: i64
+	pinned: bool
+	if pos, ok := positions[app.active_folder_id]; ok {
+		order = pos.order
+		pinned = pos.pinned
 	}
-
 	info := ChatInfo {
-		id      = id,
-		title   = strings.clone(title),
-		order   = order,
-		pinned  = pinned,
-		user_id = user_id,
+		id         = id,
+		title      = strings.clone(title),
+		order      = order,
+		pinned     = pinned,
+		user_id    = user_id,
+		is_forum   = is_forum,
+		positions  = positions,
 	}
-	if in_main_list {
+	if app.active_folder_id in positions {
 		append(&app.chats, info)
 		resort_chats(app)
 	} else {
@@ -348,8 +416,100 @@ show_chat :: proc(app: ^App, chat_id: i64) -> bool {
 	return false
 }
 
-// set_chat_main_position applies a main-list position, showing/hiding the chat
-// as it enters/leaves the main chat list (order == 0 means removed).
+chat_list_key_from_json :: proc(list_obj: json.Object) -> (key: i32, ok: bool) {
+	list_type, type_ok := tdlib.get_type(list_obj)
+	if !type_ok do return
+	switch list_type {
+	case "chatListMain":
+		return 0, true
+	case "chatListArchive":
+		return -1, true
+	case "chatListFolder":
+		fid, fid_ok := tdlib.get_int(list_obj, "chat_folder_id")
+		if !fid_ok || fid <= 0 do return
+		return i32(fid), true
+	}
+	return 0, false
+}
+
+chat_position_entry_from_json :: proc(
+	position: json.Object,
+) -> (
+	key: i32,
+	order: i64,
+	pinned: bool,
+	has_pinned: bool,
+	ok: bool,
+) {
+	list_obj, list_ok := tdlib.get_object(position, "list")
+	if !list_ok do return
+	k, key_ok := chat_list_key_from_json(list_obj)
+	if !key_ok do return
+	key = k
+	o, order_ok := tdlib.get_int(position, "order")
+	if !order_ok do return
+	order = o
+	pin, pin_ok := tdlib.get_bool(position, "is_pinned")
+	pinned = pin
+	has_pinned = pin_ok
+	return key, order, pinned, has_pinned, true
+}
+
+// set_chat_list_position applies a position update for one chat list and
+// toggles visibility when the list is the currently active folder.
+set_chat_list_position :: proc(
+	app: ^App,
+	chat_id: i64,
+	list_key: i32,
+	order: i64,
+	pinned: bool,
+	has_pinned: bool,
+) {
+	ci := find_chat_anywhere(app, chat_id)
+	if ci == nil do return
+
+	pin := pinned
+	if order == 0 {
+		delete_key(&ci.positions, list_key)
+	} else {
+		if !has_pinned {
+			if old, ok := ci.positions[list_key]; ok {
+				pin = old.pinned
+			}
+		}
+		ci.positions[list_key] = Chat_Position{order = order, pinned = pin}
+	}
+
+	if list_key != app.active_folder_id do return
+
+	in_visible := find_chat_by_id(app.chats, chat_id) != nil
+	if order == 0 {
+		if in_visible {
+			// Refresh fields before moving it out of the visible list.
+			if moved := find_chat_by_id(app.chats, chat_id); moved != nil {
+				moved.order = 0
+				moved.pinned = false
+			}
+			hide_chat(app, chat_id)
+		}
+		return
+	}
+	if moved := find_chat_anywhere(app, chat_id); moved != nil {
+		moved.order = order
+		if has_pinned {
+			moved.pinned = pin
+		} else if old, ok := moved.positions[list_key]; ok {
+			moved.pinned = old.pinned
+		}
+	}
+	if in_visible {
+		resort_chats(app)
+	} else {
+		show_chat(app, chat_id)
+	}
+}
+
+// set_chat_main_position applies a main-list position (compatibility wrapper).
 set_chat_main_position :: proc(
 	app: ^App,
 	chat_id: i64,
@@ -357,27 +517,30 @@ set_chat_main_position :: proc(
 	pinned: bool,
 	has_pinned: bool,
 ) {
-	if ci := find_chat_by_id(app.chats, chat_id); ci != nil {
-		if order == 0 {
-			ci.order = 0
-			ci.pinned = false
-			hide_chat(app, chat_id)
-		} else {
-			ci.order = order
-			if has_pinned do ci.pinned = pinned
-			resort_chats(app)
-		}
+	set_chat_list_position(app, chat_id, 0, order, pinned, has_pinned)
+}
+
+update_chat_list_membership :: proc(
+	app: ^App,
+	chat_id: i64,
+	list_obj: json.Object,
+	added: bool,
+) {
+	key, ok := chat_list_key_from_json(list_obj)
+	if !ok do return
+	ci := find_chat_anywhere(app, chat_id)
+	if ci == nil do return
+	if added {
+		// Position updates carry the actual order; just ensure the chat is
+		// retained in its known metadata.
 		return
 	}
-	if hidden := find_hidden_chat_by_id(app.hidden_chats, chat_id); hidden != nil {
-		if order == 0 {
-			hidden.order = 0
-			hidden.pinned = false
-		} else {
-			hidden.order = order
-			if has_pinned do hidden.pinned = pinned
-			show_chat(app, chat_id)
-		}
+	delete_key(&ci.positions, key)
+	if key != app.active_folder_id do return
+	if in_visible := find_chat_by_id(app.chats, chat_id); in_visible != nil {
+		in_visible.order = 0
+		in_visible.pinned = false
+		hide_chat(app, chat_id)
 	}
 }
 
@@ -394,12 +557,9 @@ is_main_chat_list_position :: proc(position: json.Object) -> bool {
 // chatPosition object. ok is false for non-main-list positions or malformed
 // objects.
 chat_position_from_json :: proc(position: json.Object) -> (order: i64, pinned: bool, has_pinned: bool, ok: bool) {
-	if !is_main_chat_list_position(position) do return
-	o, order_ok := tdlib.get_int(position, "order")
-	if !order_ok do return
-	order = o
-	pinned, has_pinned = tdlib.get_bool(position, "is_pinned")
-	return order, pinned, has_pinned, true
+	key, o, p, hp, entry_ok := chat_position_entry_from_json(position)
+	if !entry_ok || key != 0 do return
+	return o, p, hp, true
 }
 
 // chat_order_from_json extracts the main-list position from a chat object
@@ -414,8 +574,6 @@ chat_order_from_json :: proc(chat: json.Object) -> (order: i64, pinned: bool, fo
 			if !ok do continue
 			return o, has_pinned && p, true
 		}
-		// The positions array is authoritative: no main-list entry means the
-		// chat is not in the main chat list (order 0).
 		return 0, false, true
 	}
 	if o, ok := tdlib.get_int(chat, "order"); ok {
@@ -425,40 +583,24 @@ chat_order_from_json :: proc(chat: json.Object) -> (order: i64, pinned: bool, fo
 	return 0, false, false
 }
 
-// apply_chat_positions replaces the chat's main-list position from a full
-// positions array (updateChatLastMessage). A missing main-list entry means the
-// chat was removed from the main list.
+// apply_chat_positions applies positions from updateChatLastMessage. Newer
+// TDLib versions may send an empty list when list membership is tracked via
+// updateChatAddedToList/updateChatPosition, so only explicit entries are
+// applied here.
 apply_chat_positions :: proc(app: ^App, chat_id: i64, positions: json.Array) {
-	order: i64
-	pinned: bool
-	has_pinned: bool
 	for pos_val in positions {
 		pos_obj, obj_ok := pos_val.(json.Object)
 		if !obj_ok do continue
-		o, p, hp, ok := chat_position_from_json(pos_obj)
+		key, order, pinned, has_pinned, ok := chat_position_entry_from_json(pos_obj)
 		if !ok do continue
-		order = o
-		pinned = p
-		has_pinned = hp
-		break
+		set_chat_list_position(app, chat_id, key, order, pinned, has_pinned)
 	}
-	if order == 0 {
-		pinned = false
-		has_pinned = true
-	}
-	set_chat_main_position(app, chat_id, order, pinned, has_pinned)
 }
 
 update_chat_position :: proc(app: ^App, chat_id: i64, position: json.Object) {
-	order, pinned, has_pinned, ok := chat_position_from_json(position)
+	key, order, pinned, has_pinned, ok := chat_position_entry_from_json(position)
 	if !ok do return
-
-	// order == 0 means the chat was removed from the main chat list.
-	if order == 0 {
-		pinned = false
-		has_pinned = true
-	}
-	set_chat_main_position(app, chat_id, order, pinned, has_pinned)
+	set_chat_list_position(app, chat_id, key, order, pinned, has_pinned)
 }
 
 send_history_request :: proc(
@@ -478,28 +620,53 @@ send_history_request :: proc(
 		delete(token)
 		return
 	}
+	topic_id := ci.active_topic_id
+	use_only_local := only_local && topic_id == 0
 	app.pending_history[token] = HistoryRequest {
 		token      = token,
 		chat_id    = chat_id,
 		mode       = mode,
 		target_id  = target_id,
 		generation = ci.history_generation,
-		only_local = only_local,
+		only_local = use_only_local,
+		topic_id   = topic_id,
 	}
 	log.infof(
-		"History request token=%s chat=%d mode=%v limit=%d from=%d offset=%d local=%v",
+		"History request token=%s chat=%d topic=%d mode=%v limit=%d from=%d offset=%d local=%v",
 		token,
 		chat_id,
+		topic_id,
 		mode,
 		limit,
 		from_message_id,
 		offset,
-		only_local,
+		use_only_local,
 	)
-	tdlib.send(
-		app.td,
-		tdlib.get_chat_history(chat_id, limit, from_message_id, offset, token, only_local),
-	)
+	if topic_id != 0 {
+		tdlib.send(
+			app.td,
+			tdlib.get_forum_topic_history(
+				chat_id,
+				topic_id,
+				limit,
+				from_message_id,
+				offset,
+				token,
+			),
+		)
+	} else {
+		tdlib.send(
+			app.td,
+			tdlib.get_chat_history(
+				chat_id,
+				limit,
+				from_message_id,
+				offset,
+				token,
+				use_only_local,
+			),
+		)
+	}
 }
 
 history_request_pending :: proc(app: ^App, chat_id: i64, mode: HistoryMode) -> bool {
@@ -553,6 +720,15 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 	edit_date, has_edit := tdlib.get_int(msg_obj, "edit_date")
 	edited := has_edit && edit_date > 0
 
+	topic_id: i32 = 0
+	if topic_obj, ok := tdlib.get_object(msg_obj, "topic_id"); ok {
+		topic_type, _ := tdlib.get_type(topic_obj)
+		if topic_type == "messageTopicForum" {
+			tid, _ := tdlib.get_int(topic_obj, "forum_topic_id")
+			topic_id = i32(tid)
+		}
+	}
+
 	forwarded := false
 	forward_from_name := ""
 	if fwd_obj, ok := tdlib.get_object(msg_obj, "forward_origin"); ok {
@@ -605,6 +781,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		edited            = edited,
 		forwarded         = forwarded,
 		forward_from_name = strings.clone(forward_from_name),
+		topic_id          = topic_id,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(app.td, tdlib.get_user(info.sender_id))
@@ -635,6 +812,10 @@ add_message_from_json :: proc(
 
 	info, info_ok := parse_message_info(app, msg_obj)
 	if !info_ok do return
+	if ci.active_topic_id != 0 && info.topic_id != ci.active_topic_id {
+		destroy_message(&info)
+		return
+	}
 
 	viewport_prepend(ci, []MessageInfo{info})
 	return info, 0, true

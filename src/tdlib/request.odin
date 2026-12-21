@@ -47,10 +47,45 @@ ChatListMain :: struct {
 	type_: string `json:"@type"`,
 }
 
+ChatListFolder :: struct {
+	type_:          string `json:"@type"`,
+	chat_folder_id: i32 `json:"chat_folder_id"`,
+}
+
 GetChats :: struct {
 	type_:     string `json:"@type"`,
 	chat_list: ChatListMain `json:"chat_list"`,
 	limit:     i32 `json:"limit"`,
+}
+
+GetChatsFolder :: struct {
+	type_:     string `json:"@type"`,
+	chat_list: ChatListFolder `json:"chat_list"`,
+	limit:     i32 `json:"limit"`,
+}
+
+GetForumTopics :: struct {
+	type_:                 string `json:"@type"`,
+	extra:                 string `json:"@extra"`,
+	chat_id:               i64 `json:"chat_id"`,
+	query:                 string `json:"query"`,
+	icon_custom_emoji_id:  string `json:"icon_custom_emoji_id"`,
+	exclude_open:          bool `json:"exclude_open"`,
+	exclude_closed:        bool `json:"exclude_closed"`,
+	offset_date:           i32 `json:"offset_date"`,
+	offset_message_id:     i64 `json:"offset_message_id"`,
+	offset_forum_topic_id: i32 `json:"offset_forum_topic_id"`,
+	limit:                 i32 `json:"limit"`,
+}
+
+GetForumTopicHistory :: struct {
+	type_:           string `json:"@type"`,
+	extra:           string `json:"@extra"`,
+	chat_id:         i64 `json:"chat_id"`,
+	forum_topic_id:  i32 `json:"forum_topic_id"`,
+	from_message_id: i64 `json:"from_message_id"`,
+	offset:          i32 `json:"offset"`,
+	limit:           i32 `json:"limit"`,
 }
 
 GetChat :: struct {
@@ -102,12 +137,14 @@ InputMessageReplyTo :: struct {
 
 SendMessage :: struct {
 	type_:                 string `json:"@type"`,
+	topic_id:              json.Value `json:"topic_id"`,
 	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageText `json:"input_message_content"`,
 }
 
 SendMessageWithReply :: struct {
 	type_:                 string `json:"@type"`,
+	topic_id:              json.Value `json:"topic_id"`,
 	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageText `json:"input_message_content"`,
 	reply_to:              InputMessageReplyTo `json:"reply_to"`,
@@ -176,6 +213,57 @@ get_chats :: proc(limit: i32 = 100) -> GetChats {
 	}
 }
 
+get_chats_for_folder :: proc(folder_id: i32, limit: i32 = 100) -> GetChatsFolder {
+	return GetChatsFolder {
+		type_ = "getChats",
+		chat_list = ChatListFolder{type_ = "chatListFolder", chat_folder_id = folder_id},
+		limit = limit,
+	}
+}
+
+get_forum_topics :: proc(chat_id: i64, extra: string = "", limit: i32 = 100) -> GetForumTopics {
+	return GetForumTopics {
+		type_ = "getForumTopics",
+		extra = extra,
+		chat_id = chat_id,
+		query = "",
+		icon_custom_emoji_id = "0",
+		exclude_open = false,
+		exclude_closed = false,
+		offset_date = 0,
+		offset_message_id = 0,
+		offset_forum_topic_id = 0,
+		limit = limit,
+	}
+}
+
+get_forum_topic_history :: proc(
+	chat_id: i64,
+	forum_topic_id: i32,
+	limit: i32 = 50,
+	from_message_id: i64 = 0,
+	offset: i32 = 0,
+	extra: string = "",
+) -> GetForumTopicHistory {
+	return GetForumTopicHistory {
+		type_ = "getForumTopicHistory",
+		extra = extra,
+		chat_id = chat_id,
+		forum_topic_id = forum_topic_id,
+		from_message_id = from_message_id,
+		offset = offset,
+		limit = limit,
+	}
+}
+
+message_topic_value :: proc(topic_id: i32) -> json.Value {
+	if topic_id == 0 do return nil
+	obj := make(json.Object, context.temp_allocator)
+	obj["@type"] = json.String("messageTopicForum")
+	obj["forum_topic_id"] = json.Integer(topic_id)
+	return json.Value(obj)
+}
+
 get_chat :: proc(chat_id: i64) -> GetChat {
 	return GetChat{type_ = "getChat", chat_id = chat_id}
 }
@@ -220,9 +308,10 @@ close_chat :: proc(chat_id: i64) -> CloseChat {
 	return CloseChat{type_ = "closeChat", chat_id = chat_id}
 }
 
-send_message :: proc(chat_id: i64, text: string) -> SendMessage {
+send_message :: proc(chat_id: i64, text: string, topic_id: i32 = 0) -> SendMessage {
 	return SendMessage {
 		type_ = "sendMessage",
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		input_message_content = InputMessageText {
 			type_ = "inputMessageText",
@@ -253,14 +342,21 @@ InputMessageDocument :: struct {
 SendMessageDocument :: struct {
 	type_:                 string `json:"@type"`,
 	extra:                 string `json:"@extra"`,
+	topic_id:              json.Value `json:"topic_id"`,
 	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageDocument `json:"input_message_content"`,
 }
 
-send_message_document :: proc(chat_id: i64, path: string, caption: string) -> SendMessageDocument {
+send_message_document :: proc(
+	chat_id: i64,
+	path: string,
+	caption: string,
+	topic_id: i32 = 0,
+) -> SendMessageDocument {
 	return SendMessageDocument {
 		type_ = "sendMessage",
 		extra = "",
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		input_message_content = InputMessageDocument {
 			type_ = "inputMessageDocument",
@@ -277,6 +373,7 @@ send_message_document :: proc(chat_id: i64, path: string, caption: string) -> Se
 SendMessageDocumentWithReply :: struct {
 	type_:                 string `json:"@type"`,
 	extra:                 string `json:"@extra"`,
+	topic_id:              json.Value `json:"topic_id"`,
 	chat_id:               i64 `json:"chat_id"`,
 	input_message_content: InputMessageDocument `json:"input_message_content"`,
 	reply_to:              InputMessageReplyTo `json:"reply_to"`,
@@ -287,10 +384,12 @@ send_message_document_with_reply :: proc(
 	path: string,
 	caption: string,
 	reply_to_msg_id: i64,
+	topic_id: i32 = 0,
 ) -> SendMessageDocumentWithReply {
 	return SendMessageDocumentWithReply {
 		type_ = "sendMessage",
 		extra = "",
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		input_message_content = InputMessageDocument {
 			type_ = "inputMessageDocument",
@@ -312,9 +411,11 @@ send_message_with_reply :: proc(
 	chat_id: i64,
 	text: string,
 	reply_to_msg_id: i64,
+	topic_id: i32 = 0,
 ) -> SendMessageWithReply {
 	return SendMessageWithReply {
 		type_ = "sendMessage",
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		input_message_content = InputMessageText {
 			type_ = "inputMessageText",
@@ -401,18 +502,25 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 ForwardMessages :: struct {
 	type_:        string `json:"@type"`,
 	extra:        string `json:"@extra"`,
+	topic_id:     json.Value `json:"topic_id"`,
 	chat_id:      i64 `json:"chat_id"`,
 	from_chat_id: i64 `json:"from_chat_id"`,
 	message_ids:  []i64 `json:"message_ids"`,
 	send_copy:    bool `json:"send_copy"`,
 }
 
-forward_messages :: proc(chat_id: i64, from_chat_id: i64, ids: []i64) -> ForwardMessages {
+forward_messages :: proc(
+	chat_id: i64,
+	from_chat_id: i64,
+	ids: []i64,
+	topic_id: i32 = 0,
+) -> ForwardMessages {
 	cloned := make([]i64, len(ids), context.temp_allocator)
 	copy(cloned, ids)
 	return ForwardMessages {
 		type_ = "forwardMessages",
 		extra = "",
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		from_chat_id = from_chat_id,
 		message_ids = cloned,
@@ -443,6 +551,7 @@ SearchMessagesFilterEmpty :: struct {
 SearchChatMessages :: struct {
 	type_:           string `json:"@type"`,
 	extra:           string `json:"@extra"`,
+	topic_id:        json.Value `json:"topic_id"`,
 	chat_id:         i64 `json:"chat_id"`,
 	query:           string `json:"query"`,
 	from_message_id: i64 `json:"from_message_id"`,
@@ -451,10 +560,16 @@ SearchChatMessages :: struct {
 	filter:          SearchMessagesFilterEmpty `json:"filter"`,
 }
 
-search_chat_messages :: proc(chat_id: i64, query: string, extra: string) -> SearchChatMessages {
+search_chat_messages :: proc(
+	chat_id: i64,
+	query: string,
+	extra: string,
+	topic_id: i32 = 0,
+) -> SearchChatMessages {
 	return SearchChatMessages {
 		type_ = "searchChatMessages",
 		extra = extra,
+		topic_id = message_topic_value(topic_id),
 		chat_id = chat_id,
 		query = query,
 		from_message_id = 0,

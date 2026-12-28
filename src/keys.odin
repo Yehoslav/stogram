@@ -68,6 +68,27 @@ effect_rune :: proc(ni: nc.NcInput) -> rune {
 	return ni.id
 }
 
+// effect_runes extracts all text codepoints reported for an event into dst and
+// returns the count. Prefers associated text (which may contain multiple
+// codepoints for composed/IME input); falls back to the key id on legacy
+// terminals that report no associated text.
+effect_runes :: proc(ni: nc.NcInput, dst: ^[4]rune) -> int {
+	if ni.eff_text[0] != 0 {
+		n := 0
+		for v in ni.eff_text {
+			if v == 0 {break}
+			dst^[n] = rune(v)
+			n += 1
+		}
+		return n
+	}
+	if r := rune(ni.id); r != 0 {
+		dst^[0] = r
+		return 1
+	}
+	return 0
+}
+
 // insertable reports whether a chord may be treated as plain text. Only SHIFT
 // and ALT are safe companions for a printable char; Ctrl/Super/Hyper/Meta are
 // always structural and must be explicit bindings to do anything.

@@ -449,20 +449,41 @@ handle_unbound :: proc(
 	if prec != .InsertChar {return}
 	if !insertable(chord) {return}
 
-	ch := effect_rune(ni)
-	if ch == 0 || !unicode.is_graphic(ch) {return}
+	typed: [4]rune
+	n_typed := effect_runes(ni, &typed)
+	if n_typed == 0 {return}
 
 	switch mode {
 	case .Insert, .AuthPrompt:
-		input_box_add_rune(&app.input_box, ch)
+		for i in 0 ..< n_typed {
+			ch := typed[i]
+			if ch != 0 && unicode.is_graphic(ch) {
+				input_box_add_rune(&app.input_box, ch)
+			}
+		}
 		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
 	case .SaveAs:
-		inject_at(&app.modal.name_buffer, app.modal.name_cursor, ch)
-		app.modal.name_cursor += 1
+		for i in 0 ..< n_typed {
+			ch := typed[i]
+			if ch != 0 && unicode.is_graphic(ch) {
+				inject_at(&app.modal.name_buffer, app.modal.name_cursor, ch)
+				app.modal.name_cursor += 1
+			}
+		}
 	case .Search:
-		append(&app.search.query, ch)
+		for i in 0 ..< n_typed {
+			ch := typed[i]
+			if ch != 0 && unicode.is_graphic(ch) {
+				append(&app.search.query, ch)
+			}
+		}
 	case .ChatSearch:
-		append(&app.chat_search.query, ch)
+		for i in 0 ..< n_typed {
+			ch := typed[i]
+			if ch != 0 && unicode.is_graphic(ch) {
+				append(&app.chat_search.query, ch)
+			}
+		}
 		chat_search_recompute(app)
 	case .Normal, .Modal, .ProcsPanel, .TopicsPanel, .BusyPanel:
 		// no text field targeted

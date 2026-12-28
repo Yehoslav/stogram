@@ -192,6 +192,14 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer nc.destroy(ncs)
+	// notcurses enables the kitty keyboard protocol (including "report
+	// associated text"). Some terminals then report composed/IME text as a
+	// pure `CSI 0;;<codepoint>u` text event with an empty modifier field,
+	// which notcurses 3.0.17's input parser rejects. Reset the protocol flags
+	// so the terminal's Compose/dead-key output arrives as plain UTF-8 text.
+	// Use set-flags(0) rather than pop so notcurses' own pop on shutdown still
+	// restores the terminal's previous flags from its stack.
+	_, _ = os.write(os.stdout, []u8{0x1b, '[', '=', '0', 'u'})
 	_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'h'})
 	defer {
 		_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'l'})

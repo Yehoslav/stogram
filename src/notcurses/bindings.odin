@@ -246,6 +246,9 @@ foreign lib {
 	@(link_name = "ncplane_create")
 	_plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane ---
 
+	@(link_name = "ncplane_set_base")
+	_set_base :: proc(p: ^Plane, egc: cstring, style: c.uint16_t, channels: u64) -> c.int ---
+
 	@(link_name = "ncvisual_from_file")
 	_visual_from_file :: proc(file: cstring) -> ^Ncvisual ---
 

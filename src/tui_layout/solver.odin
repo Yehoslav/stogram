@@ -598,6 +598,9 @@ emit_tree :: proc(ctx: ^Context) {
 }
 
 emit_floating :: proc(ctx: ^Context) {
+	if ctx.overlay_start < 0 {
+		ctx.overlay_start = _ctx_command_count
+	}
 	for i in 0 ..< len(ctx.nodes) {
 		if ctx.nodes[i].is_floating {
 			emit_subtree(ctx, i)

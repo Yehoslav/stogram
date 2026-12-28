@@ -237,6 +237,7 @@ Context :: struct {
 	clip_offsets:  [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
 	layout_cache:  map[UI_ID]Rect, // previous frame's calculated_rects, queried during build
 	clamped_cache: map[UI_ID]bool, // previous frame's clamped_h flags, queried during build
+	overlay_start: int, // first overlay (floating) command in the frame's command list
 }
 
 // Package-private state: not part of Context so the consumer's stack frame
@@ -249,3 +250,4 @@ _ctx_commands: [MAX_COMMANDS]Render_Command
 _ctx_command_count: int
 _ctx_graphic_planes: [MAX_GRAPHIC_PLANES]^nc.Plane
 _ctx_graphic_plane_count: int
+_ctx_overlay_plane: ^nc.Plane

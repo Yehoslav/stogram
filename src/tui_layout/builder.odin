@@ -29,6 +29,7 @@ begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	_ctx_root_rect = screen_rect
 	_ctx_command_count = 0
 	_ctx_graphic_plane_count = 0
+	ctx.overlay_start = -1
 
 	append(
 		&ctx.nodes,
@@ -76,6 +77,10 @@ destroy_graphic_planes :: proc(ctx: ^Context) {
 		}
 	}
 	_ctx_graphic_plane_count = 0
+	if _ctx_overlay_plane != nil {
+		nc.plane_destroy(_ctx_overlay_plane)
+		_ctx_overlay_plane = nil
+	}
 }
 
 @(private)

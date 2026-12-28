@@ -10,19 +10,60 @@ import nc "../notcurses"
 // render_commands rasterizes the flat Render_Command list to a plane. It only
 // draws what it is told; all geometry and alignment decisions were made by the
 // solver or content emitters upstream.
+//
+// Overlay (floating) commands are rendered onto a transparent child plane
+// created after all graphic planes, so modals and panels always sit above
+// images/stickers while the rest of the screen still shows through.
 render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
-	for i in 0 ..< _ctx_command_count {
-		cmd := _ctx_commands[i]
-		switch cmd.kind {
-		case .PutStr:
-			render_putstr(pl, cmd)
-		case .Fill_Rect:
-			render_fill(pl, cmd)
-		case .Border:
-			render_border(pl, cmd)
-		case .Render_Graphic:
-			render_graphic(ctx, pl, ncs, cmd)
-		}
+	split := ctx.overlay_start
+	if split < 0 || split > _ctx_command_count {
+		split = _ctx_command_count
+	}
+	for i in 0 ..< split {
+		render_command(ctx, pl, ncs, _ctx_commands[i])
+	}
+	if split >= _ctx_command_count {
+		return
+	}
+
+	rows, cols := nc.dim_yx(pl)
+	overlay := nc.plane_create(
+		pl,
+		&nc.NcplaneOptions {
+			y = 0,
+			x = 0,
+			rows = c.uint(rows),
+			cols = c.uint(cols),
+		},
+	)
+	target := overlay if overlay != nil else pl
+	if overlay != nil {
+		nc.set_base_transparent(overlay)
+	}
+	for i in split ..< _ctx_command_count {
+		render_command(ctx, target, ncs, _ctx_commands[i])
+	}
+	if overlay != nil {
+		_ctx_overlay_plane = overlay
+	}
+}
+
+@(private)
+render_command :: proc(
+	ctx: ^Context,
+	pl: ^nc.Plane,
+	ncs: ^nc.Notcurses,
+	cmd: Render_Command,
+) {
+	switch cmd.kind {
+	case .PutStr:
+		render_putstr(pl, cmd)
+	case .Fill_Rect:
+		render_fill(pl, cmd)
+	case .Border:
+		render_border(pl, cmd)
+	case .Render_Graphic:
+		render_graphic(ctx, pl, ncs, cmd)
 	}
 }
 

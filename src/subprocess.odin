@@ -512,7 +512,7 @@ build_procs_panel :: proc(app: ^App) {
 	for i in 0 ..< n {
 		e := &app.subprocesses[i]
 		row_sel := i == p.sel
-		row_bg := row_sel ? app.theme.cursor_bg : UI_Color{}
+		row_bg := row_sel ? app.theme.cursor_bg : app.theme.modal_bg
 		row_fg := row_sel ? app.theme.cursor_fg : app.theme.text_primary
 		marker := row_sel ? '>' : ' '
 		label := grapheme_truncate(e.label, w - 20)

@@ -151,6 +151,16 @@ plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane {
 	return _plane_create(parent, opts)
 }
 
+// set_base_transparent makes untouched cells of a plane fully transparent
+// (empty glyph, transparent foreground and background) so lower planes and
+// graphics show through.
+set_base_transparent :: proc(p: ^Plane) -> bool {
+	// channel bit pair: bg transparent | bg-default, fg transparent | fg-default
+	channels := u64(0x6000000060000000)
+	empty := strings.clone_to_cstring("", context.temp_allocator)
+	return _set_base(p, empty, 0, channels) == 0
+}
+
 visual_from_file :: proc(file: string) -> (^Ncvisual, bool) {
 	if len(file) == 0 {return nil, false}
 	cstr := strings.clone_to_cstring(file, context.temp_allocator)

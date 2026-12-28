@@ -258,7 +258,7 @@ build_topics_panel :: proc(app: ^App) {
 		app.theme.modal_bg,
 	)
 
-	all_bg := t.sel == 0 ? app.theme.cursor_bg : UI_Color{}
+	all_bg := t.sel == 0 ? app.theme.cursor_bg : app.theme.modal_bg
 	all_fg := t.sel == 0 ? app.theme.cursor_fg : app.theme.text_primary
 	all_marker := t.sel == 0 ? '>' : ' '
 	tui.text(
@@ -282,7 +282,7 @@ build_topics_panel :: proc(app: ^App) {
 	} else {
 		for item, i in t.items {
 			row_sel := t.sel == i + 1
-			row_bg := row_sel ? app.theme.cursor_bg : UI_Color{}
+			row_bg := row_sel ? app.theme.cursor_bg : app.theme.modal_bg
 			row_fg := row_sel ? app.theme.cursor_fg : app.theme.text_primary
 			marker := row_sel ? '>' : ' '
 			name := grapheme_truncate(item.name, w - 16)

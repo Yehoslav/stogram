@@ -489,7 +489,9 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	} else {
 		build_header(app)
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
-			chat_list_content(app, rows - 1)
+			// Body occupies everything between the 1-row header and the
+			// reserved 1-row bottom status footer.
+			chat_list_content(app, rows - 2)
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}

@@ -72,7 +72,7 @@ build_modal :: proc(app: ^App) {
 			{text = ""},
 			{text = option, color = app.theme.modal_option},
 			{text = ""},
-			{text = "y=yes  n=no  t=toggle", color = app.theme.modal_hint},
+			{text = "y then Enter=confirm  n/Esc=cancel  t=toggle", color = app.theme.modal_hint},
 		}
 	case .Download:
 		lines = {

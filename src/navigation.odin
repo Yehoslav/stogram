@@ -34,7 +34,7 @@ scroll_target_for :: proc(mode: Mode, focus: FocusPane) -> Scroll_Target {
 		return .Busy
 	case .ChatSearch:
 		return .ChatSearch
-	case .Insert, .Search, .Modal, .SaveAs, .AuthPrompt:
+	case .Insert, .Search, .Modal, .DeleteModal, .SaveAs, .AuthPrompt:
 	}
 	return .None
 }

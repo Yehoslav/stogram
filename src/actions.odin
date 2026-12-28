@@ -38,9 +38,11 @@ Action :: enum {
 
 	// messaging (Normal · Messages)
 	StartInsert,
+	StartInsertEditor,
 	Reply,
+	ReplyEditor,
 	EditMessage,
-	LaunchEditor,
+	EditMessageEditor,
 	SaveMedia,
 	ToggleChatInfo,
 	ToggleAutoscroll,
@@ -126,6 +128,42 @@ input_text_w :: proc(app: ^App, mode: Mode) -> int {
 	return max(avail - INPUT_PREFIX_WIDTH, 1)
 }
 
+// reply_target_setup fills the input box's reply context from the cursor
+// message. Shared by the inline `r` and external-editor `R` actions.
+@(private)
+reply_target_setup :: proc(app: ^App) -> bool {
+	if app.editor.waiting {return false}
+	if app.active_idx < 0 {return false}
+	ci := &app.chats[app.active_idx]
+	cursor_idx := get_cursor_idx(ci)
+	if cursor_idx < count(&ci.messages) {
+		msg := get(&ci.messages, cursor_idx)
+		app.input_box.reply_target.msg_id = msg.id
+		app.input_box.reply_target.sender = get_sender_name(app, msg)
+		app.input_box.reply_target.snippet = msg.content
+		if nl := strings.index_byte(app.input_box.reply_target.snippet, '\n'); nl >= 0 {
+			app.input_box.reply_target.snippet = app.input_box.reply_target.snippet[:nl]
+		}
+	}
+	return true
+}
+
+// edit_message_setup loads the cursor message into the input box for editing.
+// Shared by the inline `e` and external-editor `E` actions.
+@(private)
+edit_message_setup :: proc(app: ^App) -> bool {
+	if app.editor.waiting {return false}
+	if app.active_idx < 0 {return false}
+	ci := &app.chats[app.active_idx]
+	cursor_idx := get_cursor_idx(ci)
+	if cursor_idx >= count(&ci.messages) {return false}
+	msg := get(&ci.messages, cursor_idx)
+	app.input_box.editing_msg_id = msg.id
+	input_box_clear(&app.input_box)
+	input_box_add_text(&app.input_box, msg.content)
+	return true
+}
+
 dispatch_action :: proc(
 	app: ^App,
 	a: Action,
@@ -195,37 +233,30 @@ dispatch_action :: proc(
 		input_box_clear(&app.input_box)
 		push_notification(app, "Input box opened")
 
-	case .Reply:
+	case .StartInsertEditor:
 		if app.editor.waiting {return}
 		if app.active_idx < 0 {return}
-		ci := &app.chats[app.active_idx]
-		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx < count(&ci.messages) {
-			msg := get(&ci.messages, cursor_idx)
-			app.input_box.reply_target.msg_id = msg.id
-			app.input_box.reply_target.sender = get_sender_name(app, msg)
-			app.input_box.reply_target.snippet = msg.content
-			if nl := strings.index_byte(app.input_box.reply_target.snippet, '\n'); nl >= 0 {
-				app.input_box.reply_target.snippet = app.input_box.reply_target.snippet[:nl]
-			}
-		}
+		input_box_clear(&app.input_box)
+		app.input_box.editing_msg_id = 0
+		app.input_box.reply_target.msg_id = 0
+		launch_editor(app)
+
+	case .Reply:
+		if !reply_target_setup(app) {return}
 		app.input_box.is_typing = true
 		input_box_clear(&app.input_box)
 
-	case .EditMessage:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
-		ci := &app.chats[app.active_idx]
-		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx < count(&ci.messages) {
-			msg := get(&ci.messages, cursor_idx)
-			app.input_box.editing_msg_id = msg.id
-			input_box_clear(&app.input_box)
-			input_box_add_text(&app.input_box, msg.content)
-			app.input_box.is_typing = true
-		}
+	case .ReplyEditor:
+		if !reply_target_setup(app) {return}
+		input_box_clear(&app.input_box)
+		launch_editor(app)
 
-	case .LaunchEditor:
+	case .EditMessage:
+		if !edit_message_setup(app) {return}
+		app.input_box.is_typing = true
+
+	case .EditMessageEditor:
+		if !edit_message_setup(app) {return}
 		launch_editor(app)
 
 	case .SaveMedia:

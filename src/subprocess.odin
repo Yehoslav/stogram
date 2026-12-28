@@ -81,7 +81,7 @@ handle_editor_done :: proc(app: ^App) {
 			if same_chat {
 				push_notification(
 					app,
-					fmt.tprintf("Edit done for %s — Enter to send, Esc to cancel", chat_name),
+					fmt.tprintf("Editor done for %s — Enter to send, Esc to cancel", chat_name),
 				)
 			} else {
 				push_notification(
@@ -107,12 +107,18 @@ launch_editor :: proc(app: ^App) {
 	app.editor.path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
 	text := input_box_text(&app.input_box)
 	defer delete(text)
-	if len(text) > 0 {
-		f, err := os.open(app.editor.path, {.Write, .Create}, os.Permissions_Default_File)
-		if err == nil {
+	// Always create the temp file, even for an empty draft: editors may not
+	// create it on save/quit, and handle_editor_done reads it back.
+	f, ferr := os.open(
+		app.editor.path,
+		{.Write, .Create, .Trunc},
+		os.Permissions_Default_File,
+	)
+	if ferr == nil {
+		if len(text) > 0 {
 			_, _ = os.write(f, transmute([]byte)text)
-			_ = os.close(f)
 		}
+		_ = os.close(f)
 	}
 	term := os.get_env("TERM", context.temp_allocator)
 	if term == "" {term = "xterm"}
@@ -138,9 +144,15 @@ launch_editor :: proc(app: ^App) {
 	app.editor.waiting = true
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
+	verb := "Composing"
+	if app.input_box.editing_msg_id != 0 {
+		verb = "Editing"
+	} else if app.input_box.reply_target.msg_id != 0 {
+		verb = "Replying"
+	}
 	push_notification(
 		app,
-		fmt.aprintf("Editing message for %s in %s (%s)...", chat_name, editor_cmd, term),
+		fmt.aprintf("%s in editor for %s (%s)...", verb, chat_name, os.get_env("EDITOR", context.temp_allocator)),
 	)
 }
 

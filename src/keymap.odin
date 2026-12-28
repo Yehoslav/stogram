@@ -19,6 +19,7 @@ Mode :: enum {
 	Search,
 	ChatSearch,
 	Modal,
+	DeleteModal,
 	SaveAs,
 	ProcsPanel,
 	TopicsPanel,
@@ -64,6 +65,7 @@ Keybinds :: struct {
 	search:      Keymap,
 	chat_search: Keymap,
 	modal:       Keymap,
+	delete_modal: Keymap,
 	save_as:     Keymap,
 	procs:       Keymap,
 	topics:      Keymap,
@@ -123,26 +125,28 @@ chats_normal_bindings := []Binding{
 @(private)
 msg_normal_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
-	{chord = {{key = nc.NCKEY_ESC}}, action = .ClearMarks},
 	{chord = {{key = 'h'}}, action = .FocusChats},
 	{chord = {{key = nc.NCKEY_LEFT}}, action = .FocusChats},
 	{chord = {{key = 'r'}}, action = .Reply},
+	{chord = {{key = 'r', mods = M_SHIFT}}, action = .ReplyEditor},
 	{chord = {{key = 'i'}}, action = .StartInsert},
-	{chord = {{key = 'e'}}, action = .EditMessage},
-	{chord = {{key = 'e', mods = M_SHIFT}}, action = .LaunchEditor},
+	{chord = {{key = 'i', mods = M_SHIFT}}, action = .StartInsertEditor},
+	{chord = {{key = 'c'}}, action = .EditMessage},
+	{chord = {{key = 'c', mods = M_SHIFT}}, action = .EditMessageEditor},
 	{chord = {{key = 's'}}, action = .SaveMedia},
-	{chord = {{key = 'i', mods = M_SHIFT}}, action = .ToggleChatInfo},
+	{chord = {{key = 'g'}, {key = 'i'}}, action = .ToggleChatInfo},
 	{chord = {{key = 'f', mods = M_SHIFT}}, action = .ToggleAutoscroll},
 	{chord = {{key = 'm'}}, action = .ToggleMark},
+	{chord = {{key = 'm', mods = M_SHIFT}}, action = .ClearMarks},
 	{chord = {{key = 'y'}}, action = .Yank},
-	{chord = {{key = 'p'}}, action = .ForwardYank},
-	{chord = {{key = 'x'}}, action = .ExpandMessage},
+	{chord = {{key = 'p'}, {key = 'y'}}, action = .ForwardYank},
+	{chord = {{key = 'o'}}, action = .ExpandMessage},
 	{chord = {{key = 'g'}, {key = 'r'}}, action = .JumpToReply},
 	{chord = {{key = KEY_JUMP_FIRST_NEW}}, action = .JumpToFirstNew},
 	{chord = {{key = 10}}, action = .OpenMedia},
 	{chord = {{key = 13}}, action = .OpenMedia},
 	{chord = {{key = nc.NCKEY_ENTER}}, action = .OpenMedia},
-	{chord = {{key = 'd', mods = M_CTRL}}, action = .DeleteMessage},
+	{chord = {{key = 'd'}, {key = 'm'}}, action = .DeleteMessage},
 	{chord = {{key = 'r', mods = M_CTRL}}, action = .RefreshChatInfo},
 	{chord = {{key = 'a', mods = M_ALT}}, action = .AttachFiles},
 	{chord = {{key = 'v', mods = M_CTRL}}, action = .PasteImage},
@@ -258,11 +262,26 @@ chat_search_bindings := []Binding{
 modal_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_ESC}}, action = .ModalCancel},
 	{chord = {{key = 'n'}}, action = .ModalCancel},
+	{chord = {{key = 'q'}}, action = .ModalCancel},
 	{chord = {{key = 't'}}, action = .ModalToggleRevoke},
 	{chord = {{key = 'y'}}, action = .ModalConfirm},
 	{chord = {{key = 10}}, action = .ModalConfirm},
 	{chord = {{key = 13}}, action = .ModalConfirm},
 	{chord = {{key = nc.NCKEY_ENTER}}, action = .ModalConfirm},
+}
+
+// Destructive confirmations need an explicit two-stroke chord: bare Enter
+// (habitually pressed after sending/opening) does nothing; the user must
+// deliberately type y then Enter.
+@(private)
+delete_modal_bindings := []Binding{
+	{chord = {{key = nc.NCKEY_ESC}}, action = .ModalCancel},
+	{chord = {{key = 'n'}}, action = .ModalCancel},
+	{chord = {{key = 'q'}}, action = .ModalCancel},
+	{chord = {{key = 't'}}, action = .ModalToggleRevoke},
+	{chord = {{key = 'y'}, {key = 10}}, action = .ModalConfirm},
+	{chord = {{key = 'y'}, {key = 13}}, action = .ModalConfirm},
+	{chord = {{key = 'y'}, {key = nc.NCKEY_ENTER}}, action = .ModalConfirm},
 }
 
 @(private)
@@ -291,8 +310,7 @@ save_as_bindings := []Binding{
 procs_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_ESC}}, action = .ProcsClose},
 	{chord = {{key = 'p', mods = M_SHIFT}}, action = .ProcsClose},
-	{chord = {{key = 'x'}}, action = .ProcsKill},
-	{chord = {{key = 'd'}}, action = .ProcsKill},
+	{chord = {{key = 'd'}, {key = 'p'}}, action = .ProcsKill},
 }
 
 @(private)
@@ -325,6 +343,7 @@ default_keybinds :: proc() -> Keybinds {
 		search =      {bindings = search_bindings,            fallback = .InsertChar},
 		chat_search = {bindings = chat_search_bindings,       fallback = .InsertChar},
 		modal =       {bindings = modal_bindings,             fallback = .Swallow},
+		delete_modal = {bindings = delete_modal_bindings,    fallback = .Swallow},
 		save_as =     {bindings = save_as_bindings,           fallback = .InsertChar},
 		procs =       {bindings = procs_bindings,             shared = scroll_bindings, fallback = .Swallow},
 		topics =      {bindings = topics_bindings,            shared = scroll_bindings, fallback = .Swallow},
@@ -340,6 +359,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 	focus = app.focus
 	if app.modal.active {
 		if app.modal.type == .SaveAs {return .SaveAs, focus}
+		if app.modal.type == .Delete {return .DeleteModal, focus}
 		return .Modal, focus
 	}
 	if app.busy.open {return .BusyPanel, focus}
@@ -373,6 +393,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.chat_search
 	case .Modal:
 		return kb.modal
+	case .DeleteModal:
+		return kb.delete_modal
 	case .SaveAs:
 		return kb.save_as
 	case .ProcsPanel:
@@ -556,7 +578,7 @@ handle_unbound :: proc(
 			}
 		}
 		chat_search_recompute(app)
-	case .Normal, .Modal, .ProcsPanel, .TopicsPanel, .BusyPanel:
+	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel:
 		// no text field targeted
 	}
 }

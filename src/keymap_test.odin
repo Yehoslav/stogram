@@ -89,6 +89,74 @@ handle_key_pending_chord_state :: proc(t: ^testing.T) {
 }
 
 @(test)
+dangerous_actions_use_explicit_chords :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	msg := keymap_for(&kbs, .Normal, .Messages)
+
+	// Ctrl+d is generic page-down, not delete.
+	action, kind := match_chord(msg, []KeyStroke{{key = 'd', mods = M_CTRL}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ScrollPageDown)
+
+	// Delete is the explicit `d m` chord; `d` alone is only a prefix and
+	// `dd` is intentionally unbound.
+	action, kind = match_chord(msg, []KeyStroke{{key = 'd'}})
+	testing.expect_value(t, kind, Match_Kind.Prefix)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'd'}, {key = 'd'}})
+	testing.expect_value(t, kind, Match_Kind.None)
+	_ = action
+	action, kind = match_chord(msg, []KeyStroke{{key = 'd'}, {key = 'm'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.DeleteMessage)
+
+	// Forwarding yanked messages uses the `p y` chord, not bare `p`.
+	action, kind = match_chord(msg, []KeyStroke{{key = 'p'}})
+	testing.expect_value(t, kind, Match_Kind.Prefix)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'p'}, {key = 'y'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ForwardYank)
+
+	action, kind = match_chord(msg, []KeyStroke{{key = 'g'}, {key = 'i'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ToggleChatInfo)
+
+	// Lowercase acts inline; uppercase is the same action in the external
+	// editor (i/I, c/C, r/R).
+	action, kind = match_chord(msg, []KeyStroke{{key = 'i', mods = M_SHIFT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.StartInsertEditor)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'c'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.EditMessage)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'c', mods = M_SHIFT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.EditMessageEditor)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'r', mods = M_SHIFT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ReplyEditor)
+
+	// Process kill also requires a deliberate `d p` chord.
+	procs := keymap_for(&kbs, .ProcsPanel, .Messages)
+	action, kind = match_chord(procs, []KeyStroke{{key = 'd'}})
+	testing.expect_value(t, kind, Match_Kind.Prefix)
+	action, kind = match_chord(procs, []KeyStroke{{key = 'd'}, {key = 'p'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ProcsKill)
+
+	// Delete confirmation cannot be accepted by a bare Enter; it requires
+	// the `y` then Enter chord.
+	del := keymap_for(&kbs, .DeleteModal, .Messages)
+	action, kind = match_chord(del, []KeyStroke{{key = 13}})
+	testing.expect_value(t, kind, Match_Kind.None)
+	_ = action
+	action, kind = match_chord(del, []KeyStroke{{key = 'y'}})
+	testing.expect_value(t, kind, Match_Kind.Prefix)
+	action, kind = match_chord(del, []KeyStroke{{key = 'y'}, {key = 13}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ModalConfirm)
+}
+
+@(test)
 scroll_target_for_modes_and_focus :: proc(t: ^testing.T) {
 	testing.expect_value(t, scroll_target_for(.Normal, .Chats), Scroll_Target.Chats)
 	testing.expect_value(t, scroll_target_for(.Normal, .Messages), Scroll_Target.Messages)

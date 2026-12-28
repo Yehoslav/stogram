@@ -30,6 +30,7 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `t` | Toggle topics panel |
 | `P` | Open subprocess panel |
 | `b` | Open busy diagnostics |
+| `?` | Open keybind help |
 | `q` | Quit |
 
 ## Messages
@@ -63,6 +64,7 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `[` / `]` | Previous / next folder |
 | `t` | Toggle topics panel |
 | `b` | Open busy diagnostics |
+| `?` | Open keybind help |
 | `q` | Quit |
 
 ## Overlays / panels
@@ -71,6 +73,8 @@ Available in the chat list, messages, procs/topics/busy panels:
 - **Topics**: `Esc`/`t` close, `Enter` select, shared scroll keys.
 - **Busy**: `Esc`/`b`/`q` close, `Space`/`p` pause, `r` reset, shared scroll keys.
 - **Chat search**: `Enter` submit, `Esc` cancel, `j`/`k`/arrows move matches.
+- **Keybind help**: `?` opens a scrollable window listing every binding;
+  `?`/`Esc`/`q` closes, shared scroll keys navigate.
 - **Delete confirmation**: `y` then `Enter` confirms, `n`/`Esc` cancels,
   `t` toggles “Delete for everyone”.
 - **Download confirmation**: `y`/`Enter` confirms, `n`/`Esc` cancels.
@@ -85,3 +89,9 @@ Available in the chat list, messages, procs/topics/busy panels:
 - Clearing marks: `M` (Shift+m), not `Esc`, so leaving normal mode/overlays
   doesn't accidentally drop a selection.
 - `Ctrl+d` is reserved for generic page-down; it does not delete anything.
+
+## Chord feedback
+
+When a key chord prefix is pending (for example `g` or `d`), a small
+kakoune-style popup appears above the bottom-left status area listing the
+available continuations and their actions.

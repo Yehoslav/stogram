@@ -572,6 +572,13 @@ resolve_floating :: proc(ctx: ^Context) {
 				node.float_w,
 				node.float_h,
 			}
+		case .Bottom_Right:
+			r = {
+				_ctx_root_rect.x + _ctx_root_rect.w - node.float_w - node.offset_x,
+				_ctx_root_rect.y + _ctx_root_rect.h - node.float_h - node.offset_y,
+				node.float_w,
+				node.float_h,
+			}
 		}
 
 		node.calculated_rect = r

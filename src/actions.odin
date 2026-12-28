@@ -61,6 +61,8 @@ Action :: enum {
 	ProcsClose,
 	ProcsKill,
 	OpenBusyPanel,
+	OpenHelpPanel,
+	HelpClose,
 	BusyClose,
 	BusyPause,
 	BusyReset,
@@ -548,6 +550,14 @@ dispatch_action :: proc(
 		if app.procs_panel.open || app.topics.open {return}
 		app.busy.open = true
 		app.busy.scroll = 0
+
+	case .OpenHelpPanel:
+		if app.input_box.is_typing || app.editor.waiting {return}
+		app.help_open = true
+		app.help_scroll = 0
+
+	case .HelpClose:
+		app.help_open = false
 
 	case .BusyClose:
 		app.busy.open = false

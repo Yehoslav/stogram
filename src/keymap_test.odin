@@ -1,5 +1,6 @@
 package main
 
+import "core:strings"
 import "core:testing"
 
 import nc "notcurses"
@@ -166,4 +167,80 @@ scroll_target_for_modes_and_focus :: proc(t: ^testing.T) {
 	testing.expect_value(t, scroll_target_for(.TopicsPanel, .Messages), Scroll_Target.Topics)
 	testing.expect_value(t, scroll_target_for(.BusyPanel, .Messages), Scroll_Target.Busy)
 	testing.expect_value(t, scroll_target_for(.ChatSearch, .Chats), Scroll_Target.ChatSearch)
+	testing.expect_value(t, scroll_target_for(.HelpPanel, .Chats), Scroll_Target.Help)
+}
+
+@(test)
+chord_continuations_and_formatting :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	msg := keymap_for(&kbs, .Normal, .Messages)
+
+	conts := make([dynamic]Chord_Continuation, 0, 8, context.temp_allocator)
+	defer delete(conts)
+	collect_chord_continuations(msg, []KeyStroke{{key = 'g'}}, &conts)
+	testing.expect_value(t, len(conts), 3)
+
+	have_reply := false
+	have_info := false
+	have_first := false
+	for c in conts {
+		#partial switch c.action {
+		case .JumpToReply:
+			have_reply = true
+		case .ToggleChatInfo:
+			have_info = true
+		case .ScrollFirst:
+			have_first = true
+		case:
+		}
+		testing.expect(t, len(c.description) > 0, "continuation has description")
+	}
+	testing.expect(t, have_reply && have_info && have_first, "all g-prefix actions listed")
+
+	testing.expect_value(t, format_chord([]KeyStroke{{key = 'g'}, {key = 'g'}}), "g g")
+	testing.expect_value(t, format_chord([]KeyStroke{{key = 'd'}, {key = 'm'}}), "d m")
+	testing.expect_value(t, format_chord([]KeyStroke{{key = 'i', mods = M_SHIFT}}), "I")
+	testing.expect_value(t, format_chord([]KeyStroke{{key = 'd', mods = M_CTRL}}), "Ctrl+d")
+}
+
+@(test)
+help_lines_group_aliases_without_duplicates :: proc(t: ^testing.T) {
+	app: App
+	lines := make([dynamic]Help_Line, 0, 64, context.temp_allocator)
+	defer delete(lines)
+	help_add_bindings(&lines, insert_bindings, &app)
+
+	submit_lines := 0
+	left_text := ""
+	for l in lines {
+		if strings.contains(l.text, "send/submit") {submit_lines += 1}
+		if strings.contains(l.text, "cursor left") {left_text = l.text}
+	}
+	testing.expect_value(t, submit_lines, 1)
+	testing.expect(t, strings.contains(left_text, "←"), "left arrow listed")
+	testing.expect(t, strings.contains(left_text, "Ctrl+h"), "Ctrl+h alias listed")
+	testing.expect(t, strings.contains(left_text, "Ctrl+b"), "Ctrl+b alias listed")
+
+	for i in 0 ..< len(lines) {
+		for j in i + 1 ..< len(lines) {
+			testing.expect(t, lines[i].text != lines[j].text, "no duplicate help rows")
+		}
+	}
+}
+
+@(test)
+help_panel_bindings :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	chats := keymap_for(&kbs, .Normal, .Chats)
+	action, kind := match_chord(chats, []KeyStroke{{key = '?'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.OpenHelpPanel)
+
+	help := keymap_for(&kbs, .HelpPanel, .Chats)
+	action, kind = match_chord(help, []KeyStroke{{key = '?'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.HelpClose)
+	action, kind = match_chord(help, []KeyStroke{{key = 'j'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ScrollDown)
 }

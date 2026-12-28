@@ -15,6 +15,7 @@ Scroll_Target :: enum {
 	Topics,
 	Busy,
 	ChatSearch,
+	Help,
 }
 
 scroll_target_for :: proc(mode: Mode, focus: FocusPane) -> Scroll_Target {
@@ -34,6 +35,8 @@ scroll_target_for :: proc(mode: Mode, focus: FocusPane) -> Scroll_Target {
 		return .Busy
 	case .ChatSearch:
 		return .ChatSearch
+	case .HelpPanel:
+		return .Help
 	case .Insert, .Search, .Modal, .DeleteModal, .SaveAs, .AuthPrompt:
 	}
 	return .None
@@ -53,6 +56,8 @@ scroll_handle :: proc(app: ^App, a: Action, mode: Mode, focus: FocusPane) {
 		scroll_busy(app, a)
 	case .ChatSearch:
 		scroll_chat_search(app, a)
+	case .Help:
+		scroll_help(app, a)
 	case .None:
 	}
 }
@@ -238,4 +243,27 @@ scroll_chat_search :: proc(app: ^App, a: Action) {
 		chat_search_select(app, n - 1)
 	case:
 	}
+}
+
+@(private)
+scroll_help :: proc(app: ^App, a: Action) {
+	max_off := max(app.help_max_scroll, 0)
+	off := clamp(app.help_scroll, 0, max_off)
+	#partial switch a {
+	case .ScrollDown:
+		off += 1
+	case .ScrollUp:
+		off -= 1
+	case .ScrollPageDown:
+		off += max(app.help_page, 1)
+	case .ScrollPageUp:
+		off -= max(app.help_page, 1)
+	case .ScrollFirst:
+		off = 0
+	case .ScrollLast:
+		off = max_off
+	case:
+		return
+	}
+	app.help_scroll = clamp(off, 0, max_off)
 }

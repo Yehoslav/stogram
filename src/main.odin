@@ -60,6 +60,10 @@ App :: struct {
 	theme:                  UI_Theme,
 	auth:                   Auth,
 	modal:                  Modal,
+	help_open:              bool,
+	help_scroll:            int,
+	help_max_scroll:        int,
+	help_page:              int,
 	focus:                  FocusPane,
 	input_box:              InputBox,
 	cached_root_width:      int,
@@ -507,7 +511,9 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	build_procs_panel(app)
 	build_topics_panel(app)
 	build_busy_panel(app, cols, rows)
+	build_help_panel(app, cols, rows)
 	build_notifications(app, cols)
+	build_chord_popup(app, cols, rows)
 
 	timings.build_ms = diag_ms_between(build_start, time.tick_now())
 

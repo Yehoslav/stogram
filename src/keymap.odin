@@ -25,6 +25,7 @@ Mode :: enum {
 	TopicsPanel,
 	AuthPrompt,
 	BusyPanel,
+	HelpPanel,
 }
 
 // ── Binding tables ──
@@ -71,6 +72,7 @@ Keybinds :: struct {
 	topics:      Keymap,
 	auth:        Keymap,
 	busy:        Keymap,
+	help:        Keymap,
 }
 
 // ── Default tables ──
@@ -80,6 +82,7 @@ Keybinds :: struct {
 auth_normal_bindings := []Binding{
 	{chord = {{key = 'q'}}, action = .Quit},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 }
 
 // Generic scroll-view navigation. Shared by every scrollable non-text view
@@ -119,6 +122,7 @@ chats_normal_bindings := []Binding{
 	{chord = {{key = 't'}}, action = .ToggleTopics},
 	{chord = {{key = 'p', mods = M_SHIFT}}, action = .OpenProcsPanel},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 	{chord = {{key = 'q'}}, action = .Quit},
 }
 
@@ -160,6 +164,7 @@ msg_normal_bindings := []Binding{
 	{chord = {{key = ']'}}, action = .FolderNext},
 	{chord = {{key = 't'}}, action = .ToggleTopics},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 	{chord = {{key = 'q'}}, action = .Quit},
 }
 
@@ -311,6 +316,7 @@ procs_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_ESC}}, action = .ProcsClose},
 	{chord = {{key = 'p', mods = M_SHIFT}}, action = .ProcsClose},
 	{chord = {{key = 'd'}, {key = 'p'}}, action = .ProcsKill},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 }
 
 @(private)
@@ -320,6 +326,7 @@ topics_bindings := []Binding{
 	{chord = {{key = 10}}, action = .TopicsSelect},
 	{chord = {{key = 13}}, action = .TopicsSelect},
 	{chord = {{key = nc.NCKEY_ENTER}}, action = .TopicsSelect},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 }
 
 @(private)
@@ -330,6 +337,14 @@ busy_bindings := []Binding{
 	{chord = {{key = ' '}}, action = .BusyPause},
 	{chord = {{key = 'p'}}, action = .BusyPause},
 	{chord = {{key = 'r'}}, action = .BusyReset},
+	{chord = {{key = '?'}}, action = .OpenHelpPanel},
+}
+
+@(private)
+help_bindings := []Binding{
+	{chord = {{key = nc.NCKEY_ESC}}, action = .HelpClose},
+	{chord = {{key = '?'}}, action = .HelpClose},
+	{chord = {{key = 'q'}}, action = .HelpClose},
 }
 
 default_keybinds :: proc() -> Keybinds {
@@ -349,6 +364,7 @@ default_keybinds :: proc() -> Keybinds {
 		topics =      {bindings = topics_bindings,            shared = scroll_bindings, fallback = .Swallow},
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
 		busy =        {bindings = busy_bindings,              shared = scroll_bindings, fallback = .Swallow},
+		help =        {bindings = help_bindings,              shared = scroll_bindings, fallback = .Swallow},
 	}
 }
 
@@ -362,6 +378,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 		if app.modal.type == .Delete {return .DeleteModal, focus}
 		return .Modal, focus
 	}
+	if app.help_open {return .HelpPanel, focus}
 	if app.busy.open {return .BusyPanel, focus}
 	if app.search.active {return .Search, focus}
 	if app.chat_search.active {return .ChatSearch, focus}
@@ -405,6 +422,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.auth
 	case .BusyPanel:
 		return kb.busy
+	case .HelpPanel:
+		return kb.help
 	}
 	return kb.normal[focus]
 }
@@ -578,7 +597,7 @@ handle_unbound :: proc(
 			}
 		}
 		chat_search_recompute(app)
-	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel:
+	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel, .HelpPanel:
 		// no text field targeted
 	}
 }

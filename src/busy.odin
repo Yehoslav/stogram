@@ -665,7 +665,7 @@ build_busy_panel :: proc(app: ^App, cols, rows: int) {
 
 	state_txt := app.busy.paused ? "PAUSED" : "LIVE"
 	header := fmt.tprintf(
-		" Stogram Busy · %s · b/Esc close · j/k scroll · PgUp/PgDn · g/G · Space pause · r reset ",
+		" Stogram Busy · %s · b/Esc close · j/k scroll · PgUp/PgDn · gg/G · Space pause · r reset ",
 		state_txt,
 	)
 	tui.text(

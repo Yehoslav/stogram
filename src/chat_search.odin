@@ -81,22 +81,32 @@ chat_search_recompute :: proc(app: ^App) {
 	}
 }
 
+chat_search_select :: proc(app: ^App, idx: int) {
+	s := &app.chat_search
+	n := len(s.matches)
+	if n == 0 {return}
+	target := clamp(idx, 0, n - 1)
+	prev := app.chat_sel
+	s.match_idx = target
+	app.chat_sel = s.matches[target]
+	if app.chat_sel != prev {
+		preview_chat(app, app.chat_sel)
+	}
+}
+
 chat_search_navigate :: proc(app: ^App, forward: bool) {
 	s := &app.chat_search
 	n := len(s.matches)
 	if n == 0 {return}
-	prev := app.chat_sel
+	idx := s.match_idx
 	if forward {
-		s.match_idx += 1
-		if s.match_idx >= n {s.match_idx = 0}
+		idx += 1
+		if idx >= n {idx = 0}
 	} else {
-		s.match_idx -= 1
-		if s.match_idx < 0 {s.match_idx = n - 1}
+		idx -= 1
+		if idx < 0 {idx = n - 1}
 	}
-	app.chat_sel = s.matches[s.match_idx]
-	if app.chat_sel != prev {
-		preview_chat(app, app.chat_sel)
-	}
+	chat_search_select(app, idx)
 }
 
 build_chat_search_bar :: proc(app: ^App) {

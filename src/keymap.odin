@@ -28,8 +28,11 @@ Mode :: enum {
 
 // ── Binding tables ──
 //
-// Bindings are exact-match chords → actions. There is deliberately no
-// modifier wildcarding: "i" only fires for Shift-neutral, Ctrl-neutral "i".
+// Bindings are exact-match key chords (one or more canonical KeyStrokes) →
+// actions. There is deliberately no modifier wildcarding: "i" only fires for
+// Shift-neutral, Ctrl-neutral "i". Each Keymap may also carry a shared table
+// (e.g. generic scroll-view navigation) checked alongside its own bindings;
+// view-specific bindings win when both define the same chord.
 Binding :: struct {
 	chord:  KeyChord,
 	action: Action,
@@ -43,7 +46,16 @@ Precedence :: enum {
 
 Keymap :: struct {
 	bindings:  []Binding,
+	shared:    []Binding, // generic bindings shared across multiple views
 	fallback:  Precedence,
+}
+
+// KeyState tracks an in-progress multi-stroke chord (prefix of a longer chord).
+KeyState :: struct {
+	strokes: [MAX_CHORD_STROKES]KeyStroke,
+	len:     int,
+	mode:    Mode,
+	focus:   FocusPane,
 }
 
 Keybinds :: struct {
@@ -64,268 +76,260 @@ Keybinds :: struct {
 // modifier sets), mirroring what canonicalize_key produces at runtime.
 @(private)
 auth_normal_bindings := []Binding{
-	{chord = {key = 'q'}, action = .Quit},
-	{chord = {key = 'b'}, action = .OpenBusyPanel},
+	{chord = {{key = 'q'}}, action = .Quit},
+	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+}
+
+// Generic scroll-view navigation. Shared by every scrollable non-text view
+// (chat list, messages, procs/topics/busy panels) so adding a new view only
+// needs its own scroll target/uplink, not a fresh copy of these bindings.
+@(private)
+scroll_bindings := []Binding{
+	{chord = {{key = 'j'}}, action = .ScrollDown},
+	{chord = {{key = nc.NCKEY_DOWN}}, action = .ScrollDown},
+	{chord = {{key = 'k'}}, action = .ScrollUp},
+	{chord = {{key = nc.NCKEY_UP}}, action = .ScrollUp},
+	{chord = {{key = nc.NCKEY_PGDOWN}}, action = .ScrollPageDown},
+	{chord = {{key = nc.NCKEY_PGUP}}, action = .ScrollPageUp},
+	{chord = {{key = 'f', mods = M_CTRL}}, action = .ScrollPageDown},
+	{chord = {{key = 'b', mods = M_CTRL}}, action = .ScrollPageUp},
+	{chord = {{key = 'd', mods = M_CTRL}}, action = .ScrollPageDown},
+	{chord = {{key = 'u', mods = M_CTRL}}, action = .ScrollPageUp},
+	{chord = {{key = 'g'}, {key = 'g'}}, action = .ScrollFirst},
+	{chord = {{key = nc.NCKEY_HOME}}, action = .ScrollFirst},
+	{chord = {{key = 'g', mods = M_SHIFT}}, action = .ScrollLast},
+	{chord = {{key = nc.NCKEY_END}}, action = .ScrollLast},
 }
 
 @(private)
 chats_normal_bindings := []Binding{
-	{chord = {key = 'j'}, action = .ChatListDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .ChatListDown},
-	{chord = {key = 'k'}, action = .ChatListUp},
-	{chord = {key = nc.NCKEY_UP}, action = .ChatListUp},
-	{chord = {key = 'l'}, action = .OpenChat},
-	{chord = {key = nc.NCKEY_RIGHT}, action = .OpenChat},
-	{chord = {key = 10}, action = .OpenChat},
-	{chord = {key = 13}, action = .OpenChat},
-	{chord = {key = nc.NCKEY_ENTER}, action = .OpenChat},
-	{chord = {key = nc.NCKEY_TAB}, action = .SwitchFocus},
-	{chord = {key = '/'}, action = .StartChatSearch},
-	{chord = {key = 'n'}, action = .ChatNavNext},
-	{chord = {key = 'n', mods = M_SHIFT}, action = .ChatNavPrev},
-	{chord = {key = '['}, action = .FolderPrev},
-	{chord = {key = ']'}, action = .FolderNext},
-	{chord = {key = 't'}, action = .ToggleTopics},
-	{chord = {key = 'p', mods = M_SHIFT}, action = .OpenProcsPanel},
-	{chord = {key = 'b'}, action = .OpenBusyPanel},
-	{chord = {key = 'q'}, action = .Quit},
+	{chord = {{key = 'l'}}, action = .OpenChat},
+	{chord = {{key = nc.NCKEY_RIGHT}}, action = .OpenChat},
+	{chord = {{key = 10}}, action = .OpenChat},
+	{chord = {{key = 13}}, action = .OpenChat},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .OpenChat},
+	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
+	{chord = {{key = '/'}}, action = .StartChatSearch},
+	{chord = {{key = 'n'}}, action = .ChatNavNext},
+	{chord = {{key = 'n', mods = M_SHIFT}}, action = .ChatNavPrev},
+	{chord = {{key = '['}}, action = .FolderPrev},
+	{chord = {{key = ']'}}, action = .FolderNext},
+	{chord = {{key = 't'}}, action = .ToggleTopics},
+	{chord = {{key = 'p', mods = M_SHIFT}}, action = .OpenProcsPanel},
+	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+	{chord = {{key = 'q'}}, action = .Quit},
 }
 
 @(private)
 msg_normal_bindings := []Binding{
-	{chord = {key = nc.NCKEY_TAB}, action = .SwitchFocus},
-	{chord = {key = nc.NCKEY_ESC}, action = .ClearMarks},
-	{chord = {key = 'h'}, action = .FocusChats},
-	{chord = {key = nc.NCKEY_LEFT}, action = .FocusChats},
-	{chord = {key = 'r'}, action = .Reply},
-	{chord = {key = 'i'}, action = .StartInsert},
-	{chord = {key = 'e'}, action = .EditMessage},
-	{chord = {key = 'e', mods = M_SHIFT}, action = .LaunchEditor},
-	{chord = {key = 's'}, action = .SaveMedia},
-	{chord = {key = 'i', mods = M_SHIFT}, action = .ToggleChatInfo},
-	{chord = {key = 'f', mods = M_SHIFT}, action = .ToggleAutoscroll},
-	{chord = {key = 'm'}, action = .ToggleMark},
-	{chord = {key = 'y'}, action = .Yank},
-	{chord = {key = 'p'}, action = .ForwardYank},
-	{chord = {key = 'x'}, action = .ExpandMessage},
-	{chord = {key = 'j'}, action = .MsgDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .MsgDown},
-	{chord = {key = 'k'}, action = .MsgUp},
-	{chord = {key = nc.NCKEY_UP}, action = .MsgUp},
-	{chord = {key = 'g'}, action = .JumpToReply},
-	{chord = {key = 'g', mods = M_SHIFT}, action = .JumpToNewest},
-	{chord = {key = KEY_JUMP_FIRST_NEW}, action = .JumpToFirstNew},
-	{chord = {key = 10}, action = .OpenMedia},
-	{chord = {key = 13}, action = .OpenMedia},
-	{chord = {key = nc.NCKEY_ENTER}, action = .OpenMedia},
-	{chord = {key = 'd', mods = M_CTRL}, action = .DeleteMessage},
-	{chord = {key = 'r', mods = M_CTRL}, action = .RefreshChatInfo},
-	{chord = {key = 'a', mods = M_ALT}, action = .AttachFiles},
-	{chord = {key = 'v', mods = M_CTRL}, action = .PasteImage},
-	{chord = {key = '/'}, action = .StartSearch},
-	{chord = {key = 'n'}, action = .SearchNext},
-	{chord = {key = 'n', mods = M_SHIFT}, action = .SearchPrev},
-	{chord = {key = 's', mods = M_CTRL}, action = .SaveSearchResults},
-	{chord = {key = 'p', mods = M_SHIFT}, action = .OpenProcsPanel},
-	{chord = {key = 's', mods = M_SHIFT}, action = .Snapshot},
-	{chord = {key = '['}, action = .FolderPrev},
-	{chord = {key = ']'}, action = .FolderNext},
-	{chord = {key = 't'}, action = .ToggleTopics},
-	{chord = {key = 'b'}, action = .OpenBusyPanel},
-	{chord = {key = 'q'}, action = .Quit},
+	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .ClearMarks},
+	{chord = {{key = 'h'}}, action = .FocusChats},
+	{chord = {{key = nc.NCKEY_LEFT}}, action = .FocusChats},
+	{chord = {{key = 'r'}}, action = .Reply},
+	{chord = {{key = 'i'}}, action = .StartInsert},
+	{chord = {{key = 'e'}}, action = .EditMessage},
+	{chord = {{key = 'e', mods = M_SHIFT}}, action = .LaunchEditor},
+	{chord = {{key = 's'}}, action = .SaveMedia},
+	{chord = {{key = 'i', mods = M_SHIFT}}, action = .ToggleChatInfo},
+	{chord = {{key = 'f', mods = M_SHIFT}}, action = .ToggleAutoscroll},
+	{chord = {{key = 'm'}}, action = .ToggleMark},
+	{chord = {{key = 'y'}}, action = .Yank},
+	{chord = {{key = 'p'}}, action = .ForwardYank},
+	{chord = {{key = 'x'}}, action = .ExpandMessage},
+	{chord = {{key = 'g'}, {key = 'r'}}, action = .JumpToReply},
+	{chord = {{key = KEY_JUMP_FIRST_NEW}}, action = .JumpToFirstNew},
+	{chord = {{key = 10}}, action = .OpenMedia},
+	{chord = {{key = 13}}, action = .OpenMedia},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .OpenMedia},
+	{chord = {{key = 'd', mods = M_CTRL}}, action = .DeleteMessage},
+	{chord = {{key = 'r', mods = M_CTRL}}, action = .RefreshChatInfo},
+	{chord = {{key = 'a', mods = M_ALT}}, action = .AttachFiles},
+	{chord = {{key = 'v', mods = M_CTRL}}, action = .PasteImage},
+	{chord = {{key = '/'}}, action = .StartSearch},
+	{chord = {{key = 'n'}}, action = .SearchNext},
+	{chord = {{key = 'n', mods = M_SHIFT}}, action = .SearchPrev},
+	{chord = {{key = 's', mods = M_CTRL}}, action = .SaveSearchResults},
+	{chord = {{key = 'p', mods = M_SHIFT}}, action = .OpenProcsPanel},
+	{chord = {{key = 's', mods = M_SHIFT}}, action = .Snapshot},
+	{chord = {{key = '['}}, action = .FolderPrev},
+	{chord = {{key = ']'}}, action = .FolderNext},
+	{chord = {{key = 't'}}, action = .ToggleTopics},
+	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
+	{chord = {{key = 'q'}}, action = .Quit},
 }
 
 @(private)
 insert_bindings := []Binding{
-	{chord = {key = 10}, action = .InputSubmit},
-	{chord = {key = 13}, action = .InputSubmit},
-	{chord = {key = nc.NCKEY_ENTER}, action = .InputSubmit},
-	{chord = {key = nc.NCKEY_ESC}, action = .InputCancel},
-	{chord = {key = 127}, action = .InputBackspace},
-	{chord = {key = 8}, action = .InputBackspace},
-	{chord = {key = nc.NCKEY_BACKSPACE}, action = .InputBackspace},
-	{chord = {key = 127, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = 8, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = nc.NCKEY_BACKSPACE, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = nc.NCKEY_DEL}, action = .InputDelete},
-	{chord = {key = 'd', mods = M_CTRL}, action = .InputDelete},
-	{chord = {key = nc.NCKEY_LEFT}, action = .InputLeft},
-	{chord = {key = 'h', mods = M_CTRL}, action = .InputLeft},
-	{chord = {key = 'b', mods = M_CTRL}, action = .InputLeft},
-	{chord = {key = nc.NCKEY_RIGHT}, action = .InputRight},
-	{chord = {key = 'l', mods = M_CTRL}, action = .InputRight},
-	{chord = {key = 'f', mods = M_CTRL}, action = .InputRight},
-	{chord = {key = nc.NCKEY_UP}, action = .InputUp},
-	{chord = {key = 'k', mods = M_CTRL}, action = .InputUp},
-	{chord = {key = nc.NCKEY_DOWN}, action = .InputDown},
-	{chord = {key = 'j', mods = M_CTRL}, action = .InputDown},
-	{chord = {key = nc.NCKEY_HOME}, action = .InputHome},
-	{chord = {key = 'a', mods = M_CTRL}, action = .InputHome},
-	{chord = {key = nc.NCKEY_END}, action = .InputEnd},
-	{chord = {key = 'e', mods = M_CTRL}, action = .InputEnd},
-	{chord = {key = 'u', mods = M_CTRL}, action = .InputDeleteToStart},
-	{chord = {key = 'w', mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = 'a', mods = M_ALT}, action = .AttachFiles},
-	{chord = {key = 'v', mods = M_CTRL}, action = .PasteImage},
-	{chord = {key = nc.NCKEY_TAB}, action = .SwitchFocus},
+	{chord = {{key = 10}}, action = .InputSubmit},
+	{chord = {{key = 13}}, action = .InputSubmit},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .InputSubmit},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .InputCancel},
+	{chord = {{key = 127}}, action = .InputBackspace},
+	{chord = {{key = 8}}, action = .InputBackspace},
+	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .InputBackspace},
+	{chord = {{key = 127, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = 8, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = nc.NCKEY_BACKSPACE, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = nc.NCKEY_DEL}}, action = .InputDelete},
+	{chord = {{key = 'd', mods = M_CTRL}}, action = .InputDelete},
+	{chord = {{key = nc.NCKEY_LEFT}}, action = .InputLeft},
+	{chord = {{key = 'h', mods = M_CTRL}}, action = .InputLeft},
+	{chord = {{key = 'b', mods = M_CTRL}}, action = .InputLeft},
+	{chord = {{key = nc.NCKEY_RIGHT}}, action = .InputRight},
+	{chord = {{key = 'l', mods = M_CTRL}}, action = .InputRight},
+	{chord = {{key = 'f', mods = M_CTRL}}, action = .InputRight},
+	{chord = {{key = nc.NCKEY_UP}}, action = .InputUp},
+	{chord = {{key = 'k', mods = M_CTRL}}, action = .InputUp},
+	{chord = {{key = nc.NCKEY_DOWN}}, action = .InputDown},
+	{chord = {{key = 'j', mods = M_CTRL}}, action = .InputDown},
+	{chord = {{key = nc.NCKEY_HOME}}, action = .InputHome},
+	{chord = {{key = 'a', mods = M_CTRL}}, action = .InputHome},
+	{chord = {{key = nc.NCKEY_END}}, action = .InputEnd},
+	{chord = {{key = 'e', mods = M_CTRL}}, action = .InputEnd},
+	{chord = {{key = 'u', mods = M_CTRL}}, action = .InputDeleteToStart},
+	{chord = {{key = 'w', mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = 'a', mods = M_ALT}}, action = .AttachFiles},
+	{chord = {{key = 'v', mods = M_CTRL}}, action = .PasteImage},
+	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
 }
 
 // Auth text prompts use the same editing table as Insert (without the
 // focus-switching Tab), but InputSubmit means submit_input.
 @(private)
 auth_bindings := []Binding{
-	{chord = {key = 10}, action = .InputSubmit},
-	{chord = {key = 13}, action = .InputSubmit},
-	{chord = {key = nc.NCKEY_ENTER}, action = .InputSubmit},
-	{chord = {key = nc.NCKEY_ESC}, action = .InputCancel},
-	{chord = {key = 127}, action = .InputBackspace},
-	{chord = {key = 8}, action = .InputBackspace},
-	{chord = {key = nc.NCKEY_BACKSPACE}, action = .InputBackspace},
-	{chord = {key = 127, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = 8, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = nc.NCKEY_BACKSPACE, mods = M_CTRL}, action = .InputDeleteWord},
-	{chord = {key = nc.NCKEY_DEL}, action = .InputDelete},
-	{chord = {key = 'd', mods = M_CTRL}, action = .InputDelete},
-	{chord = {key = nc.NCKEY_LEFT}, action = .InputLeft},
-	{chord = {key = 'h', mods = M_CTRL}, action = .InputLeft},
-	{chord = {key = 'b', mods = M_CTRL}, action = .InputLeft},
-	{chord = {key = nc.NCKEY_RIGHT}, action = .InputRight},
-	{chord = {key = 'l', mods = M_CTRL}, action = .InputRight},
-	{chord = {key = 'f', mods = M_CTRL}, action = .InputRight},
-	{chord = {key = nc.NCKEY_UP}, action = .InputUp},
-	{chord = {key = 'k', mods = M_CTRL}, action = .InputUp},
-	{chord = {key = nc.NCKEY_DOWN}, action = .InputDown},
-	{chord = {key = 'j', mods = M_CTRL}, action = .InputDown},
-	{chord = {key = nc.NCKEY_HOME}, action = .InputHome},
-	{chord = {key = 'a', mods = M_CTRL}, action = .InputHome},
-	{chord = {key = nc.NCKEY_END}, action = .InputEnd},
-	{chord = {key = 'e', mods = M_CTRL}, action = .InputEnd},
-	{chord = {key = 'u', mods = M_CTRL}, action = .InputDeleteToStart},
-	{chord = {key = 'w', mods = M_CTRL}, action = .InputDeleteWord},
+	{chord = {{key = 10}}, action = .InputSubmit},
+	{chord = {{key = 13}}, action = .InputSubmit},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .InputSubmit},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .InputCancel},
+	{chord = {{key = 127}}, action = .InputBackspace},
+	{chord = {{key = 8}}, action = .InputBackspace},
+	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .InputBackspace},
+	{chord = {{key = 127, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = 8, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = nc.NCKEY_BACKSPACE, mods = M_CTRL}}, action = .InputDeleteWord},
+	{chord = {{key = nc.NCKEY_DEL}}, action = .InputDelete},
+	{chord = {{key = 'd', mods = M_CTRL}}, action = .InputDelete},
+	{chord = {{key = nc.NCKEY_LEFT}}, action = .InputLeft},
+	{chord = {{key = 'h', mods = M_CTRL}}, action = .InputLeft},
+	{chord = {{key = 'b', mods = M_CTRL}}, action = .InputLeft},
+	{chord = {{key = nc.NCKEY_RIGHT}}, action = .InputRight},
+	{chord = {{key = 'l', mods = M_CTRL}}, action = .InputRight},
+	{chord = {{key = 'f', mods = M_CTRL}}, action = .InputRight},
+	{chord = {{key = nc.NCKEY_UP}}, action = .InputUp},
+	{chord = {{key = 'k', mods = M_CTRL}}, action = .InputUp},
+	{chord = {{key = nc.NCKEY_DOWN}}, action = .InputDown},
+	{chord = {{key = 'j', mods = M_CTRL}}, action = .InputDown},
+	{chord = {{key = nc.NCKEY_HOME}}, action = .InputHome},
+	{chord = {{key = 'a', mods = M_CTRL}}, action = .InputHome},
+	{chord = {{key = nc.NCKEY_END}}, action = .InputEnd},
+	{chord = {{key = 'e', mods = M_CTRL}}, action = .InputEnd},
+	{chord = {{key = 'u', mods = M_CTRL}}, action = .InputDeleteToStart},
+	{chord = {{key = 'w', mods = M_CTRL}}, action = .InputDeleteWord},
 }
 
 @(private)
 search_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .SearchCancel},
-	{chord = {key = 10}, action = .SearchSubmit},
-	{chord = {key = 13}, action = .SearchSubmit},
-	{chord = {key = nc.NCKEY_ENTER}, action = .SearchSubmit},
-	{chord = {key = 127}, action = .SearchBackspace},
-	{chord = {key = 8}, action = .SearchBackspace},
-	{chord = {key = nc.NCKEY_BACKSPACE}, action = .SearchBackspace},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .SearchCancel},
+	{chord = {{key = 10}}, action = .SearchSubmit},
+	{chord = {{key = 13}}, action = .SearchSubmit},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .SearchSubmit},
+	{chord = {{key = 127}}, action = .SearchBackspace},
+	{chord = {{key = 8}}, action = .SearchBackspace},
+	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .SearchBackspace},
 }
 
 @(private)
 chat_search_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .ChatSearchCancel},
-	{chord = {key = 10}, action = .ChatSearchSubmit},
-	{chord = {key = 13}, action = .ChatSearchSubmit},
-	{chord = {key = nc.NCKEY_ENTER}, action = .ChatSearchSubmit},
-	{chord = {key = 'j'}, action = .ChatSearchDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .ChatSearchDown},
-	{chord = {key = 'k'}, action = .ChatSearchUp},
-	{chord = {key = nc.NCKEY_UP}, action = .ChatSearchUp},
-	{chord = {key = 127}, action = .ChatSearchBackspace},
-	{chord = {key = 8}, action = .ChatSearchBackspace},
-	{chord = {key = nc.NCKEY_BACKSPACE}, action = .ChatSearchBackspace},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .ChatSearchCancel},
+	{chord = {{key = 10}}, action = .ChatSearchSubmit},
+	{chord = {{key = 13}}, action = .ChatSearchSubmit},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .ChatSearchSubmit},
+	{chord = {{key = 'j'}}, action = .ScrollDown},
+	{chord = {{key = nc.NCKEY_DOWN}}, action = .ScrollDown},
+	{chord = {{key = 'k'}}, action = .ScrollUp},
+	{chord = {{key = nc.NCKEY_UP}}, action = .ScrollUp},
+	{chord = {{key = 127}}, action = .ChatSearchBackspace},
+	{chord = {{key = 8}}, action = .ChatSearchBackspace},
+	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .ChatSearchBackspace},
 }
 
 @(private)
 modal_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .ModalCancel},
-	{chord = {key = 'n'}, action = .ModalCancel},
-	{chord = {key = 't'}, action = .ModalToggleRevoke},
-	{chord = {key = 'y'}, action = .ModalConfirm},
-	{chord = {key = 10}, action = .ModalConfirm},
-	{chord = {key = 13}, action = .ModalConfirm},
-	{chord = {key = nc.NCKEY_ENTER}, action = .ModalConfirm},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .ModalCancel},
+	{chord = {{key = 'n'}}, action = .ModalCancel},
+	{chord = {{key = 't'}}, action = .ModalToggleRevoke},
+	{chord = {{key = 'y'}}, action = .ModalConfirm},
+	{chord = {{key = 10}}, action = .ModalConfirm},
+	{chord = {{key = 13}}, action = .ModalConfirm},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .ModalConfirm},
 }
 
 @(private)
 save_as_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .SaveAsCancel},
-	{chord = {key = 10}, action = .SaveAsConfirm},
-	{chord = {key = 13}, action = .SaveAsConfirm},
-	{chord = {key = nc.NCKEY_ENTER}, action = .SaveAsConfirm},
-	{chord = {key = 127}, action = .SaveAsBackspace},
-	{chord = {key = 8}, action = .SaveAsBackspace},
-	{chord = {key = nc.NCKEY_BACKSPACE}, action = .SaveAsBackspace},
-	{chord = {key = nc.NCKEY_DEL}, action = .SaveAsDelete},
-	{chord = {key = 'd', mods = M_CTRL}, action = .SaveAsDelete},
-	{chord = {key = nc.NCKEY_LEFT}, action = .SaveAsLeft},
-	{chord = {key = 'b', mods = M_CTRL}, action = .SaveAsLeft},
-	{chord = {key = nc.NCKEY_RIGHT}, action = .SaveAsRight},
-	{chord = {key = 'f', mods = M_CTRL}, action = .SaveAsRight},
-	{chord = {key = 'l', mods = M_CTRL}, action = .SaveAsRight},
-	{chord = {key = nc.NCKEY_HOME}, action = .SaveAsHome},
-	{chord = {key = 'a', mods = M_CTRL}, action = .SaveAsHome},
-	{chord = {key = nc.NCKEY_END}, action = .SaveAsEnd},
-	{chord = {key = 'e', mods = M_CTRL}, action = .SaveAsEnd},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .SaveAsCancel},
+	{chord = {{key = 10}}, action = .SaveAsConfirm},
+	{chord = {{key = 13}}, action = .SaveAsConfirm},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .SaveAsConfirm},
+	{chord = {{key = 127}}, action = .SaveAsBackspace},
+	{chord = {{key = 8}}, action = .SaveAsBackspace},
+	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .SaveAsBackspace},
+	{chord = {{key = nc.NCKEY_DEL}}, action = .SaveAsDelete},
+	{chord = {{key = 'd', mods = M_CTRL}}, action = .SaveAsDelete},
+	{chord = {{key = nc.NCKEY_LEFT}}, action = .SaveAsLeft},
+	{chord = {{key = 'b', mods = M_CTRL}}, action = .SaveAsLeft},
+	{chord = {{key = nc.NCKEY_RIGHT}}, action = .SaveAsRight},
+	{chord = {{key = 'f', mods = M_CTRL}}, action = .SaveAsRight},
+	{chord = {{key = 'l', mods = M_CTRL}}, action = .SaveAsRight},
+	{chord = {{key = nc.NCKEY_HOME}}, action = .SaveAsHome},
+	{chord = {{key = 'a', mods = M_CTRL}}, action = .SaveAsHome},
+	{chord = {{key = nc.NCKEY_END}}, action = .SaveAsEnd},
+	{chord = {{key = 'e', mods = M_CTRL}}, action = .SaveAsEnd},
 }
 
 @(private)
 procs_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .ProcsClose},
-	{chord = {key = 'p', mods = M_SHIFT}, action = .ProcsClose},
-	{chord = {key = 'j'}, action = .ProcsDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .ProcsDown},
-	{chord = {key = 'k'}, action = .ProcsUp},
-	{chord = {key = nc.NCKEY_UP}, action = .ProcsUp},
-	{chord = {key = 'x'}, action = .ProcsKill},
-	{chord = {key = 'd'}, action = .ProcsKill},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .ProcsClose},
+	{chord = {{key = 'p', mods = M_SHIFT}}, action = .ProcsClose},
+	{chord = {{key = 'x'}}, action = .ProcsKill},
+	{chord = {{key = 'd'}}, action = .ProcsKill},
 }
 
 @(private)
 topics_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .TopicsClose},
-	{chord = {key = 't'}, action = .TopicsClose},
-	{chord = {key = 'j'}, action = .TopicsDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .TopicsDown},
-	{chord = {key = 'k'}, action = .TopicsUp},
-	{chord = {key = nc.NCKEY_UP}, action = .TopicsUp},
-	{chord = {key = 10}, action = .TopicsSelect},
-	{chord = {key = 13}, action = .TopicsSelect},
-	{chord = {key = nc.NCKEY_ENTER}, action = .TopicsSelect},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .TopicsClose},
+	{chord = {{key = 't'}}, action = .TopicsClose},
+	{chord = {{key = 10}}, action = .TopicsSelect},
+	{chord = {{key = 13}}, action = .TopicsSelect},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .TopicsSelect},
 }
 
 @(private)
 busy_bindings := []Binding{
-	{chord = {key = nc.NCKEY_ESC}, action = .BusyClose},
-	{chord = {key = 'b'}, action = .BusyClose},
-	{chord = {key = 'q'}, action = .BusyClose},
-	{chord = {key = 'j'}, action = .BusyDown},
-	{chord = {key = nc.NCKEY_DOWN}, action = .BusyDown},
-	{chord = {key = 'k'}, action = .BusyUp},
-	{chord = {key = nc.NCKEY_UP}, action = .BusyUp},
-	{chord = {key = nc.NCKEY_PGDOWN}, action = .BusyPageDown},
-	{chord = {key = nc.NCKEY_PGUP}, action = .BusyPageUp},
-	{chord = {key = 'f', mods = M_CTRL}, action = .BusyPageDown},
-	{chord = {key = 'b', mods = M_CTRL}, action = .BusyPageUp},
-	{chord = {key = 'g'}, action = .BusyTop},
-	{chord = {key = nc.NCKEY_HOME}, action = .BusyTop},
-	{chord = {key = 'g', mods = M_SHIFT}, action = .BusyBottom},
-	{chord = {key = nc.NCKEY_END}, action = .BusyBottom},
-	{chord = {key = ' '}, action = .BusyPause},
-	{chord = {key = 'p'}, action = .BusyPause},
-	{chord = {key = 'r'}, action = .BusyReset},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .BusyClose},
+	{chord = {{key = 'b'}}, action = .BusyClose},
+	{chord = {{key = 'q'}}, action = .BusyClose},
+	{chord = {{key = ' '}}, action = .BusyPause},
+	{chord = {{key = 'p'}}, action = .BusyPause},
+	{chord = {{key = 'r'}}, action = .BusyReset},
 }
 
 default_keybinds :: proc() -> Keybinds {
 	return {
 		normal = {
 			.Auth     = {bindings = auth_normal_bindings,     fallback = .None},
-			.Chats    = {bindings = chats_normal_bindings,    fallback = .None},
-			.Messages = {bindings = msg_normal_bindings,      fallback = .None},
+			.Chats    = {bindings = chats_normal_bindings,    shared = scroll_bindings, fallback = .None},
+			.Messages = {bindings = msg_normal_bindings,      shared = scroll_bindings, fallback = .None},
 		},
 		insert =      {bindings = insert_bindings,            fallback = .InsertChar},
 		search =      {bindings = search_bindings,            fallback = .InsertChar},
 		chat_search = {bindings = chat_search_bindings,       fallback = .InsertChar},
 		modal =       {bindings = modal_bindings,             fallback = .Swallow},
 		save_as =     {bindings = save_as_bindings,           fallback = .InsertChar},
-		procs =       {bindings = procs_bindings,             fallback = .Swallow},
-		topics =      {bindings = topics_bindings,            fallback = .Swallow},
+		procs =       {bindings = procs_bindings,             shared = scroll_bindings, fallback = .Swallow},
+		topics =      {bindings = topics_bindings,            shared = scroll_bindings, fallback = .Swallow},
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
-		busy =        {bindings = busy_bindings,              fallback = .Swallow},
+		busy =        {bindings = busy_bindings,              shared = scroll_bindings, fallback = .Swallow},
 	}
 }
 
@@ -383,50 +387,117 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 	return kb.normal[focus]
 }
 
-// lookup finds the exact-match action for a canonical chord.
-lookup :: proc(k: Keymap, chord: KeyChord) -> (Action, bool) {
-	for b in k.bindings {
-		if b.chord.key == chord.key && b.chord.mods == chord.mods {
-			return b.action, true
+Match_Kind :: enum {
+	None,
+	Prefix,
+	Exact,
+}
+
+@(private)
+match_bindings :: proc(bindings: []Binding, seq: []KeyStroke) -> (action: Action, kind: Match_Kind) {
+	has_prefix := false
+	for b in bindings {
+		if len(b.chord) < len(seq) {continue}
+		matches := true
+		for i in 0 ..< len(seq) {
+			if b.chord[i] != seq[i] {
+				matches = false
+				break
+			}
 		}
+		if !matches {continue}
+		if len(b.chord) == len(seq) {
+			return b.action, .Exact
+		}
+		has_prefix = true
 	}
-	return .None, false
+	if has_prefix {return .None, .Prefix}
+	return .None, .None
+}
+
+// match_chord resolves a stroke sequence against a Keymap's view-specific
+// bindings first, then its shared bindings. Exact matches win over prefixes;
+// otherwise a matching prefix means the caller should wait for more strokes.
+match_chord :: proc(kb: Keymap, seq: []KeyStroke) -> (action: Action, kind: Match_Kind) {
+	action, kind = match_bindings(kb.bindings, seq)
+	if kind == .Exact {return}
+	shared_action, shared_kind := match_bindings(kb.shared, seq)
+	if shared_kind == .Exact {return shared_action, .Exact}
+	if kind == .Prefix || shared_kind == .Prefix {return .None, .Prefix}
+	return .None, .None
 }
 
 // handle_key is the single input entry point. Release events are ignored so
-// releases never double-fire keys; everything else is normalized, resolved
-// against the active mode's table and dispatched.
+// releases never double-fire keys; everything else is normalized into strokes,
+// accumulated into multi-key chords, resolved against the active mode's table
+// (plus shared bindings) and dispatched.
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ni.evtype == .Release do return
 
 	start := time.tick_now()
-	chord := canonicalize_key(ni)
+	stroke := canonicalize_key(ni)
 
 	mode, focus := active_mode(app)
 	kb := keymap_for(&app.keybinds, mode, focus)
 
-	if action, ok := lookup(kb, chord); ok {
-		dispatch_action(app, action, mode, focus, chord, ni)
+	if app.key_state.len > 0 &&
+	   (app.key_state.mode != mode || app.key_state.focus != focus) {
+		app.key_state.len = 0
+	}
+
+	seq: [MAX_CHORD_STROKES]KeyStroke
+	seq_len := app.key_state.len
+	for i in 0 ..< seq_len {seq[i] = app.key_state.strokes[i]}
+	if seq_len >= MAX_CHORD_STROKES {seq_len = 0}
+	seq[seq_len] = stroke
+	seq_len += 1
+
+	action, kind := match_chord(kb, seq[:seq_len])
+	if kind == .None && app.key_state.len > 0 {
+		// Pending prefix + this stroke wasn't a chord: cancel the prefix and
+		// interpret the new stroke as the start of a fresh chord.
+		app.key_state.len = 0
+		seq[0] = stroke
+		seq_len = 1
+		action, kind = match_chord(kb, seq[:seq_len])
+	}
+
+	switch kind {
+	case .Prefix:
+		app.key_state.len = seq_len
+		for i in 0 ..< seq_len {app.key_state.strokes[i] = seq[i]}
+		app.key_state.mode = mode
+		app.key_state.focus = focus
+		return
+	case .Exact:
+		app.key_state.len = 0
+		dispatch_action(app, action, mode, focus, stroke, ni)
+		record := true
 		#partial switch action {
 		case .OpenBusyPanel,
 		     .BusyClose,
-		     .BusyDown,
-		     .BusyUp,
-		     .BusyPageDown,
-		     .BusyPageUp,
-		     .BusyTop,
-		     .BusyBottom,
 		     .BusyPause,
 		     .BusyReset:
 			// The diagnostics panel's own controls should not pollute its
 			// operation tables (and reset would immediately record itself).
-		case:
+			record = false
+		case .ScrollDown,
+		     .ScrollUp,
+		     .ScrollPageDown,
+		     .ScrollPageUp,
+		     .ScrollFirst,
+		     .ScrollLast:
+			if mode == .BusyPanel {record = false}
+		}
+		if record {
 			diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
 		}
 		return
+	case .None:
+		app.key_state.len = 0
 	}
-	handle_unbound(app, mode, focus, kb.fallback, chord, ni)
-	if kb.fallback == .InsertChar && insertable(chord) {
+	handle_unbound(app, mode, focus, kb.fallback, stroke, ni)
+	if kb.fallback == .InsertChar && insertable(stroke) {
 		ch := effect_rune(ni)
 		if ch != 0 && unicode.is_graphic(ch) {
 			diag_record_op(app, "input char", diag_ms_since(start))
@@ -442,12 +513,12 @@ handle_unbound :: proc(
 	mode: Mode,
 	focus: FocusPane,
 	prec: Precedence,
-	chord: KeyChord,
+	stroke: KeyStroke,
 	ni: nc.NcInput,
 ) {
 	if prec == .Swallow {return}
 	if prec != .InsertChar {return}
-	if !insertable(chord) {return}
+	if !insertable(stroke) {return}
 
 	typed: [4]rune
 	n_typed := effect_runes(ni, &typed)

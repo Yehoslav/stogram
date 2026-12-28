@@ -21,16 +21,17 @@ Action :: enum {
 	// global
 	Quit,
 
-	// navigation / focus (Normal)
+	// navigation / focus
 	SwitchFocus,
-	ChatListDown,
-	ChatListUp,
+	ScrollDown,
+	ScrollUp,
+	ScrollPageDown,
+	ScrollPageUp,
+	ScrollFirst,
+	ScrollLast,
 	OpenChat,
 	FocusChats,
-	MsgDown,
-	MsgUp,
 	JumpToReply,
-	JumpToNewest,
 	JumpToFirstNew,
 	OpenMedia,
 	ClearMarks,
@@ -56,25 +57,15 @@ Action :: enum {
 	// panels / overlays
 	OpenProcsPanel,
 	ProcsClose,
-	ProcsDown,
-	ProcsUp,
 	ProcsKill,
 	OpenBusyPanel,
 	BusyClose,
-	BusyDown,
-	BusyUp,
-	BusyPageDown,
-	BusyPageUp,
-	BusyTop,
-	BusyBottom,
 	BusyPause,
 	BusyReset,
 	FolderPrev,
 	FolderNext,
 	ToggleTopics,
 	TopicsClose,
-	TopicsDown,
-	TopicsUp,
 	TopicsSelect,
 
 	// message search prompt + post-prompt navigation
@@ -90,8 +81,6 @@ Action :: enum {
 	StartChatSearch,
 	ChatSearchSubmit,
 	ChatSearchCancel,
-	ChatSearchDown,
-	ChatSearchUp,
 	ChatSearchBackspace,
 	ChatNavNext,
 	ChatNavPrev,
@@ -142,10 +131,18 @@ dispatch_action :: proc(
 	a: Action,
 	mode: Mode,
 	focus: FocusPane,
-	chord: KeyChord,
+	stroke: KeyStroke,
 	ni: nc.NcInput,
 ) {
 	#partial switch a {
+	case .ScrollDown,
+	     .ScrollUp,
+	     .ScrollPageDown,
+	     .ScrollPageUp,
+	     .ScrollFirst,
+	     .ScrollLast:
+		scroll_handle(app, a, mode, focus)
+
 	case .Quit:
 		if app.input_box.is_typing {return}
 		if app.editor.waiting {
@@ -166,21 +163,6 @@ dispatch_action :: proc(
 			app.focus = .Messages
 		} else if app.focus == .Messages {
 			app.focus = .Chats
-		}
-
-	case .ChatListDown:
-		if app.focus != .Chats {return}
-		count := len(app.chats)
-		if count > 0 && app.chat_sel < count - 1 {
-			app.chat_sel += 1
-			preview_chat(app, app.chat_sel)
-		}
-
-	case .ChatListUp:
-		if app.focus != .Chats {return}
-		if app.chat_sel > 0 {
-			app.chat_sel -= 1
-			preview_chat(app, app.chat_sel)
 		}
 
 	case .OpenChat:
@@ -387,34 +369,6 @@ dispatch_action :: proc(
 			m.expanded = !m.expanded
 		}
 
-	case .MsgDown:
-		if app.active_idx < 0 {return}
-		ci := &app.chats[app.active_idx]
-		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx > 0 {
-			ci.msg_cursor_id = get(&ci.messages, cursor_idx - 1).id
-			mark_cursor_seen(app, ci)
-			if cursor_idx - 1 == 0 &&
-			   !ci.bot_loaded &&
-			   !history_request_pending(app, ci.id, .Newer) {
-				send_history_request(app, ci.id, 31, front(&ci.messages).id, -30, .Newer)
-			}
-		}
-
-	case .MsgUp:
-		if app.active_idx < 0 {return}
-		ci := &app.chats[app.active_idx]
-		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx < count(&ci.messages) - 1 {
-			ci.msg_cursor_id = get(&ci.messages, cursor_idx + 1).id
-			mark_cursor_seen(app, ci)
-			if cursor_idx + 1 == count(&ci.messages) - 1 &&
-			   !ci.top_loaded &&
-			   !history_request_pending(app, ci.id, .Older) {
-				send_history_request(app, ci.id, 50, back(&ci.messages).id, 0, .Older)
-			}
-		}
-
 	case .JumpToReply:
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
@@ -443,19 +397,6 @@ dispatch_action :: proc(
 					)
 				}
 			}
-		}
-
-	case .JumpToNewest:
-		if app.active_idx < 0 {return}
-		ci := &app.chats[app.active_idx]
-		clear(&ci.new_msg_ids)
-		if count(&ci.messages) > 0 {
-			ci.msg_cursor_id = front(&ci.messages).id
-			ci.recentre = true
-		}
-		if !ci.bot_loaded && !history_request_pending(app, ci.id, .Initial) {
-			send_history_request(app, ci.id, 50, 0, 0, .Initial)
-			push_notification(app, "Loading newest messages...")
 		}
 
 	case .JumpToFirstNew:
@@ -567,14 +508,6 @@ dispatch_action :: proc(
 	case .ProcsClose:
 		app.procs_panel.open = false
 
-	case .ProcsDown:
-		if len(app.subprocesses) > 0 {
-			app.procs_panel.sel = min(app.procs_panel.sel + 1, len(app.subprocesses) - 1)
-		}
-
-	case .ProcsUp:
-		if app.procs_panel.sel > 0 {app.procs_panel.sel -= 1}
-
 	case .ProcsKill:
 		kill_subprocess(app, app.procs_panel.sel)
 
@@ -587,32 +520,6 @@ dispatch_action :: proc(
 
 	case .BusyClose:
 		app.busy.open = false
-
-	case .BusyDown:
-		app.busy.scroll = clamp(app.busy.scroll + 1, 0, app.busy.max_scroll)
-
-	case .BusyUp:
-		app.busy.scroll = clamp(app.busy.scroll - 1, 0, app.busy.max_scroll)
-
-	case .BusyPageDown:
-		app.busy.scroll = clamp(
-			app.busy.scroll + max(app.busy.page, 1),
-			0,
-			app.busy.max_scroll,
-		)
-
-	case .BusyPageUp:
-		app.busy.scroll = clamp(
-			app.busy.scroll - max(app.busy.page, 1),
-			0,
-			app.busy.max_scroll,
-		)
-
-	case .BusyTop:
-		app.busy.scroll = 0
-
-	case .BusyBottom:
-		app.busy.scroll = app.busy.max_scroll
 
 	case .BusyPause:
 		app.busy.paused = !app.busy.paused
@@ -639,14 +546,6 @@ dispatch_action :: proc(
 
 	case .TopicsClose:
 		app.topics.open = false
-
-	case .TopicsDown:
-		if len(app.topics.items) > 0 {
-			app.topics.sel = min(app.topics.sel + 1, len(app.topics.items))
-		}
-
-	case .TopicsUp:
-		if app.topics.sel > 0 {app.topics.sel -= 1}
 
 	case .TopicsSelect:
 		topics_select_current(app)
@@ -700,12 +599,6 @@ dispatch_action :: proc(
 
 	case .ChatSearchCancel:
 		cancel_chat_search(app)
-
-	case .ChatSearchDown:
-		chat_search_navigate(app, true)
-
-	case .ChatSearchUp:
-		chat_search_navigate(app, false)
 
 	case .ChatSearchBackspace:
 		s := &app.chat_search

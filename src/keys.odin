@@ -5,26 +5,33 @@ import nc "notcurses"
 // ── Normalized key representation ──
 //
 // handle_key never inspects raw notcurses fields directly. Every event is first
-// reduced to a canonical KeyChord — a base key plus an exact modifier set — and
-// only bindings keyed by KeyChord are consulted. This is what makes "i",
-// "S-i" and "C-i" three distinct keys instead of three ways to hit one handler.
+// reduced to a canonical KeyStroke — a base key plus an exact modifier set.
+// Bindings map a sequence of strokes (a chord, e.g. `g g`) to an Action. A
+// single-stroke chord is just a one-element sequence. This is what makes "i",
+// "S-i" and "C-i" three distinct keys instead of three ways to hit one handler,
+// and lets multi-key chords share the same pure-data binding tables.
 //
 // Because bindings are pure data (keymatch tables), a user-config layer can
 // later swap/override tables without touching any dispatch logic.
 
+MAX_CHORD_STROKES :: 4
+
 Mods :: bit_set[nc.KEY_MOD; u32]
 
-KeyChord :: struct {
+KeyStroke :: struct {
 	key:  u32,
 	mods: Mods,
 }
+
+// KeyChord is an ordered sequence of strokes matched against a Binding.
+KeyChord :: []KeyStroke
 
 // Pre-built modifier sets for default bindings.
 M_SHIFT :: Mods{nc.KEY_MOD.SHIFT}
 M_CTRL :: Mods{nc.KEY_MOD.CTRL}
 M_ALT :: Mods{nc.KEY_MOD.ALT}
 
-// canonicalize_key normalizes a raw notcurses event into a KeyChord:
+// canonicalize_key normalizes a raw notcurses event into a KeyStroke:
 //   - CAPSLOCK / NUMLOCK never change the meaning of a binding and are
 //     stripped from the modifier set.
 //   - Upper-case ASCII letters imply the SHIFT modifier unless Ctrl is held
@@ -35,7 +42,7 @@ M_ALT :: Mods{nc.KEY_MOD.ALT}
 //     form so both legacy and kitty keyboard protocol reach the same
 //     binding. The values that double as real keys — BS(8), Tab(9), LF(10),
 //     CR(13) — keep their plain identities.
-canonicalize_key :: proc(ni: nc.NcInput) -> KeyChord {
+canonicalize_key :: proc(ni: nc.NcInput) -> KeyStroke {
 	mods := ni.modifiers - {.NUMLOCK, .CAPSLOCK}
 	key := u32(ni.id)
 
@@ -89,9 +96,9 @@ effect_runes :: proc(ni: nc.NcInput, dst: ^[4]rune) -> int {
 	return 0
 }
 
-// insertable reports whether a chord may be treated as plain text. Only SHIFT
+// insertable reports whether a stroke may be treated as plain text. Only SHIFT
 // and ALT are safe companions for a printable char; Ctrl/Super/Hyper/Meta are
 // always structural and must be explicit bindings to do anything.
-insertable :: proc(chord: KeyChord) -> bool {
-	return chord.mods & {.CTRL, .SUPER, .HYPER, .META} == {}
+insertable :: proc(stroke: KeyStroke) -> bool {
+	return stroke.mods & {.CTRL, .SUPER, .HYPER, .META} == {}
 }

@@ -63,6 +63,7 @@ App :: struct {
 	focus:                  FocusPane,
 	input_box:              InputBox,
 	cached_root_width:      int,
+	cached_root_height:     int,
 	title_buf:              strings.Builder,
 	chats:                  [dynamic]ChatInfo,
 	hidden_chats:           [dynamic]ChatInfo,
@@ -97,6 +98,7 @@ App :: struct {
 	ev:                     EventCenter,
 	msg_content_id:         tui.UI_ID,
 	keybinds:               Keybinds,
+	key_state:              KeyState,
 	scroll_anchor_id:       i64,
 	scroll_anchor_rel:      int,
 	msg_count_prev:         int,
@@ -480,6 +482,7 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
 	app.cached_root_width = cols
+	app.cached_root_height = rows
 
 	if app.focus == .Auth {
 		build_auth(app)

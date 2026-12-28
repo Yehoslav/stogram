@@ -259,13 +259,14 @@ build_topics_panel :: proc(app: ^App) {
 	)
 
 	all_bg := t.sel == 0 ? app.theme.cursor_bg : UI_Color{}
+	all_fg := t.sel == 0 ? app.theme.cursor_fg : app.theme.text_primary
 	all_marker := t.sel == 0 ? '>' : ' '
 	tui.text(
 		&app.ui,
 		"topic_all",
 		tui.fixed_h(1),
 		fmt.tprintf("%c All topics", all_marker),
-		app.theme.text_primary,
+		all_fg,
 		all_bg,
 	)
 
@@ -280,8 +281,10 @@ build_topics_panel :: proc(app: ^App) {
 		)
 	} else {
 		for item, i in t.items {
-			row_bg := t.sel == i + 1 ? app.theme.cursor_bg : UI_Color{}
-			marker := t.sel == i + 1 ? '>' : ' '
+			row_sel := t.sel == i + 1
+			row_bg := row_sel ? app.theme.cursor_bg : UI_Color{}
+			row_fg := row_sel ? app.theme.cursor_fg : app.theme.text_primary
+			marker := row_sel ? '>' : ' '
 			name := grapheme_truncate(item.name, w - 16)
 			row := fmt.tprintf("%c %s", marker, name)
 			if item.unread_count > 0 {
@@ -295,7 +298,7 @@ build_topics_panel :: proc(app: ^App) {
 				fmt.tprintf("topic_%d", i),
 				tui.fixed_h(1),
 				row,
-				app.theme.text_primary,
+				row_fg,
 				row_bg,
 			)
 		}

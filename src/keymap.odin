@@ -1,5 +1,7 @@
 package main
 
+import "core:fmt"
+import "core:time"
 import "core:unicode"
 
 import nc "notcurses"
@@ -21,6 +23,7 @@ Mode :: enum {
 	ProcsPanel,
 	TopicsPanel,
 	AuthPrompt,
+	BusyPanel,
 }
 
 // ── Binding tables ──
@@ -53,6 +56,7 @@ Keybinds :: struct {
 	procs:       Keymap,
 	topics:      Keymap,
 	auth:        Keymap,
+	busy:        Keymap,
 }
 
 // ── Default tables ──
@@ -61,6 +65,7 @@ Keybinds :: struct {
 @(private)
 auth_normal_bindings := []Binding{
 	{chord = {key = 'q'}, action = .Quit},
+	{chord = {key = 'b'}, action = .OpenBusyPanel},
 }
 
 @(private)
@@ -82,6 +87,7 @@ chats_normal_bindings := []Binding{
 	{chord = {key = ']'}, action = .FolderNext},
 	{chord = {key = 't'}, action = .ToggleTopics},
 	{chord = {key = 'p', mods = M_SHIFT}, action = .OpenProcsPanel},
+	{chord = {key = 'b'}, action = .OpenBusyPanel},
 	{chord = {key = 'q'}, action = .Quit},
 }
 
@@ -124,6 +130,7 @@ msg_normal_bindings := []Binding{
 	{chord = {key = '['}, action = .FolderPrev},
 	{chord = {key = ']'}, action = .FolderNext},
 	{chord = {key = 't'}, action = .ToggleTopics},
+	{chord = {key = 'b'}, action = .OpenBusyPanel},
 	{chord = {key = 'q'}, action = .Quit},
 }
 
@@ -280,6 +287,28 @@ topics_bindings := []Binding{
 	{chord = {key = nc.NCKEY_ENTER}, action = .TopicsSelect},
 }
 
+@(private)
+busy_bindings := []Binding{
+	{chord = {key = nc.NCKEY_ESC}, action = .BusyClose},
+	{chord = {key = 'b'}, action = .BusyClose},
+	{chord = {key = 'q'}, action = .BusyClose},
+	{chord = {key = 'j'}, action = .BusyDown},
+	{chord = {key = nc.NCKEY_DOWN}, action = .BusyDown},
+	{chord = {key = 'k'}, action = .BusyUp},
+	{chord = {key = nc.NCKEY_UP}, action = .BusyUp},
+	{chord = {key = nc.NCKEY_PGDOWN}, action = .BusyPageDown},
+	{chord = {key = nc.NCKEY_PGUP}, action = .BusyPageUp},
+	{chord = {key = 'f', mods = M_CTRL}, action = .BusyPageDown},
+	{chord = {key = 'b', mods = M_CTRL}, action = .BusyPageUp},
+	{chord = {key = 'g'}, action = .BusyTop},
+	{chord = {key = nc.NCKEY_HOME}, action = .BusyTop},
+	{chord = {key = 'g', mods = M_SHIFT}, action = .BusyBottom},
+	{chord = {key = nc.NCKEY_END}, action = .BusyBottom},
+	{chord = {key = ' '}, action = .BusyPause},
+	{chord = {key = 'p'}, action = .BusyPause},
+	{chord = {key = 'r'}, action = .BusyReset},
+}
+
 default_keybinds :: proc() -> Keybinds {
 	return {
 		normal = {
@@ -295,6 +324,7 @@ default_keybinds :: proc() -> Keybinds {
 		procs =       {bindings = procs_bindings,             fallback = .Swallow},
 		topics =      {bindings = topics_bindings,            fallback = .Swallow},
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
+		busy =        {bindings = busy_bindings,              fallback = .Swallow},
 	}
 }
 
@@ -307,6 +337,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 		if app.modal.type == .SaveAs {return .SaveAs, focus}
 		return .Modal, focus
 	}
+	if app.busy.open {return .BusyPanel, focus}
 	if app.search.active {return .Search, focus}
 	if app.chat_search.active {return .ChatSearch, focus}
 	if app.procs_panel.open {return .ProcsPanel, focus}
@@ -345,6 +376,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.topics
 	case .AuthPrompt:
 		return kb.auth
+	case .BusyPanel:
+		return kb.busy
 	}
 	return kb.normal[focus]
 }
@@ -365,6 +398,7 @@ lookup :: proc(k: Keymap, chord: KeyChord) -> (Action, bool) {
 handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	if ni.evtype == .Release do return
 
+	start := time.tick_now()
 	chord := canonicalize_key(ni)
 
 	mode, focus := active_mode(app)
@@ -372,9 +406,31 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	if action, ok := lookup(kb, chord); ok {
 		dispatch_action(app, action, mode, focus, chord, ni)
+		#partial switch action {
+		case .OpenBusyPanel,
+		     .BusyClose,
+		     .BusyDown,
+		     .BusyUp,
+		     .BusyPageDown,
+		     .BusyPageUp,
+		     .BusyTop,
+		     .BusyBottom,
+		     .BusyPause,
+		     .BusyReset:
+			// The diagnostics panel's own controls should not pollute its
+			// operation tables (and reset would immediately record itself).
+		case:
+			diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+		}
 		return
 	}
 	handle_unbound(app, mode, focus, kb.fallback, chord, ni)
+	if kb.fallback == .InsertChar && insertable(chord) {
+		ch := effect_rune(ni)
+		if ch != 0 && unicode.is_graphic(ch) {
+			diag_record_op(app, "input char", diag_ms_since(start))
+		}
+	}
 }
 
 // handle_unbound covers keys with no explicit binding in the active table:
@@ -407,7 +463,7 @@ handle_unbound :: proc(
 	case .ChatSearch:
 		append(&app.chat_search.query, ch)
 		chat_search_recompute(app)
-	case .Normal, .Modal, .ProcsPanel, .TopicsPanel:
+	case .Normal, .Modal, .ProcsPanel, .TopicsPanel, .BusyPanel:
 		// no text field targeted
 	}
 }

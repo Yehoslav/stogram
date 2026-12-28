@@ -9,15 +9,21 @@ Alpha_Mode :: enum {
 	Transparent,
 	Blend,
 	Default,
+	Palette,
 }
 
 UI_Color :: struct {
 	channels: [4]u8,
 	mode:     Alpha_Mode,
+	palindex: u8, // indexed terminal color, valid when mode == .Palette
 }
 
 color_rgb :: proc(r, g, b: u8) -> UI_Color {
-	return UI_Color{{r, g, b, 255}, .Opaque}
+	return UI_Color{{r, g, b, 255}, .Opaque, 0}
+}
+
+color_palette :: proc(idx: u8) -> UI_Color {
+	return UI_Color{{0, 0, 0, 255}, .Palette, idx}
 }
 
 color_transparent :: proc() -> UI_Color {

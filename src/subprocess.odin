@@ -511,8 +511,10 @@ build_procs_panel :: proc(app: ^App) {
 	}
 	for i in 0 ..< n {
 		e := &app.subprocesses[i]
-		row_bg := i == p.sel ? app.theme.cursor_bg : UI_Color{}
-		marker := i == p.sel ? '>' : ' '
+		row_sel := i == p.sel
+		row_bg := row_sel ? app.theme.cursor_bg : UI_Color{}
+		row_fg := row_sel ? app.theme.cursor_fg : app.theme.text_primary
+		marker := row_sel ? '>' : ' '
 		label := grapheme_truncate(e.label, w - 20)
 		row := fmt.tprintf("%c %2d  %-16s pid %d", marker, i + 1, label, e.process.pid)
 		tui.text(
@@ -520,7 +522,7 @@ build_procs_panel :: proc(app: ^App) {
 			fmt.tprintf("p_%d", i),
 			tui.fixed_h(1),
 			row,
-			app.theme.text_primary,
+			row_fg,
 			row_bg,
 		)
 	}

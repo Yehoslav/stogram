@@ -101,6 +101,7 @@ App :: struct {
 	scroll_anchor_id:       i64,
 	scroll_anchor_rel:      int,
 	msg_count_prev:         int,
+	busy:                   BusyState,
 }
 
 clean_app :: proc(app: ^App) {
@@ -138,6 +139,7 @@ clean_app :: proc(app: ^App) {
 	strings.builder_destroy(&app.auth.prompt_buf)
 	delete(app.input_box.text)
 	delete(app.modal.name_buffer)
+	busy_destroy(app)
 }
 
 main :: proc() {
@@ -202,7 +204,7 @@ main :: proc() {
 		ncs = ncs,
 		pl = plane,
 		td = td,
-		theme = stoogram_theme,
+		theme = terminal_theme(ncs),
 		auth = {step = .WaitTdlibParams},
 		focus = .Auth,
 		chats = make([dynamic]ChatInfo),
@@ -218,6 +220,12 @@ main :: proc() {
 			}),
 	}
 	input_box_init(&app.input_box)
+	busy_init(&app)
+	for arg in os.args[1:] {
+		if arg == "--busy" || arg == "--busy-screen" || arg == "-b" {
+			app.busy.open = true
+		}
+	}
 	app.keybinds = default_keybinds()
 	strings.builder_init_len_cap(&app.title_buf, 0, 128)
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
@@ -247,8 +255,13 @@ app_loop :: proc(app: ^App) {
 		// Block first: wakes on a keypress, TDLib update, or periodic tick.
 		// The single event consumed here stays in msgs and is processed below
 		// (never cleared out-of-band, so no lost/leaked events).
+		diag_set_phase(app, .Wait)
+		wait_start := time.tick_now()
 		event_center_wait(&app.ev, &msgs)
+		wait_ms := diag_ms_between(wait_start, time.tick_now())
 
+		diag_set_phase(app, .Prepare)
+		prep_start := time.tick_now()
 		free_all(context.temp_allocator)
 		event_center_drain(&app.ev, &msgs)
 		flush_expired_paste_prefix(app, &msgs)
@@ -259,16 +272,104 @@ app_loop :: proc(app: ^App) {
 		if app.attach.waiting {
 			append(&msgs, Msg(AttachPoll{}))
 		}
+		prep_ms := diag_ms_between(prep_start, time.tick_now())
 
-		if len(msgs) > 0 || len(app.notifications) > 0 {
+		had_work := len(msgs) > 0 || len(app.notifications) > 0
+
+		sample: Iter_Sample
+		sample.prepare_ms = prep_ms
+		sample.wait_ms = wait_ms + app.busy.accum_idle_ms
+		if !app.busy.paused {
+			if had_work {
+				// Wait time includes idle gaps accumulated across refresh-only
+				// timer ticks; start a fresh idle counter for the next work.
+				app.busy.accum_idle_ms = 0
+			} else {
+				// Refresh-only loop (live panel timer tick with nothing to do):
+				// carry this blocked time into the next real work iteration so
+				// idle gaps stay accurate without cluttering recent samples.
+				app.busy.accum_idle_ms += wait_ms
+			}
+		}
+
+		if len(msgs) > 0 {
+			diag_set_phase(app, .Handle)
+			handle_start := time.tick_now()
 			for msg in msgs {
+				op_start := time.tick_now()
+				op_name := ""
+				#partial switch m in msg {
+				case TDLibEvent:
+					sample.td_events += 1
+					op_name = diag_td_event_name(m.obj)
+				case KeyPress:
+					sample.key_events += 1
+				case EditorPoll:
+					sample.other_events += 1
+					op_name = "poll editor"
+				case AttachPoll:
+					sample.other_events += 1
+					op_name = "poll attach"
+				case PasteMsg:
+					sample.other_events += 1
+					op_name = "paste"
+				}
 				handle_msg(app, msg)
+				op_ms := diag_ms_between(op_start, time.tick_now())
+				if op_ms > sample.max_op_ms do sample.max_op_ms = op_ms
+				if len(op_name) > 0 {
+					diag_record_op(app, op_name, op_ms)
+				}
 				if ev, ok := msg.(TDLibEvent); ok {
 					json.destroy_value(ev.owned, app.ev.alloc)
 				}
 			}
-			draw(app)
+			sample.handle_ms = diag_ms_between(handle_start, time.tick_now())
+		}
+		sample.events = sample.td_events + sample.key_events + sample.other_events
+
+		draw_timings: Draw_Timings
+		present_ms: f64
+		if had_work || app.busy.open {
+			draw_timings = draw(app)
+
+			diag_set_phase(app, .Present)
+			present_start := time.tick_now()
 			nc.render(app.ncs)
+			present_ms = diag_ms_between(present_start, time.tick_now())
+		}
+
+		if had_work {
+			sample.build_ms = draw_timings.build_ms
+			sample.solve_ms = draw_timings.solve_ms
+			sample.emit_ms = draw_timings.emit_ms
+			sample.raster_ms = draw_timings.raster_ms
+			sample.present_ms = present_ms
+			sample.busy_ms =
+				sample.prepare_ms +
+				sample.handle_ms +
+				sample.build_ms +
+				sample.solve_ms +
+				sample.emit_ms +
+				sample.raster_ms +
+				sample.present_ms
+
+			diag_record_phase(app, .Wait, sample.wait_ms)
+			diag_record_phase(app, .Prepare, sample.prepare_ms)
+			if sample.events > 0 {
+				diag_record_phase(app, .Handle, sample.handle_ms)
+			}
+			diag_record_phase(app, .Build, sample.build_ms)
+			diag_record_phase(app, .Solve, sample.solve_ms)
+			diag_record_phase(app, .Emit, sample.emit_ms)
+			diag_record_phase(app, .Rasterize, sample.raster_ms)
+			diag_record_phase(app, .Present, sample.present_ms)
+			diag_record_phase(app, .Busy, sample.busy_ms)
+			diag_push_sample(app, sample)
+			if !app.busy.paused {
+				app.busy.has_work = true
+				app.busy.last_work_at = time.now()
+			}
 		}
 		clear(&msgs)
 
@@ -362,7 +463,10 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	}
 }
 
-draw :: proc(app: ^App) {
+draw :: proc(app: ^App) -> (timings: Draw_Timings) {
+	diag_set_phase(app, .Build)
+	build_start := time.tick_now()
+
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
 	screen := tui.Rect{0, 0, cols, rows}
@@ -395,7 +499,7 @@ draw :: proc(app: ^App) {
 			tui.text(&app.ui, "title", tui.fixed_h(1), " AUTO", app.theme.accent, {}, {})
 		} else if app.active_idx >= 0 && len(app.chats[app.active_idx].marked) > 0 {
 			status := fmt.tprintf(" %d marked", len(app.chats[app.active_idx].marked))
-			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.selection_bg, {}, {})
+			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.accent, {}, {})
 		} else {
 			tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
 		}
@@ -406,15 +510,30 @@ draw :: proc(app: ^App) {
 	build_chat_search_bar(app)
 	build_procs_panel(app)
 	build_topics_panel(app)
+	build_busy_panel(app, cols, rows)
 	build_notifications(app, cols)
 
+	timings.build_ms = diag_ms_between(build_start, time.tick_now())
+
+	diag_set_phase(app, .Solve)
+	solve_start := time.tick_now()
 	tui.solve(&app.ui)
+	timings.solve_ms = diag_ms_between(solve_start, time.tick_now())
+
+	diag_set_phase(app, .Emit)
+	emit_start := time.tick_now()
 	sync_msg_scroll(app)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
 	tui.emit_floating(&app.ui)
+	timings.emit_ms = diag_ms_between(emit_start, time.tick_now())
 
+	diag_set_phase(app, .Rasterize)
+	raster_start := time.tick_now()
 	tui.render_commands(&app.ui, app.pl, app.ncs)
+	timings.raster_ms = diag_ms_between(raster_start, time.tick_now())
+
+	return
 }
 
 build_header :: proc(app: ^App) {

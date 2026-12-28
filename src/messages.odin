@@ -405,6 +405,14 @@ sync_msg_scroll :: proc(app: ^App) {
 	ci.msg_scroll_base = B
 }
 
+// pick_row_fg forces the cursor-row foreground to the theme's selection
+// foreground so the highlighted message stays legible (important on palette
+// TTYs where the cursor background is a bright ANSI color).
+pick_row_fg :: proc(is_cursor_row: bool, fg, cursor_fg: UI_Color) -> UI_Color {
+	if is_cursor_row do return cursor_fg
+	return fg
+}
+
 build_message :: proc(
 	app: ^App,
 	ci: ^ChatInfo,
@@ -420,12 +428,14 @@ build_message :: proc(
 	is_last := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
 	is_reply := msg.reply_to_msg_id != 0
 
+	is_cursor_row := !ci.autoscroll && is_cursor
 	bg: UI_Color
-	if !ci.autoscroll && is_cursor {
+	if is_cursor_row {
 		bg = app.theme.cursor_bg
 	} else if _, marked := ci.marked[msg.id]; marked {
 		bg = app.theme.selection_bg
 	}
+	row_lig_fg := pick_row_fg(is_cursor_row, app.theme.ligature, app.theme.cursor_fg)
 
 	// ── Header row ──
 	if is_first {
@@ -433,6 +443,7 @@ build_message :: proc(
 		if msg.outgoing {name_fg = app.theme.out_name}
 		if msg.forwarded {name_fg = app.theme.forwarded_text}
 		if !is_cursor && app.focus != .Messages {name_fg = app.theme.text_dim}
+		name_fg = pick_row_fg(is_cursor_row, name_fg, app.theme.cursor_fg)
 
 		lig := msg.forwarded ? "↻  " : "○  "
 		name_text: string
@@ -443,8 +454,14 @@ build_message :: proc(
 			name_text = fmt.tprintf("%s %s", format_time(msg.date), who)
 		}
 		hdr_seed := fmt.tprintf("hdr_%d", midx)
-		if tui.begin_box(&app.ui, hdr_seed, .Horizontal, tui.fixed_h(1)) {
-			tui.text(&app.ui, "lig", tui.fixed_w(3), lig, app.theme.ligature, bg)
+		if tui.begin_box(
+			&app.ui,
+			hdr_seed,
+			.Horizontal,
+			tui.fixed_h(1),
+			opts = {bg = bg},
+		) {
+			tui.text(&app.ui, "lig", tui.fixed_w(3), lig, row_lig_fg, bg)
 			tui.text(&app.ui, "name", tui.fill(), name_text, name_fg, bg)
 		}
 	}
@@ -474,12 +491,19 @@ build_message :: proc(
 		if !is_cursor && app.focus != .Messages {
 			reply_fg = app.theme.text_dim
 		}
+		reply_fg = pick_row_fg(is_cursor_row, reply_fg, app.theme.cursor_fg)
 
 		rpl_lig := is_last ? "╰─ " : "├─ "
 		rpl_cnt := fmt.tprintf("↳%s: %s", reply_who, reply_snippet)
 		rpl_seed := fmt.tprintf("rpl_%d", midx)
-		if tui.begin_box(&app.ui, rpl_seed, .Horizontal, tui.fixed_h(1)) {
-			tui.text(&app.ui, "lig", tui.fixed_w(3), rpl_lig, app.theme.ligature, bg)
+		if tui.begin_box(
+			&app.ui,
+			rpl_seed,
+			.Horizontal,
+			tui.fixed_h(1),
+			opts = {bg = bg},
+		) {
+			tui.text(&app.ui, "lig", tui.fixed_w(3), rpl_lig, row_lig_fg, bg)
 			tui.text(&app.ui, "txt", tui.fill(), rpl_cnt, reply_fg, bg)
 		}
 	}
@@ -490,6 +514,7 @@ build_message :: proc(
 	if msg.outgoing {content_fg = app.theme.out_text}
 	if !is_cursor && app.focus != .Messages {content_fg = app.theme.text_dim}
 	if msg.pending {content_fg = app.theme.text_dim}
+	content_fg = pick_row_fg(is_cursor_row, content_fg, app.theme.cursor_fg)
 
 	// Status marks (first line only)
 	edited_mark := " "
@@ -515,6 +540,8 @@ build_message :: proc(
 			seen_fg = app.theme.unread_dot
 		}
 	}
+	edited_fg = pick_row_fg(is_cursor_row, edited_fg, app.theme.cursor_fg)
+	seen_fg = pick_row_fg(is_cursor_row, seen_fg, app.theme.cursor_fg)
 
 	txt := msg.content != "" ? msg.content : "[non-text message]"
 	if msg.media_type != .Text && msg.media_type != .Other {
@@ -588,7 +615,7 @@ build_message :: proc(
 					"head",
 					tui.fixed_h(1),
 					is_last ? "╰─ " : "├─ ",
-					app.theme.ligature,
+					row_lig_fg,
 					bg,
 				)
 			}
@@ -597,7 +624,7 @@ build_message :: proc(
 				"con",
 				tui.elastic_w(3),
 				is_last ? "   " : "│  ",
-				app.theme.ligature,
+				row_lig_fg,
 				bg,
 			)
 		}
@@ -626,9 +653,16 @@ build_message :: proc(
 	}
 	if !msg.expanded && tui.was_clamped(&app.ui, content_id) {
 		content_seed := fmt.tprintf("hellip_%d", midx)
-		if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.fixed_h(1)) {
-			tui.text(&app.ui, "l", tui.fixed_w(3), "~  ", app.theme.ligature, bg)
-			tui.text(&app.ui, "s", tui.fill(), "...", app.theme.text_dim, bg)
+		more_fg := pick_row_fg(is_cursor_row, app.theme.text_dim, app.theme.cursor_fg)
+		if tui.begin_box(
+			&app.ui,
+			content_seed,
+			.Horizontal,
+			tui.fixed_h(1),
+			opts = {bg = bg},
+		) {
+			tui.text(&app.ui, "l", tui.fixed_w(3), "~  ", row_lig_fg, bg)
+			tui.text(&app.ui, "s", tui.fill(), "...", more_fg, bg)
 		}
 	}
 }

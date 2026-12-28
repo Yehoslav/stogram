@@ -188,6 +188,16 @@ can_pixel :: proc(nc: ^Notcurses) -> bool {
 	return _check_pixel_support(nc) != 0
 }
 
+palette_size :: proc(nc: ^Notcurses) -> int {
+	return int(_palette_size(nc))
+}
+
+capabilities :: proc(nc: ^Notcurses) -> Nc_Capabilities {
+	caps := _capabilities(nc)
+	if caps == nil {return {}}
+	return caps^
+}
+
 canopen_images :: proc(nc: ^Notcurses) -> bool {
 	return _canopen_images(nc)
 }

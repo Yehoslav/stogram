@@ -66,6 +66,18 @@ MouseEvents :: enum u32 {
 	DragEvents = 2,
 }
 
+Nc_Capabilities :: struct {
+	colors:            c.uint, // size of palette for indexed colors
+	utf8:              bool,
+	rgb:               bool, // 24-bit color supported?
+	can_change_colors: bool,
+	halfblocks:        bool,
+	quadrants:         bool,
+	sextants:          bool,
+	octants:           bool,
+	braille:           bool,
+}
+
 Ncvisual :: struct {
 	details:    rawptr,
 	data:       ^u32,
@@ -218,6 +230,12 @@ foreign lib {
 
 	@(link_name = "notcurses_check_pixel_support")
 	_check_pixel_support :: proc(nc: ^Notcurses) -> c.int ---
+
+	@(link_name = "notcurses_palette_size")
+	_palette_size :: proc(nc: ^Notcurses) -> c.uint ---
+
+	@(link_name = "notcurses_capabilities")
+	_capabilities :: proc(nc: ^Notcurses) -> ^Nc_Capabilities ---
 
 	@(link_name = "notcurses_canopen_images")
 	_canopen_images :: proc(nc: ^Notcurses) -> bool ---

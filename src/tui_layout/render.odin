@@ -27,15 +27,33 @@ render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
 }
 
 @(private)
+apply_cmd_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
+	if c.mode == .Palette {
+		nc.set_fg_palindex(pl, int(c.palindex))
+	} else {
+		nc.set_fg_rgb(pl, c.channels[0], c.channels[1], c.channels[2])
+	}
+}
+
+@(private)
+apply_cmd_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
+	if c.mode == .Palette {
+		nc.set_bg_palindex(pl, int(c.palindex))
+	} else {
+		nc.set_bg_rgb(pl, c.channels[0], c.channels[1], c.channels[2])
+	}
+}
+
+@(private)
 render_putstr :: proc(pl: ^nc.Plane, c: Render_Command) {
 	if c.rect.w <= 0 || c.rect.h <= 0 {return}
 	if c.rect.x < 0 || c.rect.y < 0 {return}
 
 	if c.fg.channels.a > 0 {
-		nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+		apply_cmd_fg(pl, c.fg)
 	}
 	if c.bg.channels.a > 0 {
-		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+		apply_cmd_bg(pl, c.bg)
 	}
 	if c.text_style != {} {
 		nc.set_style(pl, c.text_style)
@@ -79,7 +97,7 @@ render_fill :: proc(pl: ^nc.Plane, c: Render_Command) {
 
 	if c.fill_char == 0 {
 		if c.bg.channels.a <= 0 {return}
-		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+		apply_cmd_bg(pl, c.bg)
 		for dy in 0 ..< c.rect.h {
 			nc.putstr_yx(pl, c.rect.y + dy, c.rect.x, fmt.tprintf("%*s", c.rect.w, " "))
 		}
@@ -88,7 +106,7 @@ render_fill :: proc(pl: ^nc.Plane, c: Render_Command) {
 	}
 
 	if c.fg.channels.a <= 0 {return}
-	nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+	apply_cmd_fg(pl, c.fg)
 	encoded, n_bytes := utf8.encode_rune(c.fill_char)
 	fill_buf := make([]u8, c.rect.w * n_bytes, context.temp_allocator)
 	for i in 0 ..< c.rect.w {
@@ -108,10 +126,10 @@ render_border :: proc(pl: ^nc.Plane, c: Render_Command) {
 	if r.x < 0 || r.y < 0 {return}
 
 	if c.fg.channels.a > 0 {
-		nc.set_fg_rgb(pl, c.fg.channels[0], c.fg.channels[1], c.fg.channels[2])
+		apply_cmd_fg(pl, c.fg)
 	}
 	if c.bg.channels.a > 0 {
-		nc.set_bg_rgb(pl, c.bg.channels[0], c.bg.channels[1], c.bg.channels[2])
+		apply_cmd_bg(pl, c.bg)
 	}
 
 	for x in r.x ..< r.x + r.w {

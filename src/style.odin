@@ -6,6 +6,7 @@ import tui "tui_layout"
 UI_Color :: tui.UI_Color
 Alpha_Mode :: tui.Alpha_Mode
 color_rgb :: tui.color_rgb
+color_palette :: tui.color_palette
 color_transparent :: tui.color_transparent
 
 Text_Style_Bit :: enum {
@@ -84,11 +85,19 @@ UI_Theme :: struct {
 // ── Notcurses application ──
 
 apply_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	nc.set_fg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
+	if c.mode == .Palette {
+		nc.set_fg_palindex(pl, int(c.palindex))
+	} else {
+		nc.set_fg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
+	}
 }
 
 apply_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	nc.set_bg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
+	if c.mode == .Palette {
+		nc.set_bg_palindex(pl, int(c.palindex))
+	} else {
+		nc.set_bg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
+	}
 }
 
 reset_fg :: proc(pl: ^nc.Plane) {nc.set_fg_default(pl)}
@@ -129,42 +138,118 @@ auto_contrast_fg :: proc(bg: UI_Color) -> UI_Color {
 // ── StoGram Theme ──
 
 stoogram_theme :: UI_Theme {
-	bg_base          = {{32, 31, 30, 255}, .Opaque},
-	bg_surface       = {{32, 31, 30, 255}, .Opaque},
-	bg_elevated      = {{51, 51, 51, 255}, .Opaque},
-	text_primary     = {{238, 228, 217, 255}, .Opaque},
-	text_secondary   = {{119, 119, 119, 255}, .Opaque},
-	text_dim         = {{119, 119, 119, 255}, .Opaque},
-	accent           = {{99, 250, 213, 255}, .Opaque},
-	accent_dim       = {{81, 139, 252, 255}, .Opaque},
-	border           = {{51, 51, 51, 255}, .Opaque},
-	border_focused   = {{99, 250, 213, 255}, .Opaque},
-	ligature         = {{80, 80, 80, 255}, .Opaque},
-	selection_bg     = {{37, 82, 74, 255}, .Opaque},
-	cursor_bg        = {{25, 55, 50, 255}, .Opaque},
-	cursor_fg        = {{32, 31, 30, 255}, .Opaque},
-	status_accent    = {{255, 185, 185, 255}, .Opaque},
-	online_green     = {{18, 194, 88, 255}, .Opaque},
-	online_yellow    = {{255, 198, 86, 255}, .Opaque},
-	in_name          = {{123, 233, 129, 255}, .Opaque},
-	in_text          = {{181, 215, 181, 255}, .Opaque},
-	in_reply         = {{125, 157, 125, 255}, .Opaque},
-	out_name         = {{208, 175, 141, 255}, .Opaque},
-	out_text         = {{190, 179, 168, 255}, .Opaque},
-	out_reply        = {{150, 139, 129, 255}, .Opaque},
-	forwarded_text   = {{119, 119, 119, 255}, .Opaque},
-	edited_text      = {{119, 119, 119, 255}, .Opaque},
-	unread_dot       = {{99, 250, 213, 255}, .Opaque},
-	status_read      = {{119, 119, 119, 255}, .Opaque},
-	pending_text     = {{119, 119, 119, 255}, .Opaque},
-	input_bg         = {{51, 51, 51, 255}, .Opaque},
-	input_fg         = {{238, 228, 217, 255}, .Opaque},
-	input_cursor_bg  = {{203, 186, 249, 255}, .Opaque},
-	input_cursor_fg  = {{32, 31, 30, 255}, .Opaque},
-	input_context    = {{203, 186, 249, 255}, .Opaque},
-	modal_bg         = {{51, 51, 51, 255}, .Opaque},
-	modal_title      = {{99, 250, 213, 255}, .Opaque},
-	modal_option     = {{186, 178, 178, 255}, .Opaque},
-	modal_hint       = {{119, 119, 119, 255}, .Opaque},
-	chat_selected_bg = {{37, 82, 74, 255}, .Opaque},
+	bg_base          = {{32, 31, 30, 255}, .Opaque, 0},
+	bg_surface       = {{32, 31, 30, 255}, .Opaque, 0},
+	bg_elevated      = {{51, 51, 51, 255}, .Opaque, 0},
+	text_primary     = {{238, 228, 217, 255}, .Opaque, 0},
+	text_secondary   = {{119, 119, 119, 255}, .Opaque, 0},
+	text_dim         = {{119, 119, 119, 255}, .Opaque, 0},
+	accent           = {{99, 250, 213, 255}, .Opaque, 0},
+	accent_dim       = {{81, 139, 252, 255}, .Opaque, 0},
+	border           = {{51, 51, 51, 255}, .Opaque, 0},
+	border_focused   = {{99, 250, 213, 255}, .Opaque, 0},
+	ligature         = {{80, 80, 80, 255}, .Opaque, 0},
+	selection_bg     = {{40, 88, 79, 255}, .Opaque, 0},
+	cursor_bg        = {{35, 110, 96, 255}, .Opaque, 0},
+	cursor_fg        = {{238, 228, 217, 255}, .Opaque, 0},
+	status_accent    = {{255, 185, 185, 255}, .Opaque, 0},
+	online_green     = {{18, 194, 88, 255}, .Opaque, 0},
+	online_yellow    = {{255, 198, 86, 255}, .Opaque, 0},
+	in_name          = {{123, 233, 129, 255}, .Opaque, 0},
+	in_text          = {{181, 215, 181, 255}, .Opaque, 0},
+	in_reply         = {{125, 157, 125, 255}, .Opaque, 0},
+	out_name         = {{208, 175, 141, 255}, .Opaque, 0},
+	out_text         = {{190, 179, 168, 255}, .Opaque, 0},
+	out_reply        = {{150, 139, 129, 255}, .Opaque, 0},
+	forwarded_text   = {{119, 119, 119, 255}, .Opaque, 0},
+	edited_text      = {{119, 119, 119, 255}, .Opaque, 0},
+	unread_dot       = {{99, 250, 213, 255}, .Opaque, 0},
+	status_read      = {{119, 119, 119, 255}, .Opaque, 0},
+	pending_text     = {{119, 119, 119, 255}, .Opaque, 0},
+	input_bg         = {{51, 51, 51, 255}, .Opaque, 0},
+	input_fg         = {{238, 228, 217, 255}, .Opaque, 0},
+	input_cursor_bg  = {{203, 186, 249, 255}, .Opaque, 0},
+	input_cursor_fg  = {{32, 31, 30, 255}, .Opaque, 0},
+	input_context    = {{203, 186, 249, 255}, .Opaque, 0},
+	modal_bg         = {{51, 51, 51, 255}, .Opaque, 0},
+	modal_title      = {{99, 250, 213, 255}, .Opaque, 0},
+	modal_option     = {{186, 178, 178, 255}, .Opaque, 0},
+	modal_hint       = {{119, 119, 119, 255}, .Opaque, 0},
+	chat_selected_bg = {{35, 110, 96, 255}, .Opaque, 0},
+}
+
+// ── ANSI palette theme for 8/16-color TTYs ──
+//
+// Real terminals (Linux console, framebuffer TTY, TERM=linux) expose only a
+// tiny indexed palette and no 24-bit color. RGB colors get quantized there and
+// subtle dark-teal backgrounds collapse into the default background, hiding
+// the selection. Use explicit palette indexes instead, and reserve bright
+// cyan + black (or cyan + black on 8-color consoles) for the cursor/message
+// selection and chat selection so they are always visible.
+
+stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
+	hi := colors >= 16
+	black := color_palette(0)
+	white := color_palette(7)
+	primary := color_palette(u8(hi ? 15 : 7))
+	dim := color_palette(u8(hi ? 8 : 7))
+	accent := color_palette(u8(hi ? 14 : 6))
+	highlight := color_palette(6) // cyan block, black text
+	elevated := color_palette(u8(hi ? 8 : 0))
+	magenta := color_palette(u8(hi ? 13 : 5))
+	return UI_Theme {
+		bg_base          = black,
+		bg_surface       = black,
+		bg_elevated      = elevated,
+		text_primary     = primary,
+		text_secondary   = white,
+		text_dim         = dim,
+		accent           = accent,
+		accent_dim       = color_palette(u8(hi ? 12 : 4)),
+		border           = color_palette(u8(hi ? 8 : 4)),
+		border_focused   = accent,
+		ligature         = color_palette(u8(hi ? 8 : 4)),
+		selection_bg     = color_palette(4),
+		cursor_bg        = highlight,
+		cursor_fg        = black,
+		status_accent    = color_palette(u8(hi ? 9 : 1)),
+		online_green     = color_palette(u8(hi ? 10 : 2)),
+		online_yellow    = color_palette(u8(hi ? 11 : 3)),
+		in_name          = color_palette(u8(hi ? 10 : 2)),
+		in_text          = white,
+		in_reply         = dim,
+		out_name         = color_palette(u8(hi ? 11 : 3)),
+		out_text         = white,
+		out_reply        = dim,
+		forwarded_text   = dim,
+		edited_text      = dim,
+		unread_dot       = accent,
+		status_read      = dim,
+		pending_text     = dim,
+		input_bg         = elevated,
+		input_fg         = primary,
+		input_cursor_bg  = magenta,
+		input_cursor_fg  = black,
+		input_context    = magenta,
+		modal_bg         = elevated,
+		modal_title      = accent,
+		modal_option     = white,
+		modal_hint       = dim,
+		chat_selected_bg = highlight,
+	}
+}
+
+// terminal_theme picks the theme the terminal can actually display: RGB /
+// 256-color terminals keep the truecolor theme, 8/16-color TTYs get indexed
+// ANSI colors instead of RGB that would quantize unpredictably.
+terminal_theme :: proc(ncs: ^nc.Notcurses) -> UI_Theme {
+	caps := nc.capabilities(ncs)
+	colors := nc.palette_size(ncs)
+	if caps.rgb || colors >= 256 {
+		return stoogram_theme
+	}
+	if colors >= 8 {
+		return stoogram_theme_ansi(colors)
+	}
+	return stoogram_theme
 }

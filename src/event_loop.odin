@@ -182,23 +182,29 @@ event_center_wait :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg) {
 
 // Poll cadence (ms) for the next scheduled work, or <= 0 for idle.
 next_poll_ms :: proc(app: ^App) -> i64 {
+	base: i64 = -1
 	if len(app.paste.prefix) > 0 {
 		remaining := PASTE_PREFIX_TIMEOUT - time.since(app.paste.prefix_started)
 		if remaining < 0 {remaining = 0}
 		ms := i64(time.duration_milliseconds(remaining))
 		if ms < 1 {ms = 1}
-		return ms
-	}
-	if app.editor.waiting || app.attach.waiting || len(app.subprocesses) > 0 {
-		return 50
-	}
-	if len(app.notifications) > 0 {
+		base = ms
+	} else if app.editor.waiting || app.attach.waiting || len(app.subprocesses) > 0 {
+		base = 50
+	} else if len(app.notifications) > 0 {
 		rem := NOTIFY_DURATION - time.since(app.notifications[0].time)
 		if rem > 0 {
-			ms := time.duration_milliseconds(rem)
-			if ms < 1 { ms = 1 }
-			return i64(ms)
+			ms := i64(time.duration_milliseconds(rem))
+			if ms < 1 {ms = 1}
+			base = ms
 		}
 	}
-	return -1
+	// While the live busy screen is open (and not paused), wake periodically
+	// so its "now"/idle readouts keep moving even when nothing else happens.
+	if app.busy.open && !app.busy.paused {
+		if base < 0 || base > BUSY_REFRESH_MS {
+			base = BUSY_REFRESH_MS
+		}
+	}
+	return base
 }

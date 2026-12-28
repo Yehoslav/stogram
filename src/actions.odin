@@ -54,6 +54,16 @@ Action :: enum {
 	ProcsDown,
 	ProcsUp,
 	ProcsKill,
+	OpenBusyPanel,
+	BusyClose,
+	BusyDown,
+	BusyUp,
+	BusyPageDown,
+	BusyPageUp,
+	BusyTop,
+	BusyBottom,
+	BusyPause,
+	BusyReset,
 	FolderPrev,
 	FolderNext,
 	ToggleTopics,
@@ -551,6 +561,48 @@ dispatch_action :: proc(
 
 	case .ProcsKill:
 		kill_subprocess(app, app.procs_panel.sel)
+
+	case .OpenBusyPanel:
+		if app.input_box.is_typing || app.editor.waiting {return}
+		if app.modal.active || app.search.active || app.chat_search.active {return}
+		if app.procs_panel.open || app.topics.open {return}
+		app.busy.open = true
+		app.busy.scroll = 0
+
+	case .BusyClose:
+		app.busy.open = false
+
+	case .BusyDown:
+		app.busy.scroll = clamp(app.busy.scroll + 1, 0, app.busy.max_scroll)
+
+	case .BusyUp:
+		app.busy.scroll = clamp(app.busy.scroll - 1, 0, app.busy.max_scroll)
+
+	case .BusyPageDown:
+		app.busy.scroll = clamp(
+			app.busy.scroll + max(app.busy.page, 1),
+			0,
+			app.busy.max_scroll,
+		)
+
+	case .BusyPageUp:
+		app.busy.scroll = clamp(
+			app.busy.scroll - max(app.busy.page, 1),
+			0,
+			app.busy.max_scroll,
+		)
+
+	case .BusyTop:
+		app.busy.scroll = 0
+
+	case .BusyBottom:
+		app.busy.scroll = app.busy.max_scroll
+
+	case .BusyPause:
+		app.busy.paused = !app.busy.paused
+
+	case .BusyReset:
+		busy_reset_stats(app)
 
 	case .FolderPrev:
 		if !app.input_box.is_typing {

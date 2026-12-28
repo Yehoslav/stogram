@@ -99,27 +99,23 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 			}
 
 			row_seed := fmt.tprintf("chat_%d", i)
-			if tui.begin_box(&app.ui, row_seed, .Horizontal, tui.fixed_h(1)) {
-				tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_col, {})
-				if i == app.chat_sel {
-					tui.text(
-						&app.ui,
-						"title",
-						tui.fixed_w(max_w),
-						ti,
-						app.theme.text_primary,
-						app.theme.chat_selected_bg,
-					)
-				} else {
-					tui.text(
-						&app.ui,
-						"title",
-						tui.fixed_w(max_w),
-						ti,
-						app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary,
-						{},
-					)
-				}
+			selected := i == app.chat_sel
+			row_bg := selected ? app.theme.chat_selected_bg : UI_Color{}
+			row_fg := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
+			dot_fg := dot_col
+			if selected {
+				row_fg = app.theme.cursor_fg
+				dot_fg = app.theme.cursor_fg
+			}
+			if tui.begin_box(
+				&app.ui,
+				row_seed,
+				.Horizontal,
+				tui.fixed_h(1),
+				opts = {bg = row_bg},
+			) {
+				tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_fg, row_bg)
+				tui.text(&app.ui, "title", tui.fixed_w(max_w), ti, row_fg, row_bg)
 			}
 		}
 	}

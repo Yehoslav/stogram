@@ -27,6 +27,10 @@ render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
 	}
 
 	rows, cols := nc.dim_yx(pl)
+	if _ctx_overlay_plane != nil {
+		nc.plane_destroy(_ctx_overlay_plane)
+		_ctx_overlay_plane = nil
+	}
 	overlay := nc.plane_create(
 		pl,
 		&nc.NcplaneOptions {
@@ -295,6 +299,10 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 		if _ctx_graphic_plane_count < MAX_GRAPHIC_PLANES {
 			_ctx_graphic_planes[_ctx_graphic_plane_count] = child
 			_ctx_graphic_plane_count += 1
+		} else {
+			// Keep the plane count bounded: destroy any untracked plane
+			// instead of leaking it until process exit.
+			nc.plane_destroy(child)
 		}
 	}
 	nc.visual_destroy(v)

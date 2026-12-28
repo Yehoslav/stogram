@@ -67,6 +67,18 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `?` | Open keybind help |
 | `q` | Quit |
 
+## Compose / edit input
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Send message / submit |
+| `Esc` | Cancel input |
+| `Alt+e` | Edit current input buffer in external editor |
+| `Ctrl+v` | Paste image |
+| `Alt+a` | Attach files |
+| `Ctrl+u` / `Ctrl+w` | Delete to line start / previous word |
+| `Ctrl+a` / `Ctrl+e` | Line start / end |
+
 ## Overlays / panels
 
 - **Procs**: `Esc`/`P` close, `d p` kill selected process, shared scroll keys.

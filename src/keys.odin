@@ -44,6 +44,11 @@ M_ALT :: Mods{nc.KEY_MOD.ALT}
 //     CR(13) — keep their plain identities.
 canonicalize_key :: proc(ni: nc.NcInput) -> KeyStroke {
 	mods := ni.modifiers - {.NUMLOCK, .CAPSLOCK}
+	// Legacy terminal handling fills the deprecated booleans instead of
+	// `modifiers` (e.g. ESC+key Alt combinations); fold them in.
+	if ni.alt {mods += {.ALT}}
+	if ni.shift {mods += {.SHIFT}}
+	if ni.ctrl {mods += {.CTRL}}
 	key := u32(ni.id)
 
 	if key >= u32('A') && key <= u32('Z') {

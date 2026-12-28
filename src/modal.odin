@@ -10,17 +10,21 @@ ModalType :: enum {
 	Delete,
 	Download,
 	SaveAs,
+	EditorReturn,
 }
 
 Modal :: struct {
-	active:      bool,
-	type:        ModalType,
-	chat_id:     i64,
-	msg_id:      i64,
-	msg_ids:     [dynamic]i64,
-	revoke:      bool,
-	name_buffer: [dynamic]rune,
-	name_cursor: int,
+	active:                bool,
+	type:                  ModalType,
+	chat_id:               i64,
+	msg_id:                i64,
+	msg_ids:               [dynamic]i64,
+	revoke:                bool,
+	name_buffer:           [dynamic]rune,
+	name_cursor:           int,
+	editor_text:           string, // owned pending result from external editor
+	editor_editing_msg_id: i64,
+	editor_reply:          ReplyTarget, // owned sender/snippet clones
 }
 
 close_modal :: proc(app: ^App) {
@@ -29,6 +33,12 @@ close_modal :: proc(app: ^App) {
 	app.modal.msg_ids = nil
 	clear(&app.modal.name_buffer)
 	app.modal.name_cursor = 0
+	delete(app.modal.editor_text)
+	app.modal.editor_text = ""
+	delete(app.modal.editor_reply.sender)
+	delete(app.modal.editor_reply.snippet)
+	app.modal.editor_reply = {}
+	app.modal.editor_editing_msg_id = 0
 }
 
 perform_save :: proc(app: ^App) {
@@ -94,6 +104,18 @@ build_modal :: proc(app: ^App) {
 			{text = "Save file as:", color = app.theme.modal_title},
 			{text = fmt.tprintf(" ./%s", display), color = app.theme.text_primary},
 			{text = "Enter=save  Esc=cancel", color = app.theme.modal_hint},
+		}
+	case .EditorReturn:
+		chat_name := "the chat"
+		if c := find_chat_anywhere(app, app.modal.chat_id); c != nil {
+			chat_name = c.title
+		}
+		lines = {
+			{text = fmt.tprintf("Message ready for %s", chat_name), color = app.theme.modal_title},
+			{text = ""},
+			{text = "Return to that chat and continue?", color = app.theme.modal_option},
+			{text = ""},
+			{text = "Enter/y=return  n/Esc=stay", color = app.theme.modal_hint},
 		}
 	}
 

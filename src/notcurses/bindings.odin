@@ -28,8 +28,13 @@ EventType :: enum c.int {
 
 NcInput :: struct {
 	id:        rune,
-	x, y:      c.int,
+	y, x:      c.int,
 	utf8:      [5]c.char,
+	// Deprecated notcurses booleans: legacy input (notably ESC+key alt
+	// combinations) sets these instead of `modifiers`.
+	alt:       bool,
+	shift:     bool,
+	ctrl:      bool,
 	evtype:    EventType,
 	modifiers: bit_set[KEY_MOD;c.uint],
 	ypx, xpy:  c.int,

@@ -16,12 +16,13 @@ ReplyTarget :: struct {
 }
 
 InputBox :: struct {
-	text:           [dynamic]rune,
-	cursor_pos:     int, // rune index into text
-	scroll_offset:  int, // first visible wrapped-line index
-	is_typing:      bool,
-	editing_msg_id: i64,
-	reply_target:   ReplyTarget,
+	text:                [dynamic]rune,
+	cursor_pos:          int, // rune index into text
+	scroll_offset:       int, // first visible wrapped-line index
+	is_typing:           bool,
+	editing_msg_id:      i64,
+	reply_target:        ReplyTarget,
+	reply_target_owned:  bool, // true when reply_target strings are heap clones
 }
 
 MAX_INPUT_VISIBLE_LINES :: 3
@@ -36,6 +37,15 @@ input_box_clear :: proc(box: ^InputBox) {
 	clear(&box.text)
 	box.cursor_pos = 0
 	box.scroll_offset = 0
+}
+
+input_box_clear_reply_target :: proc(box: ^InputBox) {
+	if box.reply_target_owned {
+		delete(box.reply_target.sender)
+		delete(box.reply_target.snippet)
+	}
+	box.reply_target = {}
+	box.reply_target_owned = false
 }
 
 input_box_text :: proc(box: ^InputBox, allocator := context.allocator) -> string {

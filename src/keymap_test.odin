@@ -2,6 +2,7 @@ package main
 
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 import nc "notcurses"
 
@@ -204,6 +205,49 @@ chord_continuations_and_formatting :: proc(t: ^testing.T) {
 }
 
 @(test)
+legacy_alt_prefix_combines_stroke :: proc(t: ^testing.T) {
+	app: App
+	app.focus = .Messages
+	app.input_box.is_typing = true
+	app.keybinds = default_keybinds()
+	app.keybinds.insert = {
+		bindings = {{chord = {{key = 'a', mods = M_ALT}}, action = .ToggleChatInfo}},
+		fallback = .InsertChar,
+	}
+	app.busy.paused = true
+	defer paste_destroy(&app.paste)
+
+	handle_paste_key(&app, KeyPress{id = 27})
+	testing.expect_value(t, len(app.paste.prefix), 1)
+	handle_paste_key(&app, KeyPress{id = 'a'})
+	testing.expect_value(t, len(app.paste.prefix), 0)
+	testing.expect(t, app.show_chat_info, "ESC+a is delivered as Alt+a")
+}
+
+@(test)
+expired_esc_prefix_replays_once :: proc(t: ^testing.T) {
+	app: App
+	app.focus = .Messages
+	app.input_box.is_typing = true
+	app.keybinds = default_keybinds()
+	app.busy.paused = true
+	defer paste_destroy(&app.paste)
+
+	handle_paste_key(&app, KeyPress{id = 27})
+	testing.expect_value(t, len(app.paste.prefix), 1)
+	app.paste.prefix_started = time.Time{}
+
+	msgs := make([dynamic]Msg, 0, 4)
+	defer delete(msgs)
+	flush_expired_paste_prefix(&app, &msgs)
+	testing.expect_value(t, len(msgs), 1)
+	testing.expect_value(t, len(app.paste.prefix), 1) // replayed during Handle
+	handle_msg(&app, msgs[0])
+	testing.expect_value(t, len(app.paste.prefix), 0)
+	testing.expect(t, !app.input_box.is_typing, "standalone Esc cancels input")
+}
+
+@(test)
 help_lines_group_aliases_without_duplicates :: proc(t: ^testing.T) {
 	app: App
 	lines := make([dynamic]Help_Line, 0, 64, context.temp_allocator)
@@ -243,4 +287,9 @@ help_panel_bindings :: proc(t: ^testing.T) {
 	action, kind = match_chord(help, []KeyStroke{{key = 'j'}})
 	testing.expect_value(t, kind, Match_Kind.Exact)
 	testing.expect_value(t, action, Action.ScrollDown)
+
+	insert := keymap_for(&kbs, .Insert, .Messages)
+	action, kind = match_chord(insert, []KeyStroke{{key = 'e', mods = M_ALT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.InputEditExternal)
 }

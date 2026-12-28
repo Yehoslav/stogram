@@ -174,6 +174,7 @@ insert_bindings := []Binding{
 	{chord = {{key = 13}}, action = .InputSubmit},
 	{chord = {{key = nc.NCKEY_ENTER}}, action = .InputSubmit},
 	{chord = {{key = nc.NCKEY_ESC}}, action = .InputCancel},
+	{chord = {{key = 'e', mods = M_ALT}}, action = .InputEditExternal},
 	{chord = {{key = 127}}, action = .InputBackspace},
 	{chord = {{key = 8}}, action = .InputBackspace},
 	{chord = {{key = nc.NCKEY_BACKSPACE}}, action = .InputBackspace},

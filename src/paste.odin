@@ -1,6 +1,7 @@
 package main
 
 import "core:time"
+import "core:unicode"
 import "core:unicode/utf8"
 
 import nc "notcurses"
@@ -53,10 +54,9 @@ flush_expired_paste_prefix :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	p := &app.paste
 	if p.in_paste || len(p.prefix) == 0 do return
 	if time.since(p.prefix_started) < PASTE_PREFIX_TIMEOUT do return
-	for kp in p.prefix {
-		append(msgs, Msg(KeyPress(kp)))
-	}
-	clear(&p.prefix)
+	// Replay through the normal handler (not back into paste buffering) during
+	// the Handle phase so standalone Esc/partial markers still take effect.
+	append(msgs, Msg(PasteTimeout{}))
 }
 
 handle_paste_key :: proc(app: ^App, kp: KeyPress) {
@@ -96,6 +96,18 @@ handle_paste_key :: proc(app: ^App, kp: KeyPress) {
 		}
 		append(&p.prefix, kp)
 		p.prefix_started = time.now()
+		return
+	}
+
+	// Legacy terminals report Alt+key as ESC followed immediately by the key.
+	// Combine that pair into an Alt-modified event instead of delivering a
+	// standalone Escape (which would cancel input/close overlays). '[' remains
+	// reserved for the bracketed-paste prefix below.
+	if len(p.prefix) == 1 && kp.id != '[' && unicode.is_graphic(rune(kp.id)) {
+		alt := kp
+		alt.modifiers = alt.modifiers + {.ALT}
+		clear(&p.prefix)
+		handle_key(app, alt)
 		return
 	}
 

@@ -105,6 +105,7 @@ Action :: enum {
 	// input box / auth text entry
 	InputSubmit,
 	InputCancel,
+	InputEditExternal,
 	InputBackspace,
 	InputDeleteWord,
 	InputDelete,
@@ -162,6 +163,7 @@ edit_message_setup :: proc(app: ^App) -> bool {
 	msg := get(&ci.messages, cursor_idx)
 	app.input_box.editing_msg_id = msg.id
 	input_box_clear(&app.input_box)
+	input_box_clear_reply_target(&app.input_box)
 	input_box_add_text(&app.input_box, msg.content)
 	return true
 }
@@ -231,26 +233,34 @@ dispatch_action :: proc(
 	case .StartInsert:
 		if app.editor.waiting {return}
 		if app.active_idx < 0 {return}
-		app.input_box.is_typing = true
 		input_box_clear(&app.input_box)
+		input_box_clear_reply_target(&app.input_box)
+		app.input_box.editing_msg_id = 0
+		app.input_box.is_typing = true
 		push_notification(app, "Input box opened")
 
 	case .StartInsertEditor:
 		if app.editor.waiting {return}
 		if app.active_idx < 0 {return}
 		input_box_clear(&app.input_box)
+		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
-		app.input_box.reply_target.msg_id = 0
 		launch_editor(app)
 
 	case .Reply:
-		if !reply_target_setup(app) {return}
-		app.input_box.is_typing = true
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
 		input_box_clear(&app.input_box)
+		input_box_clear_reply_target(&app.input_box)
+		reply_target_setup(app)
+		app.input_box.is_typing = true
 
 	case .ReplyEditor:
-		if !reply_target_setup(app) {return}
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
 		input_box_clear(&app.input_box)
+		input_box_clear_reply_target(&app.input_box)
+		reply_target_setup(app)
 		launch_editor(app)
 
 	case .EditMessage:
@@ -708,8 +718,14 @@ dispatch_action :: proc(
 		if mode == .AuthPrompt {return}
 		app.input_box.is_typing = false
 		app.input_box.editing_msg_id = 0
-		app.input_box.reply_target.msg_id = 0
+		input_box_clear_reply_target(&app.input_box)
 		clear_attachments(app)
+
+	case .InputEditExternal:
+		if mode != .Insert {return}
+		if app.editor.waiting {return}
+		if app.active_idx < 0 {return}
+		launch_editor(app)
 
 	case .InputBackspace:
 		input_box_backspace(&app.input_box)
@@ -803,7 +819,7 @@ input_submit :: proc(app: ^App, mode: Mode) {
 	input_box_clear(&app.input_box)
 	app.input_box.is_typing = false
 	app.input_box.editing_msg_id = 0
-	app.input_box.reply_target.msg_id = 0
+	input_box_clear_reply_target(&app.input_box)
 }
 
 // confirm_modal executes the confirm action of the open Delete/Download modal
@@ -878,6 +894,31 @@ confirm_modal :: proc(app: ^App) {
 					break
 				}
 			}
+		}
+		close_modal(app)
+	case .EditorReturn:
+		target_idx := -1
+		for c, i in app.chats {
+			if c.id == app.modal.chat_id {
+				target_idx = i
+				break
+			}
+		}
+		if target_idx >= 0 {
+			app.chat_sel = target_idx
+			if app.active_idx != target_idx {
+				preview_chat(app, target_idx)
+			}
+			app.focus = .Messages
+			text := app.modal.editor_text
+			app.modal.editor_text = ""
+			editing_id := app.modal.editor_editing_msg_id
+			reply := app.modal.editor_reply
+			app.modal.editor_reply = {}
+			apply_editor_result(app, text, editing_id, reply, reply.msg_id != 0)
+			delete(text)
+		} else {
+			push_notification(app, "Chat for the editor message no longer exists")
 		}
 		close_modal(app)
 	case:

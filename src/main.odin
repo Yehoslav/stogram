@@ -27,6 +27,7 @@ AttachPoll :: struct {}
 PasteMsg :: struct {
 	text: string,
 }
+PasteTimeout :: struct {}
 
 Msg :: union {
 	TDLibEvent,
@@ -34,6 +35,7 @@ Msg :: union {
 	EditorPoll,
 	AttachPoll,
 	PasteMsg,
+	PasteTimeout,
 }
 
 MAX_VIEWPORT_SIZE :: 300
@@ -143,7 +145,12 @@ clean_app :: proc(app: ^App) {
 	strings.builder_destroy(&app.auth.info_buf)
 	strings.builder_destroy(&app.auth.prompt_buf)
 	delete(app.input_box.text)
+	input_box_clear_reply_target(&app.input_box)
 	delete(app.modal.name_buffer)
+	delete(app.modal.msg_ids)
+	delete(app.modal.editor_text)
+	delete(app.modal.editor_reply.sender)
+	delete(app.modal.editor_reply.snippet)
 	busy_destroy(app)
 }
 
@@ -326,6 +333,9 @@ app_loop :: proc(app: ^App) {
 				case PasteMsg:
 					sample.other_events += 1
 					op_name = "paste"
+				case PasteTimeout:
+					sample.other_events += 1
+					op_name = "key timeout"
 				}
 				handle_msg(app, msg)
 				op_ms := diag_ms_between(op_start, time.tick_now())
@@ -473,6 +483,8 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 		handle_attach_done(app)
 	case PasteMsg:
 		insert_pasted_text(app, m.text)
+	case PasteTimeout:
+		flush_paste_prefix(app)
 	}
 }
 
@@ -553,9 +565,17 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	return
 }
 
-footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
+	footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
 	fg = app.theme.accent
 	if app.focus == .Auth {return "", fg}
+
+	if app.editor.waiting {
+		editor_chat := "chat"
+		if c := find_chat_anywhere(app, app.editor.chat_id); c != nil {
+			editor_chat = c.title
+		}
+		return fmt.tprintf("✎ editor open: %s — waiting…", editor_chat), app.theme.accent
+	}
 
 	hidden_newer := false
 	new_count := 0
@@ -645,6 +665,9 @@ build_header :: proc(app: ^App) {
 				if f := find_folder(app, app.active_folder_id); f != nil {
 					strings.write_string(&app.title_buf, f.title)
 				}
+			}
+			if app.editor.waiting {
+				strings.write_string(&app.title_buf, "  ✎ editor")
 			}
 			tui.text(
 				&app.ui,

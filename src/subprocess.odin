@@ -31,7 +31,10 @@ Editor :: struct {
 	initial_text:     string,
 	path:             string,
 	name:             string,
+	editing_msg_id:   i64,
+	reply_target:     ReplyTarget, // owned sender/snippet clones
 }
+
 cleanup_editor :: proc(app: ^App) {
 	delete(app.editor.initial_text)
 	app.editor.initial_text = ""
@@ -40,6 +43,27 @@ cleanup_editor :: proc(app: ^App) {
 	_ = os.remove(app.editor.path)
 	app.editor.path = ""
 	app.editor.chat_id = 0
+	app.editor.editing_msg_id = 0
+	delete(app.editor.reply_target.sender)
+	delete(app.editor.reply_target.snippet)
+	app.editor.reply_target = {}
+}
+
+@(private)
+apply_editor_result :: proc(
+	app: ^App,
+	content: string,
+	editing_msg_id: i64,
+	reply: ReplyTarget,
+	reply_owned: bool,
+) {
+	input_box_clear(&app.input_box)
+	input_box_clear_reply_target(&app.input_box)
+	app.input_box.editing_msg_id = editing_msg_id
+	app.input_box.reply_target = reply
+	app.input_box.reply_target_owned = reply_owned
+	input_box_add_text(&app.input_box, content)
+	app.input_box.is_typing = true
 }
 
 handle_editor_done :: proc(app: ^App) {
@@ -75,23 +99,33 @@ handle_editor_done :: proc(app: ^App) {
 				)
 				return
 			}
-			input_box_clear(&app.input_box)
-			input_box_add_text(&app.input_box, content)
-			app.input_box.is_typing = true
+			reply := app.editor.reply_target
+			app.editor.reply_target = {}
+			if reply.msg_id == 0 {
+				delete(reply.sender)
+				delete(reply.snippet)
+				reply = {}
+			}
 			if same_chat {
+				apply_editor_result(
+					app,
+					content,
+					app.editor.editing_msg_id,
+					reply,
+					reply.msg_id != 0,
+				)
 				push_notification(
 					app,
 					fmt.tprintf("Editor done for %s — Enter to send, Esc to cancel", chat_name),
 				)
 			} else {
-				push_notification(
-					app,
-					fmt.tprintf(
-						"Edit done for %s — now viewing %s",
-						chat_name,
-						app.chats[app.active_idx].title,
-					),
-				)
+				close_modal(app)
+				app.modal.active = true
+				app.modal.type = .EditorReturn
+				app.modal.chat_id = app.editor.chat_id
+				app.modal.editor_text = strings.clone(content)
+				app.modal.editor_editing_msg_id = app.editor.editing_msg_id
+				app.modal.editor_reply = reply
 			}
 		} else {
 			push_notification(app, fmt.aprintf("Editor returned empty message for %s", chat_name))
@@ -99,6 +133,102 @@ handle_editor_done :: proc(app: ^App) {
 	} else {
 		push_notification(app, fmt.aprintf("Failed to read editor output for %s", chat_name))
 	}
+}
+
+@(private)
+terminal_append_prefix :: proc(cmd: ^[dynamic]string, prog: string) {
+	switch base_filename(prog) {
+	case "kitty":
+		append(cmd, "--wait-for-single-instance-window-close")
+	case "ghostty":
+		append(cmd, "--gtk-single-instance=false")
+		append(cmd, "-e")
+	case "wezterm":
+		append(cmd, "start", "--")
+	case:
+		append(cmd, "-e")
+	}
+}
+
+@(private)
+terminal_add_candidate :: proc(cands: ^[dynamic]string, prog: string) {
+	trimmed := strings.trim_space(prog)
+	if len(trimmed) == 0 {return}
+	for existing in cands^ {
+		if existing == trimmed {return}
+	}
+	append(cands, trimmed)
+}
+
+@(private)
+terminal_candidates :: proc() -> [dynamic]string {
+	cands := make([dynamic]string, 0, 8, context.temp_allocator)
+
+	terminal_add_candidate(&cands, os.get_env("TERMINAL", context.temp_allocator))
+	terminal_add_candidate(&cands, os.get_env("WEZTERM_EXECUTABLE", context.temp_allocator))
+
+	tp := strings.to_lower(os.get_env("TERM_PROGRAM", context.temp_allocator), context.temp_allocator)
+	switch tp {
+	case "ghostty":
+		terminal_add_candidate(&cands, "ghostty")
+	case "kitty":
+		terminal_add_candidate(&cands, "kitty")
+	case "wezterm":
+		terminal_add_candidate(&cands, "wezterm")
+	case "alacritty":
+		terminal_add_candidate(&cands, "alacritty")
+	}
+
+	term := strings.to_lower(os.get_env("TERM", context.temp_allocator), context.temp_allocator)
+	switch term {
+	case "xterm-kitty":
+		terminal_add_candidate(&cands, "kitty")
+	case "xterm-ghostty":
+		terminal_add_candidate(&cands, "ghostty")
+	case "foot", "foot-extra":
+		terminal_add_candidate(&cands, "foot")
+	case "alacritty":
+		terminal_add_candidate(&cands, "alacritty")
+	case "wezterm":
+		terminal_add_candidate(&cands, "wezterm")
+	}
+
+	if len(os.get_env("KITTY_WINDOW_ID", context.temp_allocator)) > 0 {
+		terminal_add_candidate(&cands, "kitty")
+	}
+	if len(os.get_env("GHOSTTY_RESOURCES_DIR", context.temp_allocator)) > 0 {
+		terminal_add_candidate(&cands, "ghostty")
+	}
+
+	// Fallbacks when TERM/TERMINAL don't identify a launchable emulator.
+	terminal_add_candidate(&cands, "xterm")
+	terminal_add_candidate(&cands, "kitty")
+	terminal_add_candidate(&cands, "ghostty")
+	terminal_add_candidate(&cands, "foot")
+	terminal_add_candidate(&cands, "alacritty")
+	return cands
+}
+
+// start_in_terminal launches program_args in a new terminal window, trying
+// terminal binaries derived from $TERMINAL / $TERM_PROGRAM / $TERM and common
+// fallbacks until one starts.
+@(private)
+start_in_terminal :: proc(program_args: []string) -> (proc_handle: os.Process, err: os.Error) {
+	cands := terminal_candidates()
+	for prog in cands {
+		cmd := make([dynamic]string, 0, len(program_args) + 4, context.temp_allocator)
+		append(&cmd, prog)
+		terminal_append_prefix(&cmd, prog)
+		for a in program_args {
+			append(&cmd, a)
+		}
+		p, start_err := os.process_start(os.Process_Desc{command = cmd[:]})
+		if start_err == nil {
+			return p, nil
+		}
+		err = start_err
+	}
+	return {}, err
 }
 
 launch_editor :: proc(app: ^App) {
@@ -120,13 +250,9 @@ launch_editor :: proc(app: ^App) {
 		}
 		_ = os.close(f)
 	}
-	term := os.get_env("TERM", context.temp_allocator)
-	if term == "" {term = "xterm"}
 	editor_cmd := os.get_env("EDITOR", context.temp_allocator)
 	if editor_cmd == "" {editor_cmd = "vi"}
-	p, err := os.process_start(
-		os.Process_Desc{command = {term, "-e", editor_cmd, app.editor.path}},
-	)
+	p, err := start_in_terminal({editor_cmd, app.editor.path})
 	if err != nil {
 		push_notification(app, fmt.aprintf("Failed to launch editor: %s", os.error_string(err)))
 		_ = os.remove(app.editor.path)
@@ -136,23 +262,35 @@ launch_editor :: proc(app: ^App) {
 	app.editor.initial_text = strings.clone(text)
 	app.editor.name = strings.clone(editor_cmd)
 	app.editor.chat_id = app.active_chat
+	app.editor.editing_msg_id = app.input_box.editing_msg_id
+	if app.input_box.reply_target.msg_id != 0 {
+		app.editor.reply_target = {
+			msg_id  = app.input_box.reply_target.msg_id,
+			sender  = strings.clone(app.input_box.reply_target.sender),
+			snippet = strings.clone(app.input_box.reply_target.snippet),
+		}
+	} else {
+		app.editor.reply_target = {}
+	}
 	chat_name := "Unknown"
 	for c in app.chats {
 		if c.id == app.active_chat {chat_name = c.title; break}
 	}
+	verb := "Composing"
+	if app.editor.editing_msg_id != 0 {
+		verb = "Editing"
+	} else if app.editor.reply_target.msg_id != 0 {
+		verb = "Replying"
+	}
 	app.editor.process = p
 	app.editor.waiting = true
 	input_box_clear(&app.input_box)
+	input_box_clear_reply_target(&app.input_box)
+	app.input_box.editing_msg_id = 0
 	app.input_box.is_typing = false
-	verb := "Composing"
-	if app.input_box.editing_msg_id != 0 {
-		verb = "Editing"
-	} else if app.input_box.reply_target.msg_id != 0 {
-		verb = "Replying"
-	}
 	push_notification(
 		app,
-		fmt.aprintf("%s in editor for %s (%s)...", verb, chat_name, os.get_env("EDITOR", context.temp_allocator)),
+		fmt.aprintf("%s in editor for %s (%s)...", verb, chat_name, editor_cmd),
 	)
 }
 
@@ -181,9 +319,6 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 	app.attach.path = fmt.aprintf("/tmp/stogram_attach_%d.txt", pid)
 	_ = os.remove(app.attach.path)
 
-	term := os.get_env("TERM", context.temp_allocator)
-	if term == "" {term = "xterm"}
-
 	Candidate :: struct {
 		prog: string,
 		flag: string,
@@ -198,8 +333,7 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 	found := false
 	picker_name := ""
 	for c in candidates {
-		args := []string{term, "-e", c.prog, c.flag, app.attach.path}
-		pp, err := os.process_start(os.Process_Desc{command = args})
+		pp, err := start_in_terminal({c.prog, c.flag, app.attach.path})
 		if err == nil {
 			p = pp
 			found = true
@@ -208,7 +342,7 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 		}
 	}
 	if !found {
-		push_notification(app, "No file picker found (need yazi, ranger or lf)")
+		push_notification(app, "No file picker could be launched (need terminal + yazi, ranger or lf)")
 		_ = os.remove(app.attach.path)
 		app.attach.path = ""
 		return

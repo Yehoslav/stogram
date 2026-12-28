@@ -25,6 +25,21 @@ effect_runes_associated_text_multi :: proc(t: ^testing.T) {
 }
 
 @(test)
+canonicalize_legacy_alt_flag :: proc(t: ^testing.T) {
+	// notcurses' legacy ESC+key path sets the deprecated `alt` bool but
+	// leaves `modifiers` empty.
+	ni := nc.NcInput{id = 'e', alt = true}
+	stroke := canonicalize_key(ni)
+	testing.expect_value(t, stroke.key, u32('e'))
+	testing.expect_value(t, stroke.mods, M_ALT)
+
+	ni2 := nc.NcInput{id = 'a', alt = true}
+	stroke2 := canonicalize_key(ni2)
+	testing.expect_value(t, stroke2.key, u32('a'))
+	testing.expect_value(t, stroke2.mods, M_ALT)
+}
+
+@(test)
 effect_runes_fallback_id :: proc(t: ^testing.T) {
 	ni := nc.NcInput{id = 'ę'}
 	out: [4]rune

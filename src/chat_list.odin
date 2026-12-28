@@ -82,10 +82,14 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 			ti := chats[i].title
 			ti = grapheme_truncate(ti, max_w)
 
-			// Online dot for private chats
+			// Editor marker takes priority over the online dot so a chat with
+			// an open external editor is clearly identifiable.
 			dot := " "
 			dot_col := app.focus == .Chats ? app.theme.text_primary : app.theme.text_secondary
-			if chats[i].user_id > 0 {
+			if app.editor.waiting && chats[i].id == app.editor.chat_id {
+				dot = "✎"
+				dot_col = app.theme.accent
+			} else if chats[i].user_id > 0 {
 				if user, ok := app.users[chats[i].user_id]; ok {
 					if user.online {
 						dot_col = app.theme.online_green

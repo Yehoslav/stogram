@@ -117,6 +117,17 @@ submit_input :: proc(app: ^App) {
 	input_box_clear(&app.input_box)
 }
 
+auth_input_display :: proc(app: ^App, allocator := context.temp_allocator) -> string {
+	if app.auth.step != .EnterPassword {
+		return input_box_text(&app.input_box, allocator)
+	}
+	masked := make([]u8, len(app.input_box.text), allocator)
+	for i in 0 ..< len(masked) {
+		masked[i] = '*'
+	}
+	return string(masked)
+}
+
 build_auth :: proc(app: ^App) {
 	if app.auth.step == .Ready {return}
 	if tui.begin_box(&app.ui, "auth", .Vertical, tui.fill()) {
@@ -127,7 +138,7 @@ build_auth :: proc(app: ^App) {
 			tui.text(&app.ui, "prompt", tui.fixed_h(1), prompt, app.theme.text_primary)
 			input_line := fmt.tprintf(
 				"> %s",
-				input_box_text(&app.input_box, context.temp_allocator),
+				auth_input_display(app, context.temp_allocator),
 			)
 			tui.text(&app.ui, "input", tui.fixed_h(1), input_line, app.theme.text_primary)
 		}

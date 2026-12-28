@@ -7,3 +7,4 @@ result
 *.log.old
 tdlib_data*
 ltest/ltest
+__pycache__/

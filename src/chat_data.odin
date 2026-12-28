@@ -53,6 +53,7 @@ ChatInfo :: struct {
 	bot_loaded:              bool,
 	history_generation:      u64,
 	marked:                  map[i64]bool,
+	new_msg_ids:             map[i64]bool,
 }
 
 MediaType :: enum {
@@ -120,6 +121,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 	}
 	window_free(&chat.messages)
 	delete(chat.marked)
+	delete(chat.new_msg_ids)
 }
 
 // clear_chat_messages frees all messages and resets viewport state but
@@ -135,6 +137,7 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 	ci.bot_loaded = false
 	ci.history_generation += 1
 	clear(&ci.marked)
+	clear(&ci.new_msg_ids)
 }
 
 parse_chat_positions :: proc(
@@ -827,6 +830,9 @@ add_message_from_json :: proc(
 		return
 	}
 
+	if !ci.autoscroll && !info.outgoing {
+		ci.new_msg_ids[info.id] = true
+	}
 	viewport_prepend(ci, []MessageInfo{info})
 	return info, 0, true
 }

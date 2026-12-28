@@ -114,6 +114,7 @@ msg_normal_bindings := []Binding{
 	{chord = {key = nc.NCKEY_UP}, action = .MsgUp},
 	{chord = {key = 'g'}, action = .JumpToReply},
 	{chord = {key = 'g', mods = M_SHIFT}, action = .JumpToNewest},
+	{chord = {key = KEY_JUMP_FIRST_NEW}, action = .JumpToFirstNew},
 	{chord = {key = 10}, action = .OpenMedia},
 	{chord = {key = 13}, action = .OpenMedia},
 	{chord = {key = nc.NCKEY_ENTER}, action = .OpenMedia},

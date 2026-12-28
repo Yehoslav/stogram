@@ -8,6 +8,10 @@ import "core:strings"
 import nc "notcurses"
 import "tdlib"
 
+// Canonical key for the "jump above first new message" action. Shared with the
+// keymap and the bottom status-row hint so they can't drift apart.
+KEY_JUMP_FIRST_NEW :: 'u'
+
 // ── Action catalog ──
 //
 // Action is the stable contract between the (configurable) keymap tables and
@@ -27,6 +31,7 @@ Action :: enum {
 	MsgUp,
 	JumpToReply,
 	JumpToNewest,
+	JumpToFirstNew,
 	OpenMedia,
 	ClearMarks,
 
@@ -278,6 +283,7 @@ dispatch_action :: proc(
 			ci.autoscroll = true
 			ci.msg_cursor_id = 0
 			ci.msg_scroll = 0
+			clear(&ci.new_msg_ids)
 			push_notification(app, "Auto-scroll on — F to stop")
 		}
 
@@ -442,6 +448,7 @@ dispatch_action :: proc(
 	case .JumpToNewest:
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
+		clear(&ci.new_msg_ids)
 		if count(&ci.messages) > 0 {
 			ci.msg_cursor_id = front(&ci.messages).id
 			ci.recentre = true
@@ -450,6 +457,15 @@ dispatch_action :: proc(
 			send_history_request(app, ci.id, 50, 0, 0, .Initial)
 			push_notification(app, "Loading newest messages...")
 		}
+
+	case .JumpToFirstNew:
+		if app.active_idx < 0 {return}
+		ci := &app.chats[app.active_idx]
+		target_idx := new_message_jump_target_idx(ci)
+		if target_idx < 0 {return}
+		ci.msg_cursor_id = get(&ci.messages, target_idx).id
+		ci.recentre = true
+		mark_cursor_seen(app, ci)
 
 	case .OpenMedia:
 		if app.active_idx < 0 {return}
@@ -877,6 +893,7 @@ confirm_modal :: proc(app: ^App) {
 				for id in app.modal.msg_ids {
 					for i in 0 ..< count(&ci.messages) {
 						if get(&ci.messages, i).id == id {
+							delete_key(&ci.new_msg_ids, id)
 							destroy_message(get(&ci.messages, i))
 							remove_at(&ci.messages, i)
 							if ci.msg_cursor_id == id {
@@ -901,6 +918,7 @@ confirm_modal :: proc(app: ^App) {
 				ci := &app.chats[app.active_idx]
 				for i in 0 ..< count(&ci.messages) {
 					if get(&ci.messages, i).id == app.modal.msg_id {
+						delete_key(&ci.new_msg_ids, app.modal.msg_id)
 						destroy_message(get(&ci.messages, i))
 						remove_at(&ci.messages, i)
 						if ci.msg_cursor_id == app.modal.msg_id {

@@ -96,7 +96,6 @@ App :: struct {
 	attach:                 Attach,
 	ev:                     EventCenter,
 	msg_content_id:         tui.UI_ID,
-	cursor_row_id:          tui.UI_ID,
 	keybinds:               Keybinds,
 	scroll_anchor_id:       i64,
 	scroll_anchor_rel:      int,
@@ -483,26 +482,10 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 			build_messages_and_input(app)
 			if app.show_chat_info do build_chat_info(app)
 		}
-		if len(app.search.match_ids) > 0 &&
-		   !app.search.active &&
-		   app.active_chat == app.search.chat_id {
-			q := utf8.runes_to_string(app.search.query[:])
-			defer delete(q)
-			status := fmt.tprintf(
-				" /%s  [%d/%d]",
-				q,
-				app.search.match_idx + 1,
-				len(app.search.match_ids),
-			)
-			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.text_dim, {}, {})
-		} else if app.active_idx >= 0 && app.chats[app.active_idx].autoscroll {
-			tui.text(&app.ui, "title", tui.fixed_h(1), " AUTO", app.theme.accent, {}, {})
-		} else if app.active_idx >= 0 && len(app.chats[app.active_idx].marked) > 0 {
-			status := fmt.tprintf(" %d marked", len(app.chats[app.active_idx].marked))
-			tui.text(&app.ui, "title", tui.fixed_h(1), status, app.theme.accent, {}, {})
-		} else {
-			tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
-		}
+		// Reserve the bottom status row every frame so showing/clearing the
+		// hint never changes the message viewport height. Its text is emitted
+		// after solve so it can reflect post-layout viewport visibility.
+		tui.text(&app.ui, "title", tui.fixed_h(1), "", app.theme.accent, {}, {})
 	}
 
 	build_modal(app)
@@ -523,8 +506,23 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	diag_set_phase(app, .Emit)
 	emit_start := time.tick_now()
 	sync_msg_scroll(app)
+	// Compute the status text before clip_all: visibility must use unclipped
+	// node rects (clip_all intersects scrolled children with the viewport).
+	footer_text, footer_fg := footer_status(app)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
+	if len(footer_text) > 0 {
+		footer_w := string_visual_width(footer_text)
+		footer_x := max(cols - footer_w, 0)
+		tui.emit_putstr(
+			&app.ui,
+			{footer_x, rows - 1, cols - footer_x, 1},
+			footer_text,
+			footer_fg,
+			{},
+			{},
+		)
+	}
 	tui.emit_floating(&app.ui)
 	timings.emit_ms = diag_ms_between(emit_start, time.tick_now())
 
@@ -534,6 +532,69 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	timings.raster_ms = diag_ms_between(raster_start, time.tick_now())
 
 	return
+}
+
+footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
+	fg = app.theme.accent
+	if app.focus == .Auth {return "", fg}
+
+	hidden_newer := false
+	new_count := 0
+	if app.active_idx >= 0 {
+		ci := &app.chats[app.active_idx]
+		hidden_newer = msg_content_has_hidden_newer(app, ci)
+		new_count, _ = new_message_state(ci)
+	}
+
+	if len(app.search.match_ids) > 0 &&
+	   !app.search.active &&
+	   app.active_chat == app.search.chat_id {
+		q := utf8.runes_to_string(app.search.query[:], context.temp_allocator)
+		status = fmt.tprintf(
+			"/%s  [%d/%d]",
+			q,
+			app.search.match_idx + 1,
+			len(app.search.match_ids),
+		)
+		if hidden_newer {
+			if new_count > 0 {
+				status = fmt.tprintf("%s · ↓ %d new", status, new_count)
+			} else {
+				status = fmt.tprintf("%s · ↓ newer below", status)
+			}
+		}
+		return status, app.theme.text_dim
+	}
+
+	if app.active_idx >= 0 {
+		ci := &app.chats[app.active_idx]
+		if hidden_newer {
+			if new_count > 0 {
+				word := new_count == 1 ? "message" : "messages"
+				status = fmt.tprintf(
+					"↓ %d new %s — %c: before first new · G: newest",
+					new_count,
+					word,
+					KEY_JUMP_FIRST_NEW,
+				)
+				fg = app.theme.unread_dot
+			} else if !ci.bot_loaded {
+				status = "↓ newer messages available — G: load newest"
+				fg = app.theme.unread_dot
+			} else {
+				status = "↓ newer messages below — G: newest"
+				fg = app.theme.unread_dot
+			}
+			return status, fg
+		}
+		if ci.autoscroll {
+			return "AUTO", app.theme.accent
+		}
+		if len(ci.marked) > 0 {
+			return fmt.tprintf("%d marked", len(ci.marked)), app.theme.accent
+		}
+	}
+	return "", fg
 }
 
 build_header :: proc(app: ^App) {

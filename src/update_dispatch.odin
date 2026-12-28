@@ -254,6 +254,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					if ci.msg_cursor_id == old_id {
 						ci.msg_cursor_id = new_id
 					}
+					if old_id in ci.new_msg_ids {
+						delete_key(&ci.new_msg_ids, old_id)
+						ci.new_msg_ids[new_id] = true
+					}
 					break
 				}
 			}
@@ -266,6 +270,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		error_msg, _ := tdlib.get_error_message(obj)
 		for i in 0 ..< count(&ci.messages) {
 			if get(&ci.messages, i).id == old_id {
+				delete_key(&ci.new_msg_ids, old_id)
 				destroy_message(get(&ci.messages, i))
 				remove_at(&ci.messages, i)
 				if ci.msg_cursor_id == old_id {
@@ -339,6 +344,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				deleted := false
 				for j := count(&ci.messages) - 1; j >= 0; j -= 1 {
 					if get(&ci.messages, j).id == msg_id {
+						delete_key(&ci.new_msg_ids, msg_id)
 						destroy_message(get(&ci.messages, j))
 						remove_at(&ci.messages, j)
 						if ci.msg_cursor_id == msg_id {

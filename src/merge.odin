@@ -9,6 +9,7 @@ viewport_prepend :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 	defer delete(to_add)
 	for i := len(to_add) - 1; i >= 0; i -= 1 {
 		if ev, ok := push_front(&ci.messages, to_add[i]); ok {
+			delete_key(&ci.new_msg_ids, ev.id)
 			destroy_message(&ev)
 		}
 	}
@@ -25,6 +26,7 @@ viewport_append :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 	defer delete(to_add)
 	for msg in to_add {
 		if ev, ok := push_back(&ci.messages, msg); ok {
+			delete_key(&ci.new_msg_ids, ev.id)
 			destroy_message(&ev)
 		}
 	}
@@ -40,6 +42,7 @@ viewport_replace :: proc(ci: ^ChatInfo, new_msgs: []MessageInfo) {
 		destroy_message(get(&ci.messages, i))
 	}
 	window_clear(&ci.messages)
+	clear(&ci.new_msg_ids)
 	for msg in new_msgs {
 		push_back(&ci.messages, msg)
 	}

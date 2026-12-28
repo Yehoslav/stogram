@@ -270,6 +270,7 @@ build_messages_and_input :: proc(app: ^App) {
 // build_message_content emits message rows directly inside the msg_content
 // scroll container (single-pass, no begin_scroll re-entry).
 build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
+	reconcile_new_messages(ci)
 	if avail_w < 10 {
 		tui.text(&app.ui, "width_warn", tui.elastic(), "too narrow", app.theme.in_text, UI_Color{})
 		return
@@ -300,7 +301,9 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 		ci.msg_cursor_id = 0
 	} else if !mutated {
 		if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
-			if R, ok_r := tui.query_rect(&app.ui, app.cursor_row_id); ok_r {
+			cursor_seed := fmt.tprintf("box_%d", get(&ci.messages, cursor_idx).id)
+			cursor_id := tui.child_id(app.msg_content_id, cursor_seed)
+			if R, ok_r := tui.query_rect(&app.ui, cursor_id); ok_r {
 				content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
 				if ci.recentre {
 					ci.msg_scroll = max(content_y + R.h / 2 - C.h / 2, 0)
@@ -327,9 +330,6 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 		box_seed := fmt.tprintf("box_%d", get(&ci.messages, midx).id)
 		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
 			is_cursor := midx == cursor_idx
-			if is_cursor {
-				app.cursor_row_id = tui.current_id(&app.ui)
-			}
 			if mutated && app.scroll_anchor_id == 0 {
 				// Anchor to the topmost row that was visible last frame so
 				// the viewport can be re-based onto the new layout.

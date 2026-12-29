@@ -112,3 +112,38 @@ input_full_last_row_gets_a_cursor_row :: proc(t: ^testing.T) {
 	testing.expect_value(t, n.cursor_line, 1)
 	testing.expect_value(t, n.cursor_col, 0)
 }
+
+// A 6-row input in a 3-row scroll container: every offset must show 3 rows.
+@(test)
+scrolled_input_keeps_filling_its_viewport :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	want := [][3]string {
+		{"> l0", "· l1", "· l2"},
+		{"· l1", "· l2", "· l3"},
+		{"· l2", "· l3", "· l4"},
+		{"· l3", "· l4", "· l5"},
+	}
+	for rows, offset in want {
+		begin_frame(&ctx, {0, 0, 20, 3})
+		if begin_box(
+			&ctx,
+			"input_text",
+			.Vertical,
+			fit_text(3),
+			opts = {scroll = {vertical = true}},
+		) {
+			set_scroll(&ctx, current_id(&ctx), offset)
+			input(&ctx, "editor", elastic(), "l0\nl1\nl2\nl3\nl4\nl5", 0)
+		}
+		end_frame(&ctx)
+		solve(&ctx)
+
+		screen := paint(&ctx, 20, 3)
+		for row, y in rows {
+			testing.expect_value(t, screen[y], row)
+		}
+	}
+}

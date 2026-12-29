@@ -295,12 +295,19 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 	inner_h := avail_h - (node.style.draw_border ? 2 : 0)
 
 	if axis == .Vertical {
+		// A scroll container shows content taller than itself, so an Elastic
+		// child keeps its content height there instead of being squeezed
+		// into the viewport (rows past it would never be drawn).
+		takes_share :: proc(parent, c: ^UI_Node) -> bool {
+			return c.size.kind == .Fill || (c.size.kind == .Elastic && !parent.scroll.vertical)
+		}
+
 		fill_count := 0
 		used := 0
 		child := node.first_child
 		for child != -1 {
 			c := &ctx.nodes[child]
-			if c.size.kind == .Fill || c.size.kind == .Elastic {
+			if takes_share(node, c) {
 				fill_count += 1
 			} else {
 				used += c.resolved_h
@@ -315,7 +322,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 			child = node.first_child
 			for child != -1 {
 				c := &ctx.nodes[child]
-				if c.size.kind == .Fill || c.size.kind == .Elastic {
+				if takes_share(node, c) {
 					h := base_h
 					if extra > 0 {
 						h += 1

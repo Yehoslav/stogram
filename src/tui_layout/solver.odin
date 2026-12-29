@@ -1,6 +1,5 @@
 package tui_layout
 
-import "core:strings"
 import "core:unicode/utf8"
 
 solve :: proc(ctx: ^Context) {
@@ -33,75 +32,14 @@ visual_width :: proc(s: string) -> int {
 	return w
 }
 
-// wrap_text wraps text to fit within max_w visual columns. Hard newlines
-// are preserved as paragraph breaks. Returns one string per output line,
-// joined with '\n' for rendering. The result is allocated on context.temp_allocator.
+// wrap_node_text fills node.wrapped_text with the rows of its text at the
+// given width. Rows alias the node's text; nothing is copied.
 @(private)
-wrap_text :: proc(text: string, max_w: int) -> string {
-	if max_w < 1 || len(text) == 0 do return text
-
-	lines := make([dynamic]string, 0, 8, context.temp_allocator)
-	rest := text
-	for {
-		nl := strings.index_byte(rest, '\n')
-		para: string
-		if nl < 0 {
-			para = rest
-			rest = ""
-		} else {
-			para = rest[:nl]
-			rest = rest[nl + 1:]
-		}
-
-		words := make([dynamic]string, 0, 8, context.temp_allocator)
-		ws := 0
-		for i := 0; i <= len(para); i += 1 {
-			if i == len(para) || para[i] == ' ' || para[i] == '\t' {
-				if i > ws do append(&words, para[ws:i])
-				if i == ws do append(&words, "")
-				ws = i + 1
-			}
-		}
-
-		if len(words) == 0 {
-			append(&lines, "")
-			if len(rest) == 0 do break
-			continue
-		}
-
-		acc := make([dynamic]string, 0, 8, context.temp_allocator)
-		acc_rw := 0
-
-		for wi := 0; wi < len(words); wi += 1 {
-			wrd := words[wi]
-			w_vis_w := visual_width(wrd)
-			need := w_vis_w
-			if acc_rw > 0 do need += 1
-
-			if acc_rw + need > max_w && acc_rw > 0 {
-				append(&lines, strings.join(acc[:], "", context.temp_allocator))
-				clear(&acc)
-				acc_rw = 0
-			}
-
-			if acc_rw > 0 do append(&acc, " ")
-			append(&acc, wrd)
-			acc_rw += need
-		}
-
-		if len(acc) > 0 {
-			append(&lines, strings.join(acc[:], "", context.temp_allocator))
-		}
-
-		if len(rest) == 0 do break
+wrap_node_text :: proc(node: ^UI_Node, lines: []Wrap_Line) {
+	node.wrapped_text = make([dynamic]string, 0, len(lines), context.temp_allocator)
+	for l in lines {
+		append(&node.wrapped_text, wrap_line_text(node.style.text, l))
 	}
-	// If text ended with \n, trailing newline was consumed by the split
-	// but not preserved. Append an empty line so split_lines yields the
-	// correct number of lines.
-	if len(text) > 0 && text[len(text) - 1] == '\n' {
-		append(&lines, "")
-	}
-	return strings.join(lines[:], "\n", context.temp_allocator)
 }
 
 @(private)
@@ -197,44 +135,27 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			text_w := node.resolved_w - prefix_w
 			if text_w < 1 {text_w = 1}
 
-			if len(node.style.text) > 0 {
-				// Wrap full text for rendering.
-				parts := strings.split_lines(
-					wrap_text(node.style.text, text_w),
-					context.temp_allocator,
-				)
-				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts {append(&node.wrapped_text, p)}
-			} else {
-				node.wrapped_text = make([dynamic]string, 1, context.temp_allocator)
-				node.wrapped_text[0] = ""
-			}
-			node.resolved_h = max(len(node.wrapped_text), 1)
+			// One wrap serves both the drawn rows and the cursor, so the
+			// cursor can never land on a row the text is not drawn on.
+			text := node.style.text
+			lines := wrap_input_lines(text, text_w)
+			wrap_node_text(node, lines[:])
+			node.resolved_h = len(lines)
 
-			// Compute cursor line and column from cursor_pos.
-			if node.cursor_pos > 0 && node.cursor_pos <= len(node.style.text) {
-				before := node.style.text[:node.cursor_pos]
-				wtext := wrap_text(before, text_w)
-				bp := strings.split_lines(wtext, context.temp_allocator)
-				node.cursor_line = len(bp) - 1
-				if node.cursor_line < 0 {node.cursor_line = 0}
-				if len(bp) > 0 {
-					node.cursor_col = visual_width(bp[len(bp) - 1])
-				}
-			} else {
-				node.cursor_line = 0
-				node.cursor_col = 0
+			cur := clamp(node.cursor_pos, 0, len(text))
+			node.cursor_line = wrap_locate(lines[:], cur)
+			row := lines[node.cursor_line]
+			before := Wrap_Line {
+				start = row.start,
+				end   = min(cur, row.end),
 			}
+			node.cursor_col = visual_width(wrap_line_text(text, before))
 		} else if len(node.style.text) > 0 && node.resolved_w > 0 && !node.is_floating {
 			switch node.size.kind {
 			case .Content, .Elastic:
-				parts := strings.split_lines(
-					wrap_text(node.style.text, node.resolved_w),
-					context.temp_allocator,
-				)
-				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts {append(&node.wrapped_text, p)}
-				node.resolved_h = max(len(node.wrapped_text), 1)
+				lines := wrap_lines(node.style.text, node.resolved_w)
+				wrap_node_text(node, lines[:])
+				node.resolved_h = len(lines)
 				if node.size.kind == .Elastic &&
 				   node.size.max_h > 0 &&
 				   node.resolved_h > node.size.max_h {
@@ -242,13 +163,9 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 					node.clamped_h = true
 				}
 			case .Fit_Text:
-				parts := strings.split_lines(
-					wrap_text(node.style.text, node.resolved_w),
-					context.temp_allocator,
-				)
-				node.wrapped_text = make([dynamic]string, 0, len(parts), context.temp_allocator)
-				for p in parts {append(&node.wrapped_text, p)}
-				node.resolved_h = max(len(node.wrapped_text), 1)
+				lines := wrap_lines(node.style.text, node.resolved_w)
+				wrap_node_text(node, lines[:])
+				node.resolved_h = len(lines)
 				if node.size.h > 0 {
 					node.resolved_h = min(node.resolved_h, node.size.h)
 				}

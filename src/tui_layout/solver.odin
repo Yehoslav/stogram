@@ -568,7 +568,7 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			pw := visual_width(node.prefix)
 			cpw := visual_width(node.cont_prefix)
 			line_count := len(node.wrapped_text)
-			co := ctx.clip_offsets[node_idx]
+			co := node.clip_top
 			for i in 0 ..< r.h {
 				line_idx := co + i
 				if line_idx >= line_count {line_idx = line_count - 1}
@@ -646,7 +646,7 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			}
 		} else if len(node.wrapped_text) > 0 {
 			line_count := len(node.wrapped_text)
-			co := ctx.clip_offsets[node_idx]
+			co := node.clip_top
 			for i in 0 ..< r.h {
 				// Repeat text for elastic nodes that have fewer lines than height.
 				line_idx := co + i

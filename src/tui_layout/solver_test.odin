@@ -1,5 +1,6 @@
 package tui_layout
 
+import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -146,4 +147,27 @@ scrolled_input_keeps_filling_its_viewport :: proc(t: ^testing.T) {
 			testing.expect_value(t, screen[y], row)
 		}
 	}
+}
+
+// Node count is unbounded (the arena is dynamic), so nothing indexed by node
+// may live in a fixed array: this used to fail a bounds check past node 4096.
+@(test)
+text_past_node_4096_is_drawn :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 4})
+	if begin_box(&ctx, "list", .Vertical, fill(), opts = {scroll = {vertical = true}}) {
+		set_scroll(&ctx, current_id(&ctx), 5000)
+		for i in 0 ..< 5000 {
+			text(&ctx, fmt.tprintf("r%d", i), content(), fmt.tprintf("row %d", i))
+		}
+	}
+	end_frame(&ctx)
+	solve(&ctx)
+
+	screen := paint(&ctx, 20, 4)
+	testing.expect_value(t, screen[0], "row 4996")
+	testing.expect_value(t, screen[3], "row 4999")
 }

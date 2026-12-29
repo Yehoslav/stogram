@@ -234,6 +234,18 @@ cursor_display_across_newline :: proc(t: ^testing.T) {
 	testing.expect(t, col == 1, "pos 4 (in 'cd') → col 1")
 }
 
+@(test)
+cursor_display_before_newline :: proc(t: ^testing.T) {
+	text := str_runes("ab\ncd\nef")
+	// lines: [0,2) "ab", [3,5) "cd", [6,8) "ef"
+	line, col := input_cursor_to_display(text, 2, 10)
+	testing.expect(t, line == 0, "pos 2 (end of 'ab') → line 0")
+	testing.expect(t, col == 2, "pos 2 (end of 'ab') → col 2")
+	line, col = input_cursor_to_display(text, 5, 10)
+	testing.expect(t, line == 1, "pos 5 (end of 'cd') → line 1")
+	testing.expect(t, col == 2, "pos 5 (end of 'cd') → col 2")
+}
+
 // ── input_display_to_cursor tests ──
 
 @(test)

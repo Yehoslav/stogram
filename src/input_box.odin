@@ -247,21 +247,18 @@ input_cursor_to_display :: proc(
 	lines := input_wrap(text, max_w)
 	defer delete(lines)
 
+	// The cursor is on the last row that starts at or before it. Testing
+	// against the row's own end would miss a cursor sitting right before a
+	// newline, which is past the row's text but not yet on the next row.
 	for line, i in lines {
-		if cursor_pos >= line.start && cursor_pos < line.end {
-			sub := text[line.start:cursor_pos]
-			if len(sub) > 0 {
-				s := utf8.runes_to_string(sub)
-				defer delete(s)
-				_, _, col = utf8.grapheme_count(s)
-			}
-			return i, col
+		if i + 1 < len(lines) && cursor_pos >= lines[i + 1].start {continue}
+		sub := text[line.start:clamp(cursor_pos, line.start, line.end)]
+		if len(sub) > 0 {
+			s := utf8.runes_to_string(sub)
+			defer delete(s)
+			_, _, col = utf8.grapheme_count(s)
 		}
-	}
-	if len(lines) > 0 {
-		last := lines[len(lines) - 1]
-		col = last.vis_w
-		return len(lines) - 1, col
+		return i, col
 	}
 	return 0, 0
 }

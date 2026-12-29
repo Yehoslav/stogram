@@ -141,6 +141,11 @@ Box_Options :: struct {
 	text_style:      Text_Style,
 	border_right:    bool,
 	border_right_fg: UI_Color,
+	// Show this box only if the given node, built earlier in this frame, had
+	// its content cut by max_h; otherwise the box takes no rows. The solver
+	// decides after wrapping, so the builder never needs a line count. Meant
+	// for a row of a vertical group: a hidden box still keeps its width.
+	show_if_clamped: UI_ID,
 }
 
 Floating_Options :: struct {
@@ -203,6 +208,8 @@ UI_Node :: struct {
 	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
 	clamped_h:          bool, // set by solver when max_h truncates resolved_h
 	clip_top:           int, // rows the scissor cut off the top; the text emitter skips them
+	show_if:            int, // 0 = always shown; else index of the node whose clamp shows this one (-1 = no such node)
+	hidden:             bool, // set by solver when show_if does not hold: the subtree takes no rows
 	// Input-specific fields
 	cursor_pos:         int, // byte index into style.text
 	cursor_line:        int, // computed by solver: line index of cursor

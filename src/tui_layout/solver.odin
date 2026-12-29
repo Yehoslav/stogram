@@ -124,9 +124,28 @@ resolve_widths :: proc(ctx: ^Context, node_idx: int, avail_w: int) {
 	}
 }
 
+// hide_subtree gives a node and everything under it zero height.
+@(private)
+hide_subtree :: proc(ctx: ^Context, node_idx: int) {
+	node := &ctx.nodes[node_idx]
+	node.hidden = true
+	node.resolved_h = 0
+	child := node.first_child
+	for child != -1 {
+		hide_subtree(ctx, child)
+		child = ctx.nodes[child].next_sibling
+	}
+}
+
 @(private)
 resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 	node := &ctx.nodes[node_idx]
+
+	// The target comes earlier in the tree, so its height is already resolved.
+	if node.show_if != 0 && (node.show_if < 0 || !ctx.nodes[node.show_if].clamped_h) {
+		hide_subtree(ctx, node_idx)
+		return
+	}
 
 	if !node.is_group {
 		// Input nodes: wrap text at resolved_w - prefix_w, compute cursor position.
@@ -268,6 +287,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 	if node_idx == 0 {
 		node.resolved_h = avail_h
 	}
+	if node.hidden {return}
 
 	if !node.is_group {
 		if node.size.kind == .Fill {
@@ -302,6 +322,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 		// child keeps its content height there instead of being squeezed
 		// into the viewport (rows past it would never be drawn).
 		takes_share :: proc(parent, c: ^UI_Node) -> bool {
+			if c.hidden {return false}
 			return c.size.kind == .Fill || (c.size.kind == .Elastic && !parent.scroll.vertical)
 		}
 

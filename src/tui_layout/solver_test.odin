@@ -206,3 +206,77 @@ clamp_h_cuts_only_text_taller_than_max_h :: proc(t: ^testing.T) {
 		testing.expect_value(t, n.clamped_h, c.want_clamped)
 	}
 }
+
+// The message row of the chat view: text cut to 4 rows plus a hint row when it
+// has more than 5. Each case is the first frame of a fresh context, so the
+// hint cannot come from anything remembered about an earlier frame.
+@(test)
+show_if_clamped_reveals_hint_in_the_same_frame :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+
+	Case :: struct {
+		lines:  int,
+		screen: []string,
+	}
+	cases := []Case {
+		{3, {"|  line 0", "|  line 1", "|  line 2", "next"}},
+		{5, {"|  line 0", "|  line 1", "|  line 2", "|  line 3", "|  line 4", "next"}},
+		{6, {"|  line 0", "|  line 1", "|  line 2", "|  line 3", "~  ...", "next"}},
+	}
+	for c in cases {
+		ctx: Context
+		defer destroy(&ctx)
+
+		begin_frame(&ctx, {0, 0, 20, 8})
+		if begin_box(&ctx, "list", .Vertical, fill(), opts = {scroll = {vertical = true}}) {
+			if begin_box(&ctx, "msg", .Vertical, content()) {
+				body: UI_ID
+				if begin_box(&ctx, "cnt", .Horizontal, content()) {
+					text(&ctx, "lig", elastic_w(3), "|  ")
+					body = text(
+						&ctx,
+						"body",
+						elastic_max(max_h = 5, clamp_h = 4),
+						numbered_lines(c.lines),
+					)
+				}
+				if begin_box(
+					&ctx,
+					"more",
+					.Horizontal,
+					fixed_h(1),
+					opts = {show_if_clamped = body},
+				) {
+					text(&ctx, "lig", fixed_w(3), "~  ")
+					text(&ctx, "hint", fill(), "...")
+				}
+			}
+			text(&ctx, "next", fixed_h(1), "next")
+		}
+		end_frame(&ctx)
+		solve(&ctx)
+
+		screen := paint(&ctx, 20, 8)
+		for row, y in c.screen {
+			testing.expect_value(t, screen[y], row)
+		}
+	}
+}
+
+@(test)
+show_if_clamped_hides_box_when_target_is_missing :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 4})
+	if begin_box(&ctx, "more", .Horizontal, fixed_h(1), opts = {show_if_clamped = UI_ID(42)}) {
+		text(&ctx, "hint", fill(), "...")
+	}
+	text(&ctx, "next", fixed_h(1), "next")
+	end_frame(&ctx)
+	solve(&ctx)
+
+	screen := paint(&ctx, 20, 4)
+	testing.expect_value(t, screen[0], "next")
+}

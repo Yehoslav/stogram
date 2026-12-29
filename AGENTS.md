@@ -33,6 +33,7 @@ src/
     id.odin          — FNV-1a hash-based stable ID generation
     builder.odin     — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
     solver.odin      — 2-pass recursive layout solver with fill distribution
+    wrap.odin        — Text wrapping: wrap_lines (Word/Char), rows as byte ranges
     scissor.odin     — Scissor stack & render command clipping
     notcurses/
       render.odin    — Rasterize clipped Render_Commands to ncplane
@@ -208,6 +209,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `/src/tui_layout/id.odin` — FNV-1a hash-based stable ID generation
 - `/src/tui_layout/builder.odin` — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
 - `/src/tui_layout/solver.odin` — 2-pass recursive layout solver with fill distribution
+- `/src/tui_layout/wrap.odin` — Text wrapping: `wrap_lines` (Word/Char), `wrap_input_lines`, `wrap_locate`; rows are byte ranges into the source
 - `/src/tui_layout/scissor.odin` — Scissor stack & render command clipping
 - `/src/tui_layout/notcurses/render.odin` — Rasterize clipped Render_Commands to ncplane
 - `/src/notcurses/bindings.odin` — Raw C FFI to libnotcurses

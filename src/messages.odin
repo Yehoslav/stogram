@@ -643,15 +643,14 @@ build_message :: proc(
 				}
 			}
 		} else {
-			size :=
-				msg.expanded ? tui.elastic() : tui.elastic_max(max_h = 4 if tui.was_clamped(&app.ui, content_id) else 5)
+			size := msg.expanded ? tui.elastic() : tui.elastic_max(max_h = 5, clamp_h = 4)
 			tui.text(&app.ui, "content", size, txt, content_fg, bg)
 		}
 		tui.text(&app.ui, "e", tui.fixed_w(1), edited_mark, edited_fg, bg)
 		tui.text(&app.ui, "s", tui.fixed_w(1), seen_mark, seen_fg, bg)
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 	}
-	if !msg.expanded && tui.was_clamped(&app.ui, content_id) {
+	if !is_graphic && !msg.expanded {
 		content_seed := fmt.tprintf("hellip_%d", midx)
 		more_fg := pick_row_fg(is_cursor_row, app.theme.text_dim, app.theme.cursor_fg)
 		if tui.begin_box(
@@ -659,7 +658,7 @@ build_message :: proc(
 			content_seed,
 			.Horizontal,
 			tui.fixed_h(1),
-			opts = {bg = bg},
+			opts = {bg = bg, show_if_clamped = content_id},
 		) {
 			tui.text(&app.ui, "l", tui.fixed_w(3), "~  ", row_lig_fg, bg)
 			tui.text(&app.ui, "s", tui.fill(), "...", more_fg, bg)

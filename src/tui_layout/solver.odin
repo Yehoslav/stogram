@@ -160,6 +160,9 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				   node.size.max_h > 0 &&
 				   node.resolved_h > node.size.max_h {
 					node.resolved_h = node.size.max_h
+					if node.size.clamp_h > 0 {
+						node.resolved_h = min(node.size.clamp_h, node.size.max_h)
+					}
 					node.clamped_h = true
 				}
 			case .Fit_Text:

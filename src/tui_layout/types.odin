@@ -71,11 +71,12 @@ VAlign :: enum {
 }
 
 Pane_Size :: struct {
-	kind:  Size_Kind,
-	w:     int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
-	h:     int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
-	max_w: int, // Elastic: cap on fill width (0 = uncapped)
-	max_h: int, // Elastic: cap on top-down height (0 = uncapped)
+	kind:    Size_Kind,
+	w:       int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
+	h:       int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
+	max_w:   int, // Elastic: cap on fill width (0 = uncapped)
+	max_h:   int, // Elastic: cap on height (0 = uncapped)
+	clamp_h: int, // Elastic: height taken once content exceeds max_h (0 = max_h)
 }
 
 fixed :: proc(n: int) -> Pane_Size {
@@ -110,8 +111,12 @@ elastic_w :: proc(w: int) -> Pane_Size {
 	return {kind = .Elastic, w = w}
 }
 
-elastic_max :: proc(max_w := 0, max_h := 0) -> Pane_Size {
-	return {kind = .Elastic, max_w = max_w, max_h = max_h}
+// elastic_max caps an Elastic node. Content taller than max_h is cut to
+// clamp_h rows (max_h when 0); pass a smaller clamp_h to leave room for a
+// "show more" row that Box_Options.show_if_clamped reveals, so a text of
+// exactly max_h rows is never cut just to make space for the hint.
+elastic_max :: proc(max_w := 0, max_h := 0, clamp_h := 0) -> Pane_Size {
+	return {kind = .Elastic, max_w = max_w, max_h = max_h, clamp_h = clamp_h}
 }
 
 Scroll_Align :: enum {

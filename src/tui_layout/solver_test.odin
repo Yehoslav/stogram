@@ -171,3 +171,38 @@ text_past_node_4096_is_drawn :: proc(t: ^testing.T) {
 	testing.expect_value(t, screen[0], "row 4996")
 	testing.expect_value(t, screen[3], "row 4999")
 }
+
+@(private = "file")
+numbered_lines :: proc(n: int) -> string {
+	parts := make([dynamic]string, 0, n, context.temp_allocator)
+	for i in 0 ..< n {
+		append(&parts, fmt.tprintf("line %d", i))
+	}
+	return strings.join(parts[:], "\n", context.temp_allocator)
+}
+
+@(test)
+clamp_h_cuts_only_text_taller_than_max_h :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	Case :: struct {
+		lines, want_h: int,
+		want_clamped:  bool,
+	}
+	cases := []Case{{3, 3, false}, {5, 5, false}, {6, 4, true}, {40, 4, true}}
+	for c in cases {
+		begin_frame(&ctx, {0, 0, 20, 10})
+		id: UI_ID
+		if begin_box(&ctx, "row", .Horizontal, content()) {
+			id = text(&ctx, "body", elastic_max(max_h = 5, clamp_h = 4), numbered_lines(c.lines))
+		}
+		end_frame(&ctx)
+		solve(&ctx)
+
+		n := node_of(&ctx, id)
+		testing.expect_value(t, n.calculated_rect.h, c.want_h)
+		testing.expect_value(t, n.clamped_h, c.want_clamped)
+	}
+}

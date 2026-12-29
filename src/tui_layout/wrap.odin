@@ -35,99 +35,148 @@ wrap_lines :: proc(
 	allocator := context.temp_allocator,
 ) -> [dynamic]Wrap_Line {
 	lines := make([dynamic]Wrap_Line, 0, 4, allocator)
-	if len(text) == 0 {
-		append(&lines, Wrap_Line{})
-		return lines
-	}
 	limit := max(max_w, 1)
 
-	gs, _, _, _ := utf8.decode_grapheme_clusters(text, true, context.temp_allocator)
-	n := len(gs)
+	pos := 0
+	for {
+		nl := strings.index_byte(text[pos:], '\n')
+		stop := len(text) if nl < 0 else pos + nl
+		next := len(text) if nl < 0 else stop + 1
+		end := stop
+		if end > pos && text[end - 1] == '\r' {end -= 1}
 
-	start_of :: proc(gs: []utf8.Grapheme, text: string, i: int) -> int {
-		return gs[i].byte_index if i < len(gs) else len(text)
-	}
-	is_newline :: proc(gs: []utf8.Grapheme, text: string, i: int) -> bool {
-		// "\r\n" is a single grapheme cluster, so test the cluster's last byte.
-		return text[start_of(gs, text, i + 1) - 1] == '\n'
-	}
-	is_space :: proc(gs: []utf8.Grapheme, text: string, i: int) -> bool {
-		b := text[gs[i].byte_index]
-		return b == ' ' || b == '\t'
-	}
-	cells :: proc(gs: []utf8.Grapheme, text: string, i: int) -> int {
-		// Tabs are drawn as a single space (see wrap_line_text).
-		return 1 if text[gs[i].byte_index] == '\t' else gs[i].width
-	}
+		wrap_paragraph(&lines, text, pos, end, limit, mode)
+		lines[len(lines) - 1].next = next
 
-	ended_on_newline := false
-	i := 0
-	for i < n {
-		row := i
-		w := 0
-		brk := -1 // start of the latest whitespace run that follows a word on this row
-		brk_w := 0
-		j := i
-		for j < n && !is_newline(gs[:], text, j) {
-			gw := cells(gs[:], text, j)
-			if w + gw > limit && j > row {break}
-			if mode == .Word &&
-			   j > row &&
-			   is_space(gs[:], text, j) &&
-			   !is_space(gs[:], text, j - 1) {
-				brk = j
-				brk_w = w
-			}
-			w += gw
-			j += 1
-		}
-
-		end_g := j
-		next_g := j
-		ended_on_newline = false
-		if j < n && !is_newline(gs[:], text, j) {
-			// Grapheme j does not fit: soft break.
-			if mode == .Word {
-				if is_space(gs[:], text, j) {
-					// The row is full and whitespace follows: drop the whole
-					// run, including the part of it that fitted.
-					if j > row && is_space(gs[:], text, j - 1) && brk >= 0 {
-						end_g = brk
-						w = brk_w
-					}
-				} else if brk >= 0 {
-					// Mid-word: go back to the whitespace before the word.
-					end_g = brk
-					w = brk_w
-				}
-				// else: one word wider than the row, split it at j.
-				next_g = end_g
-				for next_g < n && is_space(gs[:], text, next_g) {
-					next_g += 1
-				}
-			}
-		}
-		if next_g < n && is_newline(gs[:], text, next_g) {
-			next_g += 1
-			ended_on_newline = true
-		}
-
-		append(
-			&lines,
-			Wrap_Line {
-				start = start_of(gs[:], text, row),
-				end = start_of(gs[:], text, end_g),
-				next = start_of(gs[:], text, next_g),
-				width = w,
-			},
-		)
-		i = next_g
-	}
-
-	if ended_on_newline {
-		append(&lines, Wrap_Line{len(text), len(text), len(text), 0})
+		if nl < 0 {break}
+		pos = next
 	}
 	return lines
+}
+
+// wrap_paragraph appends the rows of text[start:end], which holds no newline.
+// It always appends at least one row; the caller sets the last row's `next`.
+@(private = "file")
+wrap_paragraph :: proc(
+	lines: ^[dynamic]Wrap_Line,
+	text: string,
+	start, end, limit: int,
+	mode: Wrap_Mode,
+) {
+	is_space :: proc(b: u8) -> bool {return b == ' ' || b == '\t'}
+
+	row := Wrap_Line {
+		start = start,
+		end   = start,
+	}
+	if mode == .Char {
+		row.start, row.width = split_chunk(lines, text, start, end, limit)
+		row.end = end
+		append(lines, row)
+		return
+	}
+
+	i := start
+	for i < end {
+		// One token: a whitespace run and the word after it.
+		ws := i
+		for i < end && is_space(text[i]) {i += 1}
+		word := i
+		for i < end && !is_space(text[i]) {i += 1}
+		ws_w := word - ws
+
+		if word == i {
+			// Whitespace that ends the paragraph: kept only if all of it fits.
+			if row.width + ws_w <= limit {
+				row.end = i
+				row.width += ws_w
+			}
+			break
+		}
+
+		word_w := text_cells(text[word:i])
+		if row.width + ws_w + word_w <= limit {
+			row.end = i
+			row.width += ws_w + word_w
+			continue
+		}
+
+		chunk := ws // an empty row takes its leading whitespace with the word
+		if row.end > row.start {
+			// Soft break: the row ends before the whitespace, which is dropped.
+			row.next = word
+			append(lines, row)
+			row = Wrap_Line {
+				start = word,
+				end   = word,
+			}
+			chunk = word
+			if word_w <= limit {
+				row.end = i
+				row.width = word_w
+				continue
+			}
+		}
+		// Wider than a whole row: split it, the tail stays on the open row.
+		row.start, row.width = split_chunk(lines, text, chunk, i, limit)
+		row.end = i
+	}
+	append(lines, row)
+}
+
+// split_chunk appends full rows cut from text[start:end] at grapheme
+// boundaries and returns the start and width of the tail that fits on a row.
+// A grapheme wider than the limit still gets a row, so it always progresses.
+@(private = "file")
+split_chunk :: proc(
+	lines: ^[dynamic]Wrap_Line,
+	text: string,
+	start, end, limit: int,
+) -> (
+	tail: int,
+	tail_w: int,
+) {
+	tail = start
+	if is_single_cell_ascii(text[start:end]) {
+		for end - tail > limit {
+			append(lines, Wrap_Line{tail, tail + limit, tail + limit, limit})
+			tail += limit
+		}
+		return tail, end - tail
+	}
+
+	gs, _, _, _ := utf8.decode_grapheme_clusters(text[start:end], true, context.temp_allocator)
+	for g in gs {
+		at := start + g.byte_index
+		gw := 1 if text[at] == '\t' else g.width
+		if tail_w + gw > limit && at > tail {
+			append(lines, Wrap_Line{tail, at, at, tail_w})
+			tail = at
+			tail_w = 0
+		}
+		tail_w += gw
+	}
+	return
+}
+
+// is_single_cell_ascii reports whether every byte is one terminal cell wide:
+// printable ASCII, or a tab (drawn as one space, see wrap_line_text).
+@(private = "file")
+is_single_cell_ascii :: proc(s: string) -> bool {
+	for i in 0 ..< len(s) {
+		b := s[i]
+		if (b < 0x20 && b != '\t') || b >= 0x7f {return false}
+	}
+	return true
+}
+
+// text_cells is the width of s in terminal cells. Most words are plain ASCII
+// and need no grapheme segmentation.
+@(private = "file")
+text_cells :: proc(s: string) -> int {
+	if is_single_cell_ascii(s) {return len(s)}
+	_, _, w := utf8.grapheme_count(s)
+	return w
 }
 
 // wrap_input_lines wraps editable text: Char mode, plus one empty row when the

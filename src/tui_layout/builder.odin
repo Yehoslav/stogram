@@ -17,8 +17,6 @@ destroy :: proc(ctx: ^Context) {
 	ctx.nodes = nil
 	delete(ctx.layout_cache)
 	ctx.layout_cache = nil
-	delete(ctx.clamped_cache)
-	ctx.clamped_cache = nil
 }
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
@@ -56,15 +54,6 @@ query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
 		return r, true
 	}
 	return {}, false
-}
-
-// was_clamped returns whether the node was height-clamped by max_h in the
-// previous frame. Returns false on the first frame or if the ID was never seen.
-was_clamped :: proc(ctx: ^Context, id: UI_ID) -> bool {
-	if c, ok := ctx.clamped_cache[id]; ok {
-		return c
-	}
-	return false
 }
 
 // Destroys and clears graphic planes produced by Render_Graphic commands in the

@@ -16,12 +16,10 @@ solve :: proc(ctx: ^Context) {
 
 update_layout_cache :: proc(ctx: ^Context) {
 	clear(&ctx.layout_cache)
-	clear(&ctx.clamped_cache)
 	for i in 0 ..< len(ctx.nodes) {
 		n := &ctx.nodes[i]
 		if n.id != 0 {
 			ctx.layout_cache[n.id] = n.calculated_rect
-			ctx.clamped_cache[n.id] = n.clamped_h
 		}
 	}
 }

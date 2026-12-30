@@ -132,8 +132,8 @@ Action :: enum {
 input_text_w :: proc(app: ^App, mode: Mode) -> int {
 	avail := app.cached_root_width
 	if mode != .AuthPrompt {
-		avail -= 25
-		if app.show_chat_info {avail -= 30}
+		avail -= chat_list_reserved_width(app)
+		avail -= chat_info_reserved_width(app)
 	}
 	return max(avail - INPUT_CHROME_WIDTH, 1)
 }

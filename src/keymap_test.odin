@@ -344,6 +344,21 @@ selection_and_mark_keys :: proc(t: ^testing.T) {
 }
 
 @(test)
+narrow_layout_reserves_pane_widths :: proc(t: ^testing.T) {
+	app: App
+	app.show_chat_info = true
+	app.cached_root_width = NARROW_LAYOUT_WIDTH - 1
+	testing.expect(t, is_narrow_layout(&app))
+	testing.expect_value(t, chat_list_reserved_width(&app), 0)
+	testing.expect_value(t, chat_info_reserved_width(&app), 0)
+
+	app.cached_root_width = NARROW_LAYOUT_WIDTH
+	testing.expect(t, !is_narrow_layout(&app))
+	testing.expect_value(t, chat_list_reserved_width(&app), CHAT_LIST_WIDTH)
+	testing.expect_value(t, chat_info_reserved_width(&app), CHAT_INFO_WIDTH)
+}
+
+@(test)
 input_draft_is_scoped_to_its_chat :: proc(t: ^testing.T) {
 	app: App
 	app.keybinds = default_keybinds()

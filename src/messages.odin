@@ -87,16 +87,17 @@ build_messages_and_input :: proc(app: ^App) {
 					app.theme.input_bg,
 				)
 			} else {
-				chat_w := 25
-				if chats_r, ok := tui.query_rect(
-					&app.ui,
-					tui.path_to_id(&app.ui, {"body", "chats"}),
-				); ok {
-					chat_w = chats_r.w
+				chat_w := chat_list_reserved_width(app)
+				if !is_narrow_layout(app) {
+					if chats_r, ok := tui.query_rect(
+						&app.ui,
+						tui.path_to_id(&app.ui, {"body", "chats"}),
+					); ok {
+						chat_w = chats_r.w
+					}
 				}
-				chat_info_w := 0
-				if app.show_chat_info {
-					chat_info_w = 30
+				chat_info_w := chat_info_reserved_width(app)
+				if !is_narrow_layout(app) && app.show_chat_info {
 					if ci_r, ok := tui.query_rect(
 						&app.ui,
 						tui.path_to_id(&app.ui, {"body", "chat_info"}),
@@ -162,12 +163,14 @@ build_messages_and_input :: proc(app: ^App) {
 								app.theme.input_bg,
 							)
 						} else if reply.msg_id != 0 {
-							chat_w := 25
-							if chats_r, ok := tui.query_rect(
-								&app.ui,
-								tui.path_to_id(&app.ui, {"body", "chats"}),
-							); ok {
-								chat_w = chats_r.w
+							chat_w := chat_list_reserved_width(app)
+							if !is_narrow_layout(app) {
+								if chats_r, ok := tui.query_rect(
+									&app.ui,
+									tui.path_to_id(&app.ui, {"body", "chats"}),
+								); ok {
+									chat_w = chats_r.w
+								}
 							}
 							avail_w := max(app.cached_root_width - chat_w, 40)
 							max_vis_w := max(avail_w - 8, 1)
@@ -313,16 +316,17 @@ build_messages_and_input :: proc(app: ^App) {
 				) {
 					input_text_id := tui.current_id(&app.ui)
 					// Compute scroll offset from estimated width
-					chat_w := 25
-					if chats_r, ok := tui.query_rect(
-						&app.ui,
-						tui.path_to_id(&app.ui, {"body", "chats"}),
-					); ok {
-						chat_w = chats_r.w
+					chat_w := chat_list_reserved_width(app)
+					if !is_narrow_layout(app) {
+						if chats_r, ok := tui.query_rect(
+							&app.ui,
+							tui.path_to_id(&app.ui, {"body", "chats"}),
+						); ok {
+							chat_w = chats_r.w
+						}
 					}
-					chat_info_w := 0
-					if app.show_chat_info {
-						chat_info_w = 30
+					chat_info_w := chat_info_reserved_width(app)
+					if !is_narrow_layout(app) && app.show_chat_info {
 						if ci_r, ok := tui.query_rect(
 							&app.ui,
 							tui.path_to_id(&app.ui, {"body", "chat_info"}),

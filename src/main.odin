@@ -577,9 +577,19 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 		if tui.begin_box(&app.ui, "body", .Horizontal, tui.fill()) {
 			// Body occupies everything between the 1-row header and the
 			// reserved 1-row bottom status footer.
-			chat_list_content(app, rows - 2)
-			build_messages_and_input(app)
-			if app.show_chat_info do build_chat_info(app)
+			if is_narrow_layout(app) {
+				// Narrow terminals show one pane at a time.
+				if app.focus == .Messages && app.active_idx >= 0 {
+					build_messages_and_input(app)
+				} else {
+					app.msg_content_id = 0
+					chat_list_content(app, rows - 2)
+				}
+			} else {
+				chat_list_content(app, rows - 2)
+				build_messages_and_input(app)
+				if app.show_chat_info do build_chat_info(app)
+			}
 		}
 		// Reserve the bottom status row every frame so showing/clearing the
 		// hint never changes the message viewport height. Its text is emitted

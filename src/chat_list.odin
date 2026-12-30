@@ -75,12 +75,18 @@ preview_chat :: proc(app: ^App, idx: int) {
 // (single-pass, no begin_scroll re-entry).
 chat_list_content :: proc(app: ^App, chats_h: int) {
 	border_col := app.focus == .Messages ? app.theme.border_focused : app.theme.border
+	narrow := is_narrow_layout(app)
+	pane_size := narrow ? tui.fill() : tui.fixed_w(CHAT_LIST_WIDTH)
 	if tui.begin_box(
 		&app.ui,
 		"chats",
 		.Vertical,
-		tui.fixed_w(25),
-		opts = {scroll = {vertical = true}, border_right = true, border_right_fg = border_col},
+		pane_size,
+		opts = {
+			scroll = {vertical = true},
+			border_right = !narrow,
+			border_right_fg = border_col,
+		},
 	) {
 		id := tui.path_to_id(&app.ui, {"body", "chats"})
 
@@ -106,7 +112,7 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 		tui.set_scroll(&app.ui, id, app.chat_scroll)
 
 		now := time.to_unix_seconds(time.now())
-		max_w := 25 - 5
+		max_w := narrow ? max(app.cached_root_width - 4, 1) : CHAT_LIST_WIDTH - 5
 		for i in 0 ..< count {
 			ti := chats[i].title
 			ti = grapheme_truncate(ti, max_w)

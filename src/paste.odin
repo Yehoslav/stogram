@@ -34,8 +34,8 @@ insert_pasted_text :: proc(app: ^App, text: string) {
 		&app.input_box,
 		max(
 			app.cached_root_width -
-				25 -
-				(app.show_chat_info ? 30 : 0) -
+				chat_list_reserved_width(app) -
+				chat_info_reserved_width(app) -
 				INPUT_CHROME_WIDTH,
 			1,
 		),

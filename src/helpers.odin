@@ -42,6 +42,22 @@ log_dir :: proc() -> string {
 	return dir
 }
 
+NARROW_LAYOUT_WIDTH :: 80
+CHAT_LIST_WIDTH :: 25
+CHAT_INFO_WIDTH :: 30
+
+is_narrow_layout :: proc(app: ^App) -> bool {
+	return app.cached_root_width > 0 && app.cached_root_width < NARROW_LAYOUT_WIDTH
+}
+
+chat_list_reserved_width :: proc(app: ^App) -> int {
+	return is_narrow_layout(app) ? 0 : CHAT_LIST_WIDTH
+}
+
+chat_info_reserved_width :: proc(app: ^App) -> int {
+	return !is_narrow_layout(app) && app.show_chat_info ? CHAT_INFO_WIDTH : 0
+}
+
 string_visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)
 	return w

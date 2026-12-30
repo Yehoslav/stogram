@@ -111,6 +111,7 @@ Action :: enum {
 
 	// input box / auth text entry
 	InputSubmit,
+	InputNewline,
 	InputCancel,
 	InputEditExternal,
 	InputBackspace,
@@ -951,6 +952,11 @@ dispatch_action :: proc(
 
 	case .InputSubmit:
 		input_submit(app, mode)
+
+	case .InputNewline:
+		if mode != .Insert {return}
+		input_box_add_rune(&app.input_box, '\n')
+		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
 
 	case .InputCancel:
 		if mode == .AuthPrompt {return}

@@ -427,3 +427,38 @@ quit_wait_controls_and_blockers :: proc(t: ^testing.T) {
 	append(&app.subprocesses, Proc_Entry{label = "mpv"})
 	testing.expect(t, !quit_can_exit(&app), "tracked subprocess blocks quit")
 }
+
+@(test)
+shift_enter_inserts_newline_in_input_box :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	insert := keymap_for(&kbs, .Insert, .Messages)
+	for key in ([]rune{nc.NCKEY_ENTER, 13, 10}) {
+		action, kind := match_chord(insert, []KeyStroke{{key = u32(key), mods = M_SHIFT}})
+		testing.expect_value(t, kind, Match_Kind.Exact)
+		testing.expect_value(t, action, Action.InputNewline)
+	}
+	action, kind := match_chord(insert, []KeyStroke{{key = u32(nc.NCKEY_ENTER)}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.InputSubmit)
+
+	app: App
+	app.keybinds = kbs
+	app.busy.paused = true
+	app.focus = .Messages
+	app.active_idx = 0
+	app.active_chat = 100
+	app.cached_root_width = 120
+	app.cached_root_height = 40
+	app.input_box.is_typing = true
+	app.input_box.chat_id = 100
+	defer delete(app.input_box.text)
+
+	input_box_add_text(&app.input_box, "hello")
+	handle_key(&app, nc.NcInput{id = 13, modifiers = {.SHIFT}})
+	handle_key(&app, nc.NcInput{id = nc.NCKEY_ENTER, modifiers = {.SHIFT}})
+	handle_key(&app, nc.NcInput{id = 'w'})
+
+	text := input_box_text(&app.input_box, context.temp_allocator)
+	testing.expect_value(t, text, "hello\n\nw")
+	testing.expect_value(t, app.input_box.cursor_pos, len(app.input_box.text))
+}

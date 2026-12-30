@@ -47,3 +47,22 @@ effect_runes_fallback_id :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 1)
 	testing.expect_value(t, out[0], 'ę')
 }
+
+@(test)
+canonicalize_shift_enter_variants :: proc(t: ^testing.T) {
+	// Kitty keyboard protocol reports Shift+Enter as CSI 13;2u (or the
+	// functional keypad code 57414;2u), which notcurses normalizes to
+	// NCKEY_ENTER with the SHIFT modifier.
+	for key in ([]rune{nc.NCKEY_ENTER, 13, 10}) {
+		ni := nc.NcInput{id = key, modifiers = {.SHIFT}}
+		stroke := canonicalize_key(ni)
+		testing.expect_value(t, stroke.key, u32(key))
+		testing.expect_value(t, stroke.mods, M_SHIFT)
+	}
+
+	// modifyOtherKeys (legacy terminals) sets the deprecated shift bool.
+	ni := nc.NcInput{id = 13, shift = true}
+	stroke := canonicalize_key(ni)
+	testing.expect_value(t, stroke.key, u32(13))
+	testing.expect_value(t, stroke.mods, M_SHIFT)
+}

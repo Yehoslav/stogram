@@ -75,6 +75,7 @@ Available in the chat list, messages, procs/topics/busy panels:
 | Key | Action |
 | --- | --- |
 | `Enter` | Send message / submit |
+| `Shift+Enter` | Insert a newline |
 | `Esc` | Cancel input |
 | `Alt+e` | Edit current input buffer in external editor |
 | `Alt+h` | Open keybind help |

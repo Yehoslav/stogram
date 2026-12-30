@@ -88,6 +88,7 @@ action_description :: proc(a: Action) -> string {
 	case .SaveAsHome: return "cursor to start"
 	case .SaveAsEnd: return "cursor to end"
 	case .InputSubmit: return "send/submit"
+	case .InputNewline: return "insert newline"
 	case .InputCancel: return "cancel input"
 	case .InputEditExternal: return "edit current input in external editor"
 	case .InputBackspace: return "backspace"

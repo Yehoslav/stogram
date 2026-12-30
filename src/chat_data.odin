@@ -858,11 +858,20 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		count(&ci.messages),
 	)
 
-	// Parse TDLib JSON into MessageInfo values.
+	// Parse TDLib JSON into MessageInfo values. History fill requests
+	// (.Older/.Newer) can echo messages already in the window; skip those
+	// before parsing so they don't allocate/lose strings and so an all-known
+	// response is correctly treated as reaching the boundary.
+	skip_existing := request.mode == .Older || request.mode == .Newer
 	new_msgs := make([dynamic]MessageInfo, context.temp_allocator)
 	for msg_val in msgs_arr {
 		msg_obj, obj_ok := msg_val.(json.Object)
 		if !obj_ok do continue
+		if skip_existing {
+			if id, id_ok := tdlib.get_int(msg_obj, "id"); id_ok && has_msg(&ci.messages, id) {
+				continue
+			}
+		}
 		msg, msg_ok := parse_message_info(app, msg_obj)
 		if msg_ok {
 			append(&new_msgs, msg)
@@ -923,6 +932,21 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 		if request.target_id != 0 {
 			ci.msg_cursor_id = request.target_id
 			ci.recentre = true
+		}
+		if len(new_msgs) > 0 {
+			// TDLib may return a shorter page than requested, especially on the
+			// first load of a chat. Fill the older side just like .Initial does
+			// so revisiting a chat doesn't leave only the remembered message.
+			if len(new_msgs) < 50 && !history_request_pending(app, ci.id, .Older) {
+				oldest := back(&ci.messages)^
+				send_history_request(app, ci.id, 50, oldest.id, 0, .Older)
+			}
+			// Probe for newer messages right away: if there are none, the .Newer
+			// response marks bot_loaded and removes the stale footer hint even
+			// when the jump actually landed on the chat's newest message.
+			if !history_request_pending(app, ci.id, .Newer) {
+				send_history_request(app, ci.id, 31, front(&ci.messages).id, -30, .Newer)
+			}
 		}
 	}
 

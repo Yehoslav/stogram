@@ -77,8 +77,11 @@ msg_content_has_hidden_newer :: proc(app: ^App, ci: ^ChatInfo) -> bool {
 	}
 	newest_seed := fmt.tprintf("box_%d", front(&ci.messages).id)
 	R := tui.get_node_rect(&app.ui, tui.child_id(app.msg_content_id, newest_seed))
+	// While a .Newer probe is in flight we don't yet know if newer messages
+	// exist, so don't claim they're available until it resolves.
+	missing_newer := !ci.bot_loaded && !history_request_pending(app, ci.id, .Newer)
 	if R.h <= 0 {
-		return !ci.bot_loaded
+		return missing_newer
 	}
-	return R.y + R.h > C.y + C.h || !ci.bot_loaded
+	return R.y + R.h > C.y + C.h || missing_newer
 }

@@ -5,7 +5,7 @@ import "core:unicode/utf8"
 
 Wrap_Mode :: enum {
 	Word, // break at whitespace; a word wider than the row is split
-	Char, // fill every row grapheme by grapheme (text editors)
+	Edit, // break after whitespace and keep it on the row (text editors)
 }
 
 // Wrap_Line is one visual row of wrapped text, as byte offsets into the source
@@ -26,6 +26,10 @@ Wrap_Line :: struct {
 // row and is split at grapheme boundaries, so no text is ever lost. Leading
 // whitespace of a paragraph is kept. Widths are terminal cells, so wide
 // graphemes (CJK, emoji) count as two.
+//
+// Edit mode also keeps words whole but drops nothing: a space stays on the row
+// of the word before it, and a word moves down together with that space if both
+// do not fit. Every character has a cell, so a cursor can be drawn on it.
 //
 // The result always has at least one row.
 wrap_lines :: proc(
@@ -69,14 +73,34 @@ wrap_paragraph :: proc(
 		start = start,
 		end   = start,
 	}
-	if mode == .Char {
-		row.start, row.width = split_chunk(lines, text, start, end, limit)
-		row.end = end
+	i := start
+	if mode == .Edit {
+		for i < end {
+			// One token: a word and the whitespace character after it.
+			tok := i
+			for i < end && !is_space(text[i]) {i += 1}
+			tok_w := text_cells(text[tok:i])
+			if i < end {
+				i += 1
+				tok_w += 1
+			}
+
+			if row.width + tok_w > limit {
+				if row.end > row.start {
+					row.next = tok
+					append(lines, row)
+				}
+				// Splits only a token wider than a whole row.
+				row.start, row.width = split_chunk(lines, text, tok, i, limit)
+			} else {
+				row.width += tok_w
+			}
+			row.end = i
+		}
 		append(lines, row)
 		return
 	}
 
-	i := start
 	for i < end {
 		// One token: a whitespace run and the word after it.
 		ws := i
@@ -179,14 +203,14 @@ text_cells :: proc(s: string) -> int {
 	return w
 }
 
-// wrap_input_lines wraps editable text: Char mode, plus one empty row when the
+// wrap_input_lines wraps editable text: Edit mode, plus one empty row when the
 // last row is full so a cursor at the end of the text always has a cell.
 wrap_input_lines :: proc(
 	text: string,
 	max_w: int,
 	allocator := context.temp_allocator,
 ) -> [dynamic]Wrap_Line {
-	lines := wrap_lines(text, max_w, .Char, allocator)
+	lines := wrap_lines(text, max_w, .Edit, allocator)
 	last := lines[len(lines) - 1]
 	if last.width >= max(max_w, 1) && last.start < len(text) {
 		append(&lines, Wrap_Line{len(text), len(text), len(text), 0})

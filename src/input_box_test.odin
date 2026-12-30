@@ -276,6 +276,32 @@ display_cursor_roundtrip_wrapped :: proc(t: ^testing.T) {
 	}
 }
 
+// Every cursor position has a cell of its own, also around soft breaks.
+@(test)
+display_cursor_roundtrip_word_wrapped :: proc(t: ^testing.T) {
+	text := str_runes("te anunț  mai tîrziu 😎 abcdefghijk")
+	for w in 2 ..= 12 {
+		for i in 0 ..= len(text) {
+			line, col := input_cursor_to_display(text, i, w)
+			testing.expect(t, col < w, fmt.tprintf("w=%d pos %d: col %d off the row", w, i, col))
+			cursor := input_display_to_cursor(text, line, col, w)
+			testing.expect(
+				t,
+				cursor == i,
+				fmt.tprintf("w=%d pos %d → (%d,%d) → %d", w, i, line, col, cursor),
+			)
+		}
+	}
+}
+
+@(test)
+display_cursor_up_to_shorter_row :: proc(t: ^testing.T) {
+	text := str_runes("ab longword")
+	// max_w=8 → rows: "ab ", "longword"
+	cursor := input_display_to_cursor(text, 0, 6, 8)
+	testing.expect_value(t, cursor, 2)
+}
+
 @(test)
 display_cursor_clamped :: proc(t: ^testing.T) {
 	text := str_runes("ab")

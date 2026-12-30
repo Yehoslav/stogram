@@ -13,9 +13,10 @@ InputLine :: struct {
 }
 
 ReplyTarget :: struct {
-	msg_id:  i64,
-	sender:  string,
-	snippet: string,
+	msg_id:    i64,
+	sender:    string,
+	snippet:   string, // first line shown in the compact input-box bar
+	full_text: string, // full target message, used by the external editor quote
 }
 
 InputBox :: struct {
@@ -55,6 +56,7 @@ input_box_clear_reply_target :: proc(box: ^InputBox) {
 	if box.reply_target_owned {
 		delete(box.reply_target.sender)
 		delete(box.reply_target.snippet)
+		delete(box.reply_target.full_text)
 	}
 	box.reply_target = {}
 	box.reply_target_owned = false

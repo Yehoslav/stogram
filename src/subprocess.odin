@@ -51,6 +51,7 @@ cleanup_editor :: proc(app: ^App) {
 	app.editor.editing_msg_id = 0
 	delete(app.editor.reply_target.sender)
 	delete(app.editor.reply_target.snippet)
+	delete(app.editor.reply_target.full_text)
 	app.editor.reply_target = {}
 }
 
@@ -70,6 +71,129 @@ apply_editor_result :: proc(
 	input_box_add_text(&app.input_box, content)
 	app.input_box.is_typing = true
 	app.input_box.chat_id = app.active_chat
+}
+
+// Lines starting with EDITOR_QUOTE_PREFIX are quoted reply context appended
+// to the editor file like an email reply. They are stripped when the editor
+// closes; only the user's draft above them is sent/restored.
+EDITOR_QUOTE_PREFIX :: "#>"
+
+@(private)
+editor_write_quote_line :: proc(b: ^strings.Builder, line: string) {
+	strings.write_string(b, EDITOR_QUOTE_PREFIX)
+	strings.write_byte(b, ' ')
+	strings.write_string(b, line)
+	strings.write_byte(b, '\n')
+}
+
+// editor_compose_file builds the initial temp-file contents: the draft, then
+// (for replies) a quoted block at the bottom with every line prefixed by `#>`.
+editor_compose_file :: proc(
+	text: string,
+	reply: ReplyTarget,
+	allocator := context.temp_allocator,
+) -> string {
+	if reply.msg_id == 0 {
+		return text
+	}
+	quote_text := reply.full_text if reply.full_text != "" else reply.snippet
+	sb := strings.builder_make_len_cap(0, len(text) + len(quote_text) + 128, allocator)
+	if len(text) > 0 {
+		strings.write_string(&sb, text)
+		if text[len(text) - 1] != '\n' {
+			strings.write_byte(&sb, '\n')
+		}
+		strings.write_byte(&sb, '\n')
+	} else {
+		// Leave a blank draft line above the quote for an empty reply.
+		strings.write_byte(&sb, '\n')
+	}
+	sender := reply.sender if reply.sender != "" else "Unknown"
+	{
+		line := fmt.tprintf("Reply to %s:", sender)
+		// Avoid nesting temp allocations in a way that leaks when a caller
+		// supplies a non-temp allocator; this line is short and transient.
+		editor_write_quote_line(&sb, line)
+	}
+	if len(quote_text) == 0 {
+		editor_write_quote_line(&sb, "")
+	} else {
+		rest := quote_text
+		for {
+			nl := strings.index_byte(rest, '\n')
+			line := rest if nl < 0 else rest[:nl]
+			editor_write_quote_line(&sb, line)
+			if nl < 0 do break
+			rest = rest[nl + 1:]
+			if len(rest) == 0 do break
+		}
+	}
+	return strings.to_string(sb)
+}
+
+// editor_strip_quotes removes quoted reply lines from editor output.
+editor_strip_quotes :: proc(raw: string, allocator := context.temp_allocator) -> string {
+	sb := strings.builder_make_len_cap(0, len(raw), allocator)
+	rest := raw
+	for {
+		nl := strings.index_byte(rest, '\n')
+		line := rest if nl < 0 else rest[:nl]
+		if !strings.has_prefix(line, EDITOR_QUOTE_PREFIX) {
+			strings.write_string(&sb, line)
+			if nl >= 0 {
+				strings.write_byte(&sb, '\n')
+			}
+		}
+		if nl < 0 do break
+		rest = rest[nl + 1:]
+	}
+	return strings.to_string(sb)
+}
+
+@(private)
+deliver_editor_result :: proc(
+	app: ^App,
+	content: string,
+	chat_name: string,
+	unchanged: bool,
+	same_chat: bool,
+) {
+	reply := app.editor.reply_target
+	app.editor.reply_target = {}
+	if reply.msg_id == 0 {
+		delete(reply.sender)
+		delete(reply.snippet)
+		delete(reply.full_text)
+		reply = {}
+	}
+	if same_chat {
+		apply_editor_result(
+			app,
+			content,
+			app.editor.editing_msg_id,
+			reply,
+			reply.msg_id != 0,
+		)
+		if unchanged {
+			push_notification(
+				app,
+				fmt.tprintf("Editor didn't modify the file for %s", chat_name),
+			)
+		} else {
+			push_notification(
+				app,
+				fmt.tprintf("Editor done for %s — Enter to send, Esc to cancel", chat_name),
+			)
+		}
+	} else {
+		close_modal(app)
+		app.modal.active = true
+		app.modal.type = .EditorReturn
+		app.modal.chat_id = app.editor.chat_id
+		app.modal.editor_text = strings.clone(content)
+		app.modal.editor_editing_msg_id = app.editor.editing_msg_id
+		app.modal.editor_reply = reply
+	}
 }
 
 handle_editor_done :: proc(app: ^App) {
@@ -96,44 +220,19 @@ handle_editor_done :: proc(app: ^App) {
 		}
 	}
 	same_chat := app.active_chat == app.editor.chat_id
-	if r_err == nil && len(data) > 0 {
-		content := strings.trim_space(string(data))
-		if len(content) > 0 {
-			if content == app.editor.initial_text {
-				push_notification(
-					app,
-					fmt.tprintf("Editor didn't modify the file for %s", chat_name),
-				)
-				return
-			}
-			reply := app.editor.reply_target
-			app.editor.reply_target = {}
-			if reply.msg_id == 0 {
-				delete(reply.sender)
-				delete(reply.snippet)
-				reply = {}
-			}
-			if same_chat {
-				apply_editor_result(
-					app,
-					content,
-					app.editor.editing_msg_id,
-					reply,
-					reply.msg_id != 0,
-				)
-				push_notification(
-					app,
-					fmt.tprintf("Editor done for %s — Enter to send, Esc to cancel", chat_name),
-				)
-			} else {
-				close_modal(app)
-				app.modal.active = true
-				app.modal.type = .EditorReturn
-				app.modal.chat_id = app.editor.chat_id
-				app.modal.editor_text = strings.clone(content)
-				app.modal.editor_editing_msg_id = app.editor.editing_msg_id
-				app.modal.editor_reply = reply
-			}
+	if r_err == nil {
+		raw := string(data)
+		if app.editor.reply_target.msg_id != 0 {
+			raw = editor_strip_quotes(raw)
+		}
+		content := strings.trim_space(raw)
+		unchanged := content == strings.trim_space(app.editor.initial_text)
+		if unchanged {
+			// Restore the exact original draft (including whitespace / empty
+			// drafts with reply context) instead of dropping the input box.
+			deliver_editor_result(app, app.editor.initial_text, chat_name, true, same_chat)
+		} else if len(content) > 0 {
+			deliver_editor_result(app, content, chat_name, false, same_chat)
 		} else {
 			push_notification(app, fmt.aprintf("Editor returned empty message for %s", chat_name))
 		}
@@ -244,6 +343,7 @@ launch_editor :: proc(app: ^App) {
 	app.editor.path = fmt.aprintf("/tmp/stogram_edit_%d.txt", pid)
 	text := input_box_text(&app.input_box)
 	defer delete(text)
+	file_text := editor_compose_file(text, app.input_box.reply_target)
 	// Always create the temp file, even for an empty draft: editors may not
 	// create it on save/quit, and handle_editor_done reads it back.
 	f, ferr := os.open(
@@ -252,8 +352,8 @@ launch_editor :: proc(app: ^App) {
 		os.Permissions_Default_File,
 	)
 	if ferr == nil {
-		if len(text) > 0 {
-			_, _ = os.write(f, transmute([]byte)text)
+		if len(file_text) > 0 {
+			_, _ = os.write(f, transmute([]byte)file_text)
 		}
 		_ = os.close(f)
 	}
@@ -272,9 +372,10 @@ launch_editor :: proc(app: ^App) {
 	app.editor.editing_msg_id = app.input_box.editing_msg_id
 	if app.input_box.reply_target.msg_id != 0 {
 		app.editor.reply_target = {
-			msg_id  = app.input_box.reply_target.msg_id,
-			sender  = strings.clone(app.input_box.reply_target.sender),
-			snippet = strings.clone(app.input_box.reply_target.snippet),
+			msg_id    = app.input_box.reply_target.msg_id,
+			sender    = strings.clone(app.input_box.reply_target.sender),
+			snippet   = strings.clone(app.input_box.reply_target.snippet),
+			full_text = strings.clone(app.input_box.reply_target.full_text),
 		}
 	} else {
 		app.editor.reply_target = {}

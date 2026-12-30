@@ -289,6 +289,7 @@ reply_target_setup :: proc(app: ^App) -> bool {
 		app.input_box.reply_target.msg_id = msg.id
 		app.input_box.reply_target.sender = get_sender_name(app, msg)
 		app.input_box.reply_target.snippet = msg.content
+		app.input_box.reply_target.full_text = msg.content
 		if nl := strings.index_byte(app.input_box.reply_target.snippet, '\n'); nl >= 0 {
 			app.input_box.reply_target.snippet = app.input_box.reply_target.snippet[:nl]
 		}

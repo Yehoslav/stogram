@@ -175,6 +175,7 @@ clean_app :: proc(app: ^App) {
 	delete(app.modal.editor_text)
 	delete(app.modal.editor_reply.sender)
 	delete(app.modal.editor_reply.snippet)
+	delete(app.modal.editor_reply.full_text)
 	busy_destroy(app)
 }
 

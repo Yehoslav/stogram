@@ -37,6 +37,7 @@ close_modal :: proc(app: ^App) {
 	app.modal.editor_text = ""
 	delete(app.modal.editor_reply.sender)
 	delete(app.modal.editor_reply.snippet)
+	delete(app.modal.editor_reply.full_text)
 	app.modal.editor_reply = {}
 	app.modal.editor_editing_msg_id = 0
 }

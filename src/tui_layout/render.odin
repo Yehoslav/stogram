@@ -19,36 +19,59 @@ render_commands :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses) {
 	if split < 0 || split > _ctx_command_count {
 		split = _ctx_command_count
 	}
-	for i in 0 ..< split {
-		render_command(ctx, pl, ncs, _ctx_commands[i])
-	}
-	if split >= _ctx_command_count {
-		return
+
+	// Cached graphic planes start unused; render_graphic marks the ones this
+	// frame still references. Unreferenced entries are destroyed at the end.
+	for i in 0 ..< _ctx_graphic_plane_count {
+		_ctx_graphic_planes[i].used = false
 	}
 
-	rows, cols := nc.dim_yx(pl)
 	if _ctx_overlay_plane != nil {
 		nc.plane_destroy(_ctx_overlay_plane)
 		_ctx_overlay_plane = nil
 	}
-	overlay := nc.plane_create(
-		pl,
-		&nc.NcplaneOptions {
-			y = 0,
-			x = 0,
-			rows = c.uint(rows),
-			cols = c.uint(cols),
-		},
-	)
-	target := overlay if overlay != nil else pl
-	if overlay != nil {
-		nc.set_base_transparent(overlay)
+
+	for i in 0 ..< split {
+		render_command(ctx, pl, ncs, _ctx_commands[i])
 	}
-	for i in split ..< _ctx_command_count {
-		render_command(ctx, target, ncs, _ctx_commands[i])
+
+	if split < _ctx_command_count {
+		rows, cols := nc.dim_yx(pl)
+		overlay := nc.plane_create(
+			pl,
+			&nc.NcplaneOptions {
+				y = 0,
+				x = 0,
+				rows = c.uint(rows),
+				cols = c.uint(cols),
+			},
+		)
+		target := overlay if overlay != nil else pl
+		if overlay != nil {
+			nc.set_base_transparent(overlay)
+		}
+		for i in split ..< _ctx_command_count {
+			render_command(ctx, target, ncs, _ctx_commands[i])
+		}
+		if overlay != nil {
+			_ctx_overlay_plane = overlay
+		}
 	}
-	if overlay != nil {
-		_ctx_overlay_plane = overlay
+
+	// Prune graphic planes that were not referenced this frame.
+	i := 0
+	for i < _ctx_graphic_plane_count {
+		if _ctx_graphic_planes[i].used {
+			i += 1
+			continue
+		}
+		free_graphic_entry(&_ctx_graphic_planes[i])
+		last := _ctx_graphic_plane_count - 1
+		if i != last {
+			_ctx_graphic_planes[i] = _ctx_graphic_planes[last]
+		}
+		_ctx_graphic_planes[last] = {}
+		_ctx_graphic_plane_count -= 1
 	}
 }
 
@@ -199,6 +222,17 @@ render_border :: proc(pl: ^nc.Plane, c: Render_Command) {
 }
 
 @(private)
+remove_graphic_slot :: proc(index: int) {
+	free_graphic_entry(&_ctx_graphic_planes[index])
+	last := _ctx_graphic_plane_count - 1
+	if index != last {
+		_ctx_graphic_planes[index] = _ctx_graphic_planes[last]
+	}
+	_ctx_graphic_planes[last] = {}
+	_ctx_graphic_plane_count -= 1
+}
+
+@(private)
 render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Render_Command) {
 	if cmd.rect.w <= 0 || cmd.rect.h <= 0 {return}
 	if cmd.rect.x < 0 || cmd.rect.y < 0 {return}
@@ -211,6 +245,41 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 	}
 	if vis.w <= 0 || vis.h <= 0 {return}
 	if vis.x < 0 || vis.y < 0 {return}
+
+	full := vis == cmd.rect
+
+	// Reuse an existing plane/sprixel when the graphic is unchanged, or move it
+	// when the same fully-visible image just shifted (e.g. scrolling). Keeping
+	// the sprixel quiescent avoids destroy/blit churn and stale sixel pixels.
+	for i in 0 ..< _ctx_graphic_plane_count {
+		e := &_ctx_graphic_planes[i]
+		if e.used || e.plane == nil {continue}
+		if e.path != path {continue}
+		if e.rect == cmd.rect && e.vis == vis {
+			e.used = true
+			return
+		}
+		if full && e.rect == e.vis && e.rect.w == cmd.rect.w && e.rect.h == cmd.rect.h {
+			if e.vis.x != vis.x || e.vis.y != vis.y {
+				_ = nc.plane_move_yx(e.plane, vis.y, vis.x)
+			}
+			e.rect = vis
+			e.vis = vis
+			e.used = true
+			return
+		}
+	}
+
+	// A stale plane for the same path is replaced below; free it now so both
+	// the old and new sprixel never overlap in the same render.
+	i := 0
+	for i < _ctx_graphic_plane_count {
+		if !_ctx_graphic_planes[i].used && _ctx_graphic_planes[i].path == path {
+			remove_graphic_slot(i)
+			continue
+		}
+		i += 1
+	}
 
 	v, v_ok := nc.visual_from_file(path)
 	if !v_ok {return}
@@ -296,9 +365,26 @@ render_graphic :: proc(ctx: ^Context, pl: ^nc.Plane, ncs: ^nc.Notcurses, cmd: Re
 				}
 			}
 		}
-		if _ctx_graphic_plane_count < MAX_GRAPHIC_PLANES {
-			_ctx_graphic_planes[_ctx_graphic_plane_count] = child
+		slot := -1
+		for i in 0 ..< _ctx_graphic_plane_count {
+			if !_ctx_graphic_planes[i].used {
+				free_graphic_entry(&_ctx_graphic_planes[i])
+				slot = i
+				break
+			}
+		}
+		if slot < 0 && _ctx_graphic_plane_count < MAX_GRAPHIC_PLANES {
+			slot = _ctx_graphic_plane_count
 			_ctx_graphic_plane_count += 1
+		}
+		if slot >= 0 {
+			_ctx_graphic_planes[slot] = Graphic_Cache_Entry {
+				plane = child,
+				path  = strings.clone(path),
+				rect  = cmd.rect,
+				vis   = vis,
+				used  = true,
+			}
 		} else {
 			// Keep the plane count bounded: destroy any untracked plane
 			// instead of leaking it until process exit.

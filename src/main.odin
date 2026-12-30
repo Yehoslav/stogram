@@ -32,6 +32,7 @@ PasteTimeout :: struct {}
 Msg :: union {
 	TDLibEvent,
 	KeyPress,
+	ResizeEvent,
 	EditorPoll,
 	AttachPoll,
 	PasteMsg,
@@ -205,6 +206,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer nc.destroy(ncs)
+	unblock_resize_signal()
 	// notcurses enables the kitty keyboard protocol (including "report
 	// associated text"). Some terminals then report composed/IME text as a
 	// pure `CSI 0;;<codepoint>u` text event with an empty modifier field,
@@ -295,6 +297,7 @@ app_loop :: proc(app: ^App) {
 		prep_ms := diag_ms_between(prep_start, time.tick_now())
 
 		had_work := len(msgs) > 0 || len(app.notifications) > 0
+		had_resize := false
 
 		sample: Iter_Sample
 		sample.prepare_ms = prep_ms
@@ -324,6 +327,10 @@ app_loop :: proc(app: ^App) {
 					op_name = diag_td_event_name(m.obj)
 				case KeyPress:
 					sample.key_events += 1
+				case ResizeEvent:
+					had_resize = true
+					sample.other_events += 1
+					op_name = "resize"
 				case EditorPoll:
 					sample.other_events += 1
 					op_name = "poll editor"
@@ -354,6 +361,17 @@ app_loop :: proc(app: ^App) {
 		draw_timings: Draw_Timings
 		present_ms: f64
 		if had_work || app.busy.open {
+			if had_resize {
+				// Refresh BEFORE drawing the new frame: notcurses_resize() inside
+				// refresh() updates stdplane geometry, then the screen is cleared
+				// and the previous text frame is repainted. The normal render
+				// below then writes only the changed cells and emits fresh
+				// sprixels. Graphic planes are dropped first because a terminal
+				// clear can erase sixel pixels; they must be re-blitted from the
+				// new frame (notcurses_refresh itself does not re-emit sprixels).
+				tui.destroy_graphic_planes(&app.ui)
+				nc.refresh(app.ncs)
+			}
 			draw_timings = draw(app)
 
 			diag_set_phase(app, .Present)
@@ -410,9 +428,6 @@ collapse_paste :: proc(app: ^App, msgs: ^[dynamic]Msg) {
 	defer delete(key_idx)
 	for msg, i in msgs {
 		if kp, ok := msg.(KeyPress); ok {
-			if kp.id == nc.NCKEY_RESIZE {
-				_ = kp.id
-			}
 			append(&key_buf, kp.id)
 			append(&key_idx, i)
 		}
@@ -495,7 +510,6 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	nc.erase(app.pl)
 	rows, cols := nc.dim_yx(app.pl)
 	screen := tui.Rect{0, 0, cols, rows}
-	tui.destroy_graphic_planes(&app.ui)
 	tui.begin_frame(&app.ui, screen)
 	app.cached_root_width = cols
 	app.cached_root_height = rows

@@ -11,7 +11,11 @@ Result :: enum c.int {
 }
 
 init :: proc() -> (^Notcurses, bool) {
-	nc := _init(nil, nil)
+	// We handle SIGWINCH ourselves via a self-pipe (see event_loop.odin);
+	// notcurses' own handler can lose resize events when the process-directed
+	// signal lands on a thread other than its input thread.
+	opts := Notcurses_Options{flags = NCOPTION_NO_WINCH_SIGHANDLER}
+	nc := _init(&opts, nil)
 	return nc, nc != nil
 }
 
@@ -149,6 +153,10 @@ plane_destroy :: proc(p: ^Plane) {
 
 plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane {
 	return _plane_create(parent, opts)
+}
+
+plane_move_yx :: proc(p: ^Plane, y, x: int) -> bool {
+	return _plane_move_yx(p, c.int(y), c.int(x)) == 0
 }
 
 // set_base_transparent makes untouched cells of a plane fully transparent

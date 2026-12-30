@@ -25,7 +25,6 @@ begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	_ctx_scissor.count = 0
 	_ctx_root_rect = screen_rect
 	_ctx_command_count = 0
-	_ctx_graphic_plane_count = 0
 	ctx.overlay_start = -1
 
 	append(
@@ -56,19 +55,29 @@ query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
 	return {}, false
 }
 
-// Destroys and clears graphic planes produced by Render_Graphic commands in the
-// previous frame. Call at the start of the draw pass, before begin_frame.
+// Destroys and clears all cached graphic/overlay planes. Called on app
+// shutdown and before a full refresh/resize (which invalidates the physical
+// screen contents, including sixel pixels).
 destroy_graphic_planes :: proc(ctx: ^Context) {
 	for i in 0 ..< _ctx_graphic_plane_count {
-		if _ctx_graphic_planes[i] != nil {
-			nc.plane_destroy(_ctx_graphic_planes[i])
-		}
+		free_graphic_entry(&_ctx_graphic_planes[i])
 	}
 	_ctx_graphic_plane_count = 0
 	if _ctx_overlay_plane != nil {
 		nc.plane_destroy(_ctx_overlay_plane)
 		_ctx_overlay_plane = nil
 	}
+}
+
+@(private)
+free_graphic_entry :: proc(entry: ^Graphic_Cache_Entry) {
+	if entry.plane != nil {
+		nc.plane_destroy(entry.plane)
+	}
+	if len(entry.path) > 0 {
+		delete(entry.path)
+	}
+	entry^ = {}
 }
 
 @(private)

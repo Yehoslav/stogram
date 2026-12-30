@@ -252,6 +252,14 @@ Context :: struct {
 	overlay_start: int, // first overlay (floating) command in the frame's command list
 }
 
+Graphic_Cache_Entry :: struct {
+	plane: ^nc.Plane,
+	path:  string, // owned clone of the visual path
+	rect:  Rect, // original (unclipped) graphic rect
+	vis:   Rect, // visible intersection requested from notcurses
+	used:  bool, // referenced by the current frame; false entries are pruned
+}
+
 // Package-private state: not part of Context so the consumer's stack frame
 // stays small.  Only tui_layout procs touch these directly.
 _ctx_root_rect: Rect
@@ -260,6 +268,6 @@ _ctx_stack_top: int
 _ctx_scissor: Scissor_Stack
 _ctx_commands: [MAX_COMMANDS]Render_Command
 _ctx_command_count: int
-_ctx_graphic_planes: [MAX_GRAPHIC_PLANES]^nc.Plane
+_ctx_graphic_planes: [MAX_GRAPHIC_PLANES]Graphic_Cache_Entry
 _ctx_graphic_plane_count: int
 _ctx_overlay_plane: ^nc.Plane

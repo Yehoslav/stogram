@@ -8,6 +8,18 @@ foreign import lib "system:notcurses"
 Notcurses :: struct {}
 Plane :: struct {}
 
+Notcurses_Options :: struct {
+	termtype: cstring,
+	loglevel: c.int,
+	margin_t: c.uint,
+	margin_r: c.uint,
+	margin_b: c.uint,
+	margin_l: c.uint,
+	flags:    u64,
+}
+
+NCOPTION_NO_WINCH_SIGHANDLER :: u64(0x0004)
+
 KEY_MOD :: enum {
 	SHIFT,
 	ALT,
@@ -250,6 +262,9 @@ foreign lib {
 
 	@(link_name = "ncplane_create")
 	_plane_create :: proc(parent: ^Plane, opts: ^NcplaneOptions) -> ^Plane ---
+
+	@(link_name = "ncplane_move_yx")
+	_plane_move_yx :: proc(p: ^Plane, y, x: c.int) -> c.int ---
 
 	@(link_name = "ncplane_set_base")
 	_set_base :: proc(p: ^Plane, egc: cstring, style: c.uint16_t, channels: u64) -> c.int ---

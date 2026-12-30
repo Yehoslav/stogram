@@ -4,11 +4,47 @@ import "core:encoding/json"
 import "core:mem"
 import "core:sync"
 import "core:sync/chan"
+import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
 import nc "notcurses"
 import "tdlib"
+
+// SIGWINCH is delivered through a self-pipe to the event loop. Notcurses'
+// built-in handler only queues an NCKEY_RESIZE when its input thread notices
+// it (on input or ppoll interruption), so process-directed SIGWINCH can land on
+// any other worker thread (notably TDLib's) and be lost until the next keypress.
+// We ask notcurses not to install its SIGWINCH handler and own the signal here:
+// the async-signal-safe handler writes one byte to a nonblocking pipe, and a
+// watcher thread turns that into a ResizeEvent.
+RESIZE_SIGNAL :: posix.Signal(posix.SIGWINCH)
+
+// Written by resize_signal_handler; set before the handler is installed and
+// cleared after it is restored.
+@(private)
+g_resize_write_fd: posix.FD = posix.FD(-1)
+
+@(private)
+resize_signal_handler :: proc "c" (sig: posix.Signal) {
+	fd := g_resize_write_fd
+	if fd < 0 {
+		return
+	}
+	b := u8(1)
+	saved_errno := posix.get_errno()
+	_ = posix.write(fd, cast([^]byte)&b, 1)
+	posix.set_errno(saved_errno)
+}
+
+// Ensure the main thread (and any child processes / threads created later)
+// does not inherit a blocked SIGWINCH mask from library initialization.
+unblock_resize_signal :: proc() {
+	set: posix.sigset_t
+	_ = posix.sigemptyset(&set)
+	_ = posix.sigaddset(&set, RESIZE_SIGNAL)
+	_ = posix.pthread_sigmask(.UNBLOCK, &set, nil)
+}
 
 // RawEvent is a single unified message pushed to the event channel by
 // background reader threads and consumed by the main loop.
@@ -17,11 +53,13 @@ import "tdlib"
 // dedicated reader threads for TDLib and the keyboard, each blocking in its
 // own blocking primitive. Both push into one buffered channel; the main loop
 // does a single blocking chan.recv() which returns instantly on a keypress, a
-// TDLib update, or a periodic tick. Idle CPU is ~0% (main blocked in recv, key
-// thread sleeping between get_nblock probes, TDLib thread blocked in receive).
+// TDLib update, a resize signal, or a periodic tick. Idle CPU is ~0% (main
+// blocked in recv, key thread sleeping between probes, TDLib thread blocked in
+// receive).
 RawEvent :: union {
 	TDEvent,
 	KeyEvent,
+	ResizeEvent,
 	TickEvent,
 }
 
@@ -33,19 +71,25 @@ KeyEvent :: struct {
 	key: KeyPress, // nc.NcInput
 }
 
+ResizeEvent :: struct {}
+
 TickEvent :: struct {}
 
 EventCenter :: struct {
-	rawq:    chan.Chan(RawEvent),
-	stop:    b32,
-	started: bool,
-	poll_ms: i64, // atomic; timer cadence (<=0 means slow idle cadence)
-	alloc:   mem.Allocator,
-	td:      tdlib.Client,
-	ncs:     ^nc.Notcurses,
-	t_td:    ^thread.Thread,
-	t_key:   ^thread.Thread,
-	t_timer: ^thread.Thread,
+	rawq:              chan.Chan(RawEvent),
+	stop:              b32,
+	started:           bool,
+	poll_ms:           i64, // atomic; timer cadence (<=0 means slow idle cadence)
+	alloc:             mem.Allocator,
+	td:                tdlib.Client,
+	ncs:               ^nc.Notcurses,
+	t_td:              ^thread.Thread,
+	t_key:             ^thread.Thread,
+	t_timer:           ^thread.Thread,
+	t_resize:          ^thread.Thread,
+	resize_pipe:       [2]posix.FD,
+	resize_installed:  bool,
+	old_resize_action: posix.sigaction_t,
 }
 
 // idle cadence for the timer thread when poll_ms <= 0 (ms).
@@ -58,6 +102,28 @@ event_center_init :: proc(ec: ^EventCenter, td: tdlib.Client, ncs: ^nc.Notcurses
 	ec.alloc = alloc
 	ec.started = true
 	ec.poll_ms = i64(EVENT_IDLE_MS)
+	ec.resize_pipe = {-1, -1}
+
+	if posix.pipe(&ec.resize_pipe) == .OK {
+		_ = posix.fcntl(ec.resize_pipe[0], .SETFD, posix.FD_CLOEXEC)
+		_ = posix.fcntl(ec.resize_pipe[1], .SETFD, posix.FD_CLOEXEC)
+		flags := posix.fcntl(ec.resize_pipe[1], .GETFL)
+		if flags >= 0 {
+			_ = posix.fcntl(ec.resize_pipe[1], .SETFL, flags | posix.O_NONBLOCK)
+		}
+		act: posix.sigaction_t
+		act.sa_handler = resize_signal_handler
+		_ = posix.sigemptyset(&act.sa_mask)
+		act.sa_flags = {.RESTART}
+		g_resize_write_fd = ec.resize_pipe[1]
+		if posix.sigaction(RESIZE_SIGNAL, &act, &ec.old_resize_action) == .OK {
+			ec.resize_installed = true
+		} else {
+			g_resize_write_fd = posix.FD(-1)
+			_ = posix.close(ec.resize_pipe[0])
+			_ = posix.close(ec.resize_pipe[1])
+		}
+	}
 
 	ec.t_td = thread.create(td_reader_proc)
 	ec.t_td.data = ec
@@ -70,6 +136,12 @@ event_center_init :: proc(ec: ^EventCenter, td: tdlib.Client, ncs: ^nc.Notcurses
 	ec.t_timer = thread.create(timer_proc)
 	ec.t_timer.data = ec
 	thread.start(ec.t_timer)
+
+	if ec.resize_installed {
+		ec.t_resize = thread.create(resize_watcher_proc)
+		ec.t_resize.data = ec
+		thread.start(ec.t_resize)
+	}
 	return true
 }
 
@@ -79,12 +151,27 @@ event_center_shutdown :: proc(ec: ^EventCenter) {
 	}
 	ec.started = false
 	ec.stop = true
+	// Wake the resize watcher's blocking pipe read so it can observe stop.
+	if ec.resize_installed {
+		wake := u8(1)
+		_ = posix.write(ec.resize_pipe[1], cast([^]byte)&wake, 1)
+	}
 	// td_receive returns within 0.25s in the reader, so the td thread exits
 	// promptly. The key thread probes at EVENT_KEY_SLEEP and the timer at
 	// EVENT_IDLE_MS, so both also exit within a bounded time.
 	thread.destroy(ec.t_td)
 	thread.destroy(ec.t_key)
 	thread.destroy(ec.t_timer)
+	if ec.t_resize != nil {
+		thread.destroy(ec.t_resize)
+	}
+	if ec.resize_installed {
+		_ = posix.sigaction(RESIZE_SIGNAL, &ec.old_resize_action, nil)
+		g_resize_write_fd = posix.FD(-1)
+		_ = posix.close(ec.resize_pipe[0])
+		_ = posix.close(ec.resize_pipe[1])
+		ec.resize_installed = false
+	}
 	chan.destroy(ec.rawq)
 }
 
@@ -115,6 +202,33 @@ key_reader_proc :: proc(t: ^thread.Thread) {
 	for !ec.stop {
 		if _, ni, ok := nc.get_timeout(ec.ncs, 120); ok {
 			chan.send(ec.rawq, RawEvent(KeyEvent{ni}))
+		}
+	}
+}
+
+// Watcher thread turns self-pipe resize bytes into a ResizeEvent. Coalesces
+// bursts of SIGWINCH signals (e.g. while dragging a window edge) into one
+// redraw request per read.
+resize_watcher_proc :: proc(t: ^thread.Thread) {
+	ec := cast(^EventCenter)t.data
+	buf: [64]u8
+	for !ec.stop {
+		n := posix.read(ec.resize_pipe[0], &buf[0], len(buf))
+		if n < 0 {
+			if posix.errno() == .EINTR {continue}
+			if ec.stop {break}
+			time.sleep(5 * time.Millisecond)
+			continue
+		}
+		if n == 0 {
+			if ec.stop {break}
+			time.sleep(5 * time.Millisecond)
+			continue
+		}
+		if ec.stop {break}
+		for !ec.stop {
+			if chan.try_send(ec.rawq, RawEvent(ResizeEvent{})) {break}
+			time.sleep(time.Millisecond)
 		}
 	}
 }
@@ -151,6 +265,8 @@ push_raw :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg, ev: RawEvent) {
 		}
 	case KeyEvent:
 		append(msgs, Msg(KeyPress(e.key)))
+	case ResizeEvent:
+		append(msgs, Msg(ResizeEvent{}))
 	case TickEvent:
 	// periodic wake; synthesized elsewhere
 	}

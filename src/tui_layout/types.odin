@@ -224,7 +224,7 @@ UI_Node :: struct {
 	cont_prefix_fg:     UI_Color,
 	numbered_lines:     bool,
 	line_number_width:  int,
-	row_line_no:        [dynamic]int, // per wrapped row: >0 logical line start, 0 continuation
+	row_line_no:        [dynamic]int, // logical line number for every wrapped row
 	placeholder:        string,
 	placeholder_fg:     UI_Color,
 }

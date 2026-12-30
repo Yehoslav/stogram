@@ -35,7 +35,7 @@ input_box_active :: proc(app: ^App) -> bool {
 }
 
 MAX_INPUT_VISIBLE_LINES :: 6
-INPUT_PREFIX_WIDTH :: 5 // right-aligned line number + space, or "   · "
+INPUT_PREFIX_WIDTH :: 5 // right-aligned line number + space
 INPUT_RAIL_WIDTH :: 1 // left accent rail
 INPUT_CHROME_WIDTH :: INPUT_PREFIX_WIDTH + INPUT_RAIL_WIDTH
 

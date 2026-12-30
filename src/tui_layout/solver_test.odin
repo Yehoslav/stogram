@@ -571,7 +571,7 @@ solve_benchmark_300_messages_120_columns :: proc(t: ^testing.T) {
 }
 
 @(test)
-input_numbered_lines_mark_wraps_with_dots :: proc(t: ^testing.T) {
+input_numbered_lines_repeat_on_wraps :: proc(t: ^testing.T) {
 	sync.guard(&frame_lock)
 	ctx: Context
 	defer destroy(&ctx)
@@ -587,6 +587,7 @@ input_numbered_lines_mark_wraps_with_dots :: proc(t: ^testing.T) {
 			numbered_lines = true,
 			line_number_width = 5,
 			prefix_fg = UI_Color{{255, 255, 0, 255}, .Opaque, 0},
+			cont_prefix_fg = UI_Color{{128, 128, 128, 255}, .Opaque, 0},
 			cont_prefix = "· ",
 		},
 	)
@@ -596,13 +597,53 @@ input_numbered_lines_mark_wraps_with_dots :: proc(t: ^testing.T) {
 	n := node_of(&ctx, id)
 	testing.expect_value(t, len(n.row_line_no), 3)
 	testing.expect_value(t, n.row_line_no[0], 1)
-	testing.expect_value(t, n.row_line_no[1], 0)
+	testing.expect_value(t, n.row_line_no[1], 1)
 	testing.expect_value(t, n.row_line_no[2], 2)
 
 	screen := paint(&ctx, 20, 4)
 	testing.expect_value(t, screen[0], "   1 hello world")
 	testing.expect_value(t, screen[1], "   · again")
 	testing.expect_value(t, screen[2], "   2 second")
+}
+
+@(test)
+input_numbered_lines_sticky_top_wrapped_row :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 12, 3})
+	box_id: UI_ID
+	if begin_box(
+		&ctx,
+		"wrap",
+		.Vertical,
+		fit_text(2),
+		opts = {scroll = {vertical = true}},
+	) {
+		box_id = current_id(&ctx)
+		input(
+			&ctx,
+			"editor",
+			elastic(),
+			"one two three",
+			0,
+			{
+				numbered_lines = true,
+				line_number_width = 5,
+				prefix_fg = UI_Color{{255, 255, 0, 255}, .Opaque, 0},
+				cont_prefix_fg = UI_Color{{128, 128, 128, 255}, .Opaque, 0},
+				cont_prefix = "· ",
+			},
+		)
+	}
+	end_frame(&ctx)
+	set_scroll(&ctx, box_id, 1)
+	solve(&ctx)
+
+	screen := paint(&ctx, 12, 2)
+	testing.expect_value(t, screen[0], "   1 two")
+	testing.expect_value(t, screen[1], "   · three")
 }
 
 @(test)

@@ -249,10 +249,8 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				for i in 0 ..< len(lines) {
 					if wrap_row_starts_logical_line(text, lines[:], i) {
 						line_no += 1
-						append(&node.row_line_no, line_no)
-					} else {
-						append(&node.row_line_no, 0)
 					}
+					append(&node.row_line_no, line_no)
 				}
 			}
 
@@ -699,9 +697,21 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 					if line_idx < len(node.row_line_no) {
 						line_no = node.row_line_no[line_idx]
 					}
-					if line_no > 0 {
+					// Soft-wrapped rows normally leave the gutter blank. If
+					// the logical line's first row scrolled out of the clipped
+					// viewport, the top visible continuation row shows its
+					// line number dimmed as a sticky indicator.
+					is_cont :=
+						line_idx > 0 &&
+						line_idx < len(node.row_line_no) &&
+						line_no == node.row_line_no[line_idx - 1]
+					show_sticky := is_cont && i == 0
+					if line_no > 0 && !is_cont {
 						p = input_line_number_prefix(line_no, p_w)
 						use_prefix_fg = true
+					} else if line_no > 0 && show_sticky {
+						p = input_line_number_prefix(line_no, p_w)
+						use_prefix_fg = false
 					} else {
 						p = input_cont_prefix_padded(node.cont_prefix, p_w)
 					}

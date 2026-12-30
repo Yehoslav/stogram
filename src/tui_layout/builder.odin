@@ -17,13 +17,10 @@ destroy :: proc(ctx: ^Context) {
 	ctx.nodes = nil
 	delete(ctx.layout_cache)
 	ctx.layout_cache = nil
-	delete(ctx.clamped_cache)
-	ctx.clamped_cache = nil
 }
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	clear(&ctx.nodes)
-	for i in 0 ..< MAX_COMMANDS {ctx.clip_offsets[i] = 0}
 	_ctx_stack_top = 0
 	_ctx_scissor.count = 0
 	_ctx_root_rect = screen_rect
@@ -57,15 +54,6 @@ query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
 		return r, true
 	}
 	return {}, false
-}
-
-// was_clamped returns whether the node was height-clamped by max_h in the
-// previous frame. Returns false on the first frame or if the ID was never seen.
-was_clamped :: proc(ctx: ^Context, id: UI_ID) -> bool {
-	if c, ok := ctx.clamped_cache[id]; ok {
-		return c
-	}
-	return false
 }
 
 // Destroys and clears graphic planes produced by Render_Graphic commands in the
@@ -144,6 +132,16 @@ begin_box :: proc(
 	node.style.text_style = opts.text_style
 	node.style.border_right = opts.border_right
 	node.style.border_right_fg = opts.border_right_fg
+	if opts.show_if_clamped != 0 {
+		// The target was built just before this box, so search backwards.
+		node.show_if = -1
+		for i := idx - 1; i > 0; i -= 1 {
+			if ctx.nodes[i].id == opts.show_if_clamped {
+				node.show_if = i
+				break
+			}
+		}
+	}
 
 	_ctx_stack[_ctx_stack_top] = idx
 	_ctx_stack_top += 1

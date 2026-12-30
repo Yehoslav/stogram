@@ -71,11 +71,12 @@ VAlign :: enum {
 }
 
 Pane_Size :: struct {
-	kind:  Size_Kind,
-	w:     int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
-	h:     int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
-	max_w: int, // Elastic: cap on fill width (0 = uncapped)
-	max_h: int, // Elastic: cap on top-down height (0 = uncapped)
+	kind:    Size_Kind,
+	w:       int, // Fixed: width constraint (0 = unset); Fit_Text: max_height
+	h:       int, // Fixed: height constraint (0 = unset); Fit_Text: max_height
+	max_w:   int, // Elastic: cap on fill width (0 = uncapped)
+	max_h:   int, // Elastic: cap on height (0 = uncapped)
+	clamp_h: int, // Elastic: height taken once content exceeds max_h (0 = max_h)
 }
 
 fixed :: proc(n: int) -> Pane_Size {
@@ -110,8 +111,12 @@ elastic_w :: proc(w: int) -> Pane_Size {
 	return {kind = .Elastic, w = w}
 }
 
-elastic_max :: proc(max_w := 0, max_h := 0) -> Pane_Size {
-	return {kind = .Elastic, max_w = max_w, max_h = max_h}
+// elastic_max caps an Elastic node. Content taller than max_h is cut to
+// clamp_h rows (max_h when 0); pass a smaller clamp_h to leave room for a
+// "show more" row that Box_Options.show_if_clamped reveals, so a text of
+// exactly max_h rows is never cut just to make space for the hint.
+elastic_max :: proc(max_w := 0, max_h := 0, clamp_h := 0) -> Pane_Size {
+	return {kind = .Elastic, max_w = max_w, max_h = max_h, clamp_h = clamp_h}
 }
 
 Scroll_Align :: enum {
@@ -136,6 +141,11 @@ Box_Options :: struct {
 	text_style:      Text_Style,
 	border_right:    bool,
 	border_right_fg: UI_Color,
+	// Show this box only if the given node, built earlier in this frame, had
+	// its content cut by max_h; otherwise the box takes no rows. The solver
+	// decides after wrapping, so the builder never needs a line count. Meant
+	// for a row of a vertical group: a hidden box still keeps its width.
+	show_if_clamped: UI_ID,
 }
 
 Floating_Options :: struct {
@@ -197,6 +207,9 @@ UI_Node :: struct {
 	graphic_clip:       Rect, // clip rect for graphic (w/h<=0 = no clip)
 	wrapped_text:       [dynamic]string, // auto-wrapped lines (solver fills during bottom-up)
 	clamped_h:          bool, // set by solver when max_h truncates resolved_h
+	clip_top:           int, // rows the scissor cut off the top; the text emitter skips them
+	show_if:            int, // 0 = always shown; else index of the node whose clamp shows this one (-1 = no such node)
+	hidden:             bool, // set by solver when show_if does not hold: the subtree takes no rows
 	// Input-specific fields
 	cursor_pos:         int, // byte index into style.text
 	cursor_line:        int, // computed by solver: line index of cursor
@@ -235,9 +248,7 @@ Render_Command :: struct {
 
 Context :: struct {
 	nodes:         [dynamic]UI_Node,
-	clip_offsets:  [MAX_COMMANDS]int, // per-node: rows clipped from top by scissor (text emitter only)
 	layout_cache:  map[UI_ID]Rect, // previous frame's calculated_rects, queried during build
-	clamped_cache: map[UI_ID]bool, // previous frame's clamped_h flags, queried during build
 	overlay_start: int, // first overlay (floating) command in the frame's command list
 }
 

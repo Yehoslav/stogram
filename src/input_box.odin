@@ -2,6 +2,8 @@ package main
 
 import "core:unicode/utf8"
 
+import tui "tui_layout"
+
 InputLine :: struct {
 	start:        int, // rune index (inclusive)
 	end:          int, // rune index (exclusive)
@@ -196,83 +198,31 @@ input_box_move_end :: proc(box: ^InputBox) {
 
 // ── Wrapping ──
 
+// input_wrap returns the rows the layout solver draws for the input text
+// (tui.wrap_input_lines), as rune ranges. Cursor movement and scrolling work
+// on these, so they always agree with what is on screen.
 input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 	lines = make([dynamic]InputLine, 0, 4)
-	w := max_w
-	if w < 1 {w = 1}
-	if len(text) == 0 {
-		append(&lines, InputLine{0, 0, false, 0})
-		return
+	str := utf8.runes_to_string(text, context.temp_allocator)
+	rows := tui.wrap_input_lines(str, max_w)
+
+	// Rows are ascending byte ranges: one forward scan converts them to runes.
+	byte_pos, rune_pos := 0, 0
+	rune_at :: proc(str: string, byte_pos, rune_pos: ^int, target: int) -> int {
+		for byte_pos^ < target {
+			_, size := utf8.decode_rune_in_string(str[byte_pos^:])
+			byte_pos^ += size
+			rune_pos^ += 1
+		}
+		return rune_pos^
 	}
 
-	str := utf8.runes_to_string(text)
-	defer delete(str)
-
-	graphemes, _, total_runes, _ := utf8.decode_grapheme_clusters(
-		str,
-		true,
-		context.temp_allocator,
-	)
-	ng := len(graphemes)
-
-	para_start := 0
-	gi := 0
-	for gi <= ng {
-		is_end := gi == ng
-		is_newline := false
-		if !is_end {
-			r, _ := utf8.decode_rune_in_string(str[graphemes[gi].byte_index:])
-			is_newline = r == '\n'
-		}
-		if !is_end && !is_newline {
-			gi += 1
-			continue
-		}
-
-		para_end := gi
-		first_line := true
-		para_pos := para_start
-		for para_pos < para_end {
-			line_start := para_pos
-			vis_w := 0
-			line_end := para_pos
-			for line_end < para_end {
-				gw := graphemes[line_end].width
-				if vis_w + gw > w {break}
-				vis_w += gw
-				line_end += 1
-			}
-			if line_end == line_start {
-				line_end = line_start + 1
-			}
-			rune_start := graphemes[line_start].rune_index
-			rune_end := total_runes if line_end >= ng else graphemes[line_end].rune_index
-			append(&lines, InputLine{rune_start, rune_end, !first_line, vis_w})
-			first_line = false
-			para_pos = line_end
-		}
-
-		if para_pos == para_start {
-			rs := total_runes if para_start >= ng else graphemes[para_start].rune_index
-			append(&lines, InputLine{rs, rs, false, 0})
-		}
-
-		if is_newline {
-			// \n is 1 rune; next paragraph starts after it
-			para_start = graphemes[gi].rune_index + 1
-		} else {
-			para_start = total_runes
-		}
-		gi = para_end + 1
+	for row, i in rows {
+		start := rune_at(str, &byte_pos, &rune_pos, row.start)
+		end := rune_at(str, &byte_pos, &rune_pos, row.end)
+		soft := i > 0 && rows[i - 1].next == rows[i - 1].end && row.end > row.start
+		append(&lines, InputLine{start, end, soft, row.width})
 	}
-
-	if len(lines) > 0 {
-		last := lines[len(lines) - 1]
-		if last.vis_w >= w && last.start < total_runes {
-			append(&lines, InputLine{total_runes, total_runes, false, 0})
-		}
-	}
-
 	return lines
 }
 
@@ -297,21 +247,18 @@ input_cursor_to_display :: proc(
 	lines := input_wrap(text, max_w)
 	defer delete(lines)
 
+	// The cursor is on the last row that starts at or before it. Testing
+	// against the row's own end would miss a cursor sitting right before a
+	// newline, which is past the row's text but not yet on the next row.
 	for line, i in lines {
-		if cursor_pos >= line.start && cursor_pos < line.end {
-			sub := text[line.start:cursor_pos]
-			if len(sub) > 0 {
-				s := utf8.runes_to_string(sub)
-				defer delete(s)
-				_, _, col = utf8.grapheme_count(s)
-			}
-			return i, col
+		if i + 1 < len(lines) && cursor_pos >= lines[i + 1].start {continue}
+		sub := text[line.start:clamp(cursor_pos, line.start, line.end)]
+		if len(sub) > 0 {
+			s := utf8.runes_to_string(sub)
+			defer delete(s)
+			_, _, col = utf8.grapheme_count(s)
 		}
-	}
-	if len(lines) > 0 {
-		last := lines[len(lines) - 1]
-		col = last.vis_w
-		return len(lines) - 1, col
+		return i, col
 	}
 	return 0, 0
 }

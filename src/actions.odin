@@ -207,7 +207,7 @@ jump_to_mark :: proc(app: ^App, letter: int) {
 		target_ci.msg_cursor_id = mark.msg_id
 		target_ci.recentre = true
 		preview_chat(app, target_idx)
-		app.chat_sel = target_idx
+		app.chat_sel = app.active_idx
 		app.focus = .Messages
 	} else if app.focus == .Chats {
 		app.focus = .Messages
@@ -362,16 +362,18 @@ dispatch_action :: proc(
 	case .OpenChat:
 		if app.focus != .Chats {return}
 		if len(app.chats) > 0 {
-			sel := &app.chats[app.chat_sel]
 			if app.active_idx != app.chat_sel {
 				preview_chat(app, app.chat_sel)
 			}
-			// Opening a chat with unseen messages should continue at the last
-			// seen/own message rather than the newest received one.
-			if sel.loaded {
-				_ = position_cursor_at_last_seen(sel)
+			if app.active_idx >= 0 && app.active_idx < len(app.chats) {
+				sel := &app.chats[app.active_idx]
+				// Opening a chat with unseen messages should continue at the last
+				// seen/own message rather than the newest received one.
+				if sel.loaded {
+					_ = position_cursor_at_last_seen(sel)
+				}
+				tdlib.send(app.td, tdlib.open_chat(sel.id))
 			}
-			tdlib.send(app.td, tdlib.open_chat(sel.id))
 			app.focus = .Messages
 		}
 

@@ -10,17 +10,46 @@ import tui "tui_layout"
 import "tdlib"
 
 preview_chat :: proc(app: ^App, idx: int) {
+	if idx < 0 || idx >= len(app.chats) do return
 	if idx == app.active_idx do return
+
+	target_idx := idx
+	target_id := app.chats[idx].id
+	old_id: i64 = 0
 
 	// Clear previous chat's messages to free memory.
 	if app.active_idx >= 0 && app.active_idx < len(app.chats) {
-		clear_chat_messages(&app.chats[app.active_idx])
+		old_ci := &app.chats[app.active_idx]
+		old_id = old_ci.id
+		clear_chat_messages(old_ci)
 	}
 
-	app.active_idx = idx
-	app.active_chat = app.chats[idx].id
+	// The previous active chat may have been retained in this folder solely
+	// because it was active (e.g. it became read in the Unread folder). Now
+	// that it is inactive, remove it if TDLib no longer lists it here.
+	if old_id != 0 && old_id != target_id {
+		if old_ci := find_chat_anywhere(app, old_id); old_ci != nil {
+			if old_ci.folder_retained && old_ci.retained_folder_id == app.active_folder_id {
+				old_ci.folder_retained = false
+				if !(app.active_folder_id in old_ci.positions) {
+					hide_chat(app, old_id)
+					// hide_chat may shift indices; relookup the target chat.
+					for c, i in app.chats {
+						if c.id == target_id {
+							target_idx = i
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	if target_idx < 0 || target_idx >= len(app.chats) do return
 
-	ci := &app.chats[idx]
+	app.active_idx = target_idx
+	app.active_chat = app.chats[target_idx].id
+
+	ci := &app.chats[target_idx]
 	topics_on_chat_changed(app, ci)
 	if ci.loaded do return
 

@@ -471,7 +471,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				delete(ci.positions)
 				ci.positions = positions
 				sync_chat_active_position(app, ci)
-				if _, in_active := ci.positions[app.active_folder_id]; in_active {
+				if chat_in_active_folder(app, ci) {
 					if find_chat_by_id(app.chats, id) != nil {
 						resort_chats(app)
 					} else {

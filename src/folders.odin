@@ -76,6 +76,13 @@ rebuild_visible_chats :: proc(app: ^App) {
 			chat.order = pos.order
 			chat.pinned = pos.pinned
 			append(&visible, chat)
+		} else if chat.folder_retained &&
+		   chat.retained_folder_id == active_key &&
+		   app.active_idx >= 0 &&
+		   chat.id == app.active_chat {
+			chat.order = chat.retained_order
+			chat.pinned = chat.retained_pinned
+			append(&visible, chat)
 		} else {
 			chat.order = 0
 			chat.pinned = false
@@ -87,6 +94,13 @@ rebuild_visible_chats :: proc(app: ^App) {
 		if pos, ok := chat.positions[active_key]; ok {
 			chat.order = pos.order
 			chat.pinned = pos.pinned
+			append(&visible, chat)
+		} else if chat.folder_retained &&
+		   chat.retained_folder_id == active_key &&
+		   app.active_idx >= 0 &&
+		   chat.id == app.active_chat {
+			chat.order = chat.retained_order
+			chat.pinned = chat.retained_pinned
 			append(&visible, chat)
 		} else {
 			chat.order = 0
@@ -118,6 +132,10 @@ request_folder_chats :: proc(app: ^App, folder_id: i32) {
 switch_folder :: proc(app: ^App, folder_id: i32) {
 	if folder_id == app.active_folder_id do return
 	if folder_id != 0 && find_folder(app, folder_id) == nil do return
+
+	// Folder retention only applies while staying in the same folder.
+	for &chat in app.chats do chat.folder_retained = false
+	for &chat in app.hidden_chats do chat.folder_retained = false
 
 	app.active_folder_id = folder_id
 	// Switching list invalidates the active chat if it is not in the new list.

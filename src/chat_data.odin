@@ -54,6 +54,13 @@ ChatInfo :: struct {
 	history_generation:      u64,
 	selected:                map[i64]bool,
 	new_msg_ids:             map[i64]bool,
+	// While active in a folder, a chat is kept visible even if TDLib removes
+	// its folder position (for example after it becomes read in the Unread
+	// folder). It is removed when it ceases to be active.
+	folder_retained:         bool,
+	retained_folder_id:      i32,
+	retained_order:          i64,
+	retained_pinned:         bool,
 }
 
 MediaType :: enum {
@@ -188,10 +195,32 @@ sync_chat_active_position :: proc(app: ^App, ci: ^ChatInfo) {
 	if pos, ok := ci.positions[app.active_folder_id]; ok {
 		ci.order = pos.order
 		ci.pinned = pos.pinned
+		if ci.folder_retained && ci.retained_folder_id == app.active_folder_id {
+			ci.folder_retained = false
+		}
+	} else if ci.folder_retained &&
+	   ci.retained_folder_id == app.active_folder_id &&
+	   app.active_idx >= 0 &&
+	   ci.id == app.active_chat {
+		ci.order = ci.retained_order
+		ci.pinned = ci.retained_pinned
 	} else {
 		ci.order = 0
 		ci.pinned = false
 	}
+}
+
+// chat_in_active_folder reports whether a chat should currently be visible in
+// the active folder: either TDLib has a position for it there, or it is the
+// active chat retained after losing its folder position.
+chat_in_active_folder :: proc(app: ^App, ci: ^ChatInfo) -> bool {
+	if app.active_folder_id in ci.positions {
+		return true
+	}
+	return ci.folder_retained &&
+		ci.retained_folder_id == app.active_folder_id &&
+		app.active_idx >= 0 &&
+		ci.id == app.active_chat
 }
 
 add_chat_from_json :: proc(app: ^App, chat: json.Object) {
@@ -229,7 +258,7 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 			delete(positions)
 		}
 		sync_chat_active_position(app, existing)
-		_, in_active := existing.positions[app.active_folder_id]
+		in_active := chat_in_active_folder(app, existing)
 		in_visible := find_chat_by_id(app.chats, id) != nil
 		if in_active {
 			if in_visible {
@@ -484,9 +513,31 @@ set_chat_list_position :: proc(
 	ci := find_chat_anywhere(app, chat_id)
 	if ci == nil do return
 
+	was_active_here :=
+		app.active_idx >= 0 && app.active_chat == chat_id && app.active_folder_id == list_key
+	old_pos, had_old_pos := ci.positions[list_key]
 	pin := pinned
 	if order == 0 {
 		delete_key(&ci.positions, list_key)
+		if was_active_here {
+			// Keep the active chat visible in this folder until it is
+			// inactivated, even though TDLib removed its folder position.
+			if moved := find_chat_by_id(app.chats, chat_id); moved != nil {
+				old_order := moved.order
+				old_pinned := moved.pinned
+				if had_old_pos {
+					old_order = old_pos.order
+					old_pinned = old_pos.pinned
+				}
+				moved.folder_retained = true
+				moved.retained_folder_id = list_key
+				moved.retained_order = old_order
+				moved.retained_pinned = old_pinned
+				moved.order = old_order
+				moved.pinned = old_pinned
+			}
+			return
+		}
 	} else {
 		if !has_pinned {
 			if old, ok := ci.positions[list_key]; ok {
@@ -494,6 +545,9 @@ set_chat_list_position :: proc(
 			}
 		}
 		ci.positions[list_key] = Chat_Position{order = order, pinned = pin}
+		if ci.folder_retained && ci.retained_folder_id == list_key && list_key == app.active_folder_id {
+			ci.folder_retained = false
+		}
 	}
 
 	if list_key != app.active_folder_id do return
@@ -550,6 +604,16 @@ update_chat_list_membership :: proc(
 		// Position updates carry the actual order; just ensure the chat is
 		// retained in its known metadata.
 		return
+	}
+	if app.active_idx >= 0 && app.active_chat == chat_id && app.active_folder_id == key {
+		if moved := find_chat_by_id(app.chats, chat_id); moved != nil {
+			moved.folder_retained = true
+			moved.retained_folder_id = key
+			moved.retained_order = moved.order
+			moved.retained_pinned = moved.pinned
+			delete_key(&ci.positions, key)
+			return
+		}
 	}
 	delete_key(&ci.positions, key)
 	if key != app.active_folder_id do return

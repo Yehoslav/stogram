@@ -73,6 +73,60 @@ new_messages_reconcile_with_cursor :: proc(t: ^testing.T) {
 }
 
 @(test)
+active_chat_stays_in_folder_until_inactive :: proc(t: ^testing.T) {
+	app: App
+	app.chats = make([dynamic]ChatInfo)
+	app.hidden_chats = make([dynamic]ChatInfo)
+	defer {
+		for &c in app.chats do destroy_chat(&c)
+		for &c in app.hidden_chats do destroy_chat(&c)
+		delete(app.chats)
+		delete(app.hidden_chats)
+	}
+
+	one := ChatInfo {
+		id         = 1,
+		title      = strings.clone("One"),
+		order      = 100,
+		positions  = make(map[i32]Chat_Position),
+	}
+	one.positions[42] = Chat_Position{order = 100}
+	two := ChatInfo {
+		id         = 2,
+		title      = strings.clone("Two"),
+		order      = 90,
+		positions  = make(map[i32]Chat_Position),
+		loaded     = true,
+	}
+	two.positions[42] = Chat_Position{order = 90}
+	append(&app.chats, one, two)
+
+	app.active_folder_id = 42
+	app.active_idx = 0
+	app.active_chat = 1
+	app.chat_sel = 0
+
+	// Chat 1 becomes read and TDLib removes its Unread-folder position. Since
+	// it is active, it must stay visible in the folder.
+	set_chat_list_position(&app, 1, 42, 0, false, false)
+	testing.expect_value(t, len(app.chats), 2)
+	testing.expect_value(t, app.active_chat, i64(1))
+	testing.expect_value(t, app.active_idx, 0)
+	testing.expect(t, app.chats[0].folder_retained, "active chat retained")
+	testing.expect_value(t, app.chats[0].order, i64(100))
+	testing.expect(t, !(42 in app.chats[0].positions), "TDLib position removed")
+
+	// Once another chat becomes active, the retained chat is moved out.
+	preview_chat(&app, 1)
+	testing.expect_value(t, len(app.chats), 1)
+	testing.expect_value(t, app.chats[0].id, i64(2))
+	testing.expect_value(t, app.active_chat, i64(2))
+	testing.expect_value(t, len(app.hidden_chats), 1)
+	testing.expect_value(t, app.hidden_chats[0].id, i64(1))
+	testing.expect(t, !app.hidden_chats[0].folder_retained, "retention cleared")
+}
+
+@(test)
 unseen_chat_positions_cursor_at_last_seen_or_own :: proc(t: ^testing.T) {
 	ci: ChatInfo
 	window_ensure(&ci.messages, MAX_VIEWPORT_SIZE)

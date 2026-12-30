@@ -33,7 +33,7 @@ src/
     id.odin          — FNV-1a hash-based stable ID generation
     builder.odin     — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
     solver.odin      — 2-pass recursive layout solver with fill distribution
-    wrap.odin        — Text wrapping: wrap_lines (Word/Char), rows as byte ranges
+    wrap.odin        — Text wrapping: wrap_lines (Word/Edit), rows as byte ranges
     scissor.odin     — Scissor stack & render command clipping
     notcurses/
       render.odin    — Rasterize clipped Render_Commands to ncplane
@@ -209,7 +209,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - `/src/tui_layout/id.odin` — FNV-1a hash-based stable ID generation
 - `/src/tui_layout/builder.odin` — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
 - `/src/tui_layout/solver.odin` — 2-pass recursive layout solver with fill distribution
-- `/src/tui_layout/wrap.odin` — Text wrapping: `wrap_lines` (Word/Char), `wrap_input_lines`, `wrap_locate`; rows are byte ranges into the source
+- `/src/tui_layout/wrap.odin` — Text wrapping: `wrap_lines` (Word/Edit), `wrap_input_lines`, `wrap_locate`; rows are byte ranges into the source
 - `/src/tui_layout/scissor.odin` — Scissor stack & render command clipping
 - `/src/tui_layout/notcurses/render.odin` — Rasterize clipped Render_Commands to ncplane
 - `/src/notcurses/bindings.odin` — Raw C FFI to libnotcurses
@@ -231,7 +231,7 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Message wrapping with grouping: `wrap_text` word-wraps, `same_group` groups same-sender within 300s, box-drawing (`├─`/`╰─`/`│`)
 - InputBox component: self-contained `InputBox` struct with text buffer, cursor, wrapping, scrolling, drawing
 - Free cursor movement: left/right arrows, up/down across wrapped lines, Home/End, Ctrl+A/E/B/F/W/U/D
-- Input text wrapping: character-based at available width, `> ` prefix for first line, `· ` prefix for continuations
+- Input text wrapping: at word boundaries, a word wider than the row is split; `> ` prefix for first line, `· ` prefix for continuations
 - Input scrolling: max 3 visible wrapped lines, scroll viewport keeps cursor visible
 - Input height calculation: `input_box_height()` returns rows needed (context bar + wrapped text)
 - Input drawing: `input_box_draw()` renders reply/edit bar + wrapped text with cursor highlight

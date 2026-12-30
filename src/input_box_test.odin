@@ -276,6 +276,32 @@ display_cursor_roundtrip_wrapped :: proc(t: ^testing.T) {
 	}
 }
 
+// Every cursor position has a cell of its own, also around soft breaks.
+@(test)
+display_cursor_roundtrip_word_wrapped :: proc(t: ^testing.T) {
+	text := str_runes("te anunț  mai tîrziu 😎 abcdefghijk")
+	for w in 2 ..= 12 {
+		for i in 0 ..= len(text) {
+			line, col := input_cursor_to_display(text, i, w)
+			testing.expect(t, col < w, fmt.tprintf("w=%d pos %d: col %d off the row", w, i, col))
+			cursor := input_display_to_cursor(text, line, col, w)
+			testing.expect(
+				t,
+				cursor == i,
+				fmt.tprintf("w=%d pos %d → (%d,%d) → %d", w, i, line, col, cursor),
+			)
+		}
+	}
+}
+
+@(test)
+display_cursor_up_to_shorter_row :: proc(t: ^testing.T) {
+	text := str_runes("ab longword")
+	// max_w=8 → rows: "ab ", "longword"
+	cursor := input_display_to_cursor(text, 0, 6, 8)
+	testing.expect_value(t, cursor, 2)
+}
+
 @(test)
 display_cursor_clamped :: proc(t: ^testing.T) {
 	text := str_runes("ab")
@@ -288,6 +314,18 @@ display_cursor_past_last_line :: proc(t: ^testing.T) {
 	text := str_runes("ab")
 	cursor := input_display_to_cursor(text, 99, 0, 10)
 	testing.expect(t, cursor == 2, "line 99 on 1-line text → cursor at end")
+}
+
+// A wide grapheme that does not fit leaves its row one cell short. A column
+// past that row's text must not fall through to the start of the next row.
+@(test)
+display_cursor_past_soft_row_stays_on_it :: proc(t: ^testing.T) {
+	text := str_runes("ab日cd")
+	// max_w=3 → rows: "ab", "日c", "d"
+	cursor := input_display_to_cursor(text, 0, 2, 3)
+	testing.expect_value(t, cursor, 1)
+	line, _ := input_cursor_to_display(text, cursor, 3)
+	testing.expect_value(t, line, 0)
 }
 
 // ── input_box_ensure_cursor_visible tests ──

@@ -114,9 +114,26 @@ wrap_tab_is_one_space :: proc(t: ^testing.T) {
 }
 
 @(test)
-wrap_char_mode_fills_rows :: proc(t: ^testing.T) {
-	expect_rows(t, "hello world", 5, "hello| worl|d", .Char)
-	expect_rows(t, "ab\ncd", 10, "ab|cd", .Char)
+wrap_edit_mode_keeps_words_whole :: proc(t: ^testing.T) {
+	expect_rows(t, "hello world", 8, "hello |world", .Edit)
+	expect_rows(t, "te anunț 😎", 7, "te |anunț |😎", .Edit)
+	expect_rows(t, "ab\ncd", 10, "ab|cd", .Edit)
+}
+
+@(test)
+wrap_edit_mode_keeps_every_space :: proc(t: ^testing.T) {
+	expect_rows(t, "aa   b", 4, "aa  | b", .Edit)
+	expect_rows(t, "  ab", 3, "  |ab", .Edit)
+	expect_rows(t, "ab ", 10, "ab ", .Edit)
+	// "world" fits after "hi " only without its space, so both move down.
+	expect_rows(t, "hi world", 8, "hi world", .Edit)
+	expect_rows(t, "hi world ", 8, "hi |world ", .Edit)
+}
+
+@(test)
+wrap_edit_mode_splits_word_wider_than_row :: proc(t: ^testing.T) {
+	expect_rows(t, "abcdefgh", 5, "abcde|fgh", .Edit)
+	expect_rows(t, "hi abcdefgh ij", 6, "hi |abcdef|gh ij", .Edit)
 }
 
 // Every byte must belong to exactly one row so cursors can be located.

@@ -302,9 +302,13 @@ input_display_to_cursor :: proc(text: []rune, line_idx: int, col: int, max_w: in
 	}
 
 	result := line.start + rune_offset
-	if result < line.start {result = line.start}
-	if result > line.end {result = line.end}
-	return result
+	// The end of a soft-wrapped row is already the start of the next one: a
+	// column past the text stays on this row's last grapheme.
+	soft := line_idx + 1 < len(lines) && lines[line_idx + 1].start == line.end
+	if soft && result >= line.end {
+		result = line.start + graphemes[ng - 1].rune_index
+	}
+	return clamp(result, line.start, line.end)
 }
 
 // ── Cursor visibility ──

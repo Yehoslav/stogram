@@ -1,9 +1,11 @@
 package main
 
+import "core:c"
 import "core:fmt"
 import "core:strings"
 
 import nc "notcurses"
+import lua "vendor:lua/5.4"
 
 // Runtime action reference: built-in Action enum || a registered user action.
 // Keymaps, future commands/autocmds and Lua bindings all resolve through this
@@ -37,14 +39,26 @@ Action_Registry :: struct {
 	depth: int, // reentrancy guard for user actions
 }
 
-action_registry_destroy :: proc(app: ^App) {
+action_registry_clear :: proc(app: ^App) {
+	if app.lua.state != nil {
+		for a in app.actions.user {
+			if a.lua_ref != 0 && a.lua_ref < u32(1 << 30) {
+				lua.L_unref(app.lua.state, lua.REGISTRYINDEX, c.int(a.lua_ref))
+			}
+		}
+	}
 	for &a in app.actions.user {
 		delete(a.name)
 		delete(a.description)
 	}
+	clear(&app.actions.user)
+	app.actions.depth = 0
+}
+
+action_registry_destroy :: proc(app: ^App) {
+	action_registry_clear(app)
 	delete(app.actions.user)
 	app.actions.user = nil
-	app.actions.depth = 0
 }
 
 make_action_context :: proc(app: ^App, mode: Mode, focus: FocusPane, stroke: KeyStroke) -> Action_Context {
@@ -78,12 +92,45 @@ register_user_action :: proc(
 			return Action_Ref{}, false
 		}
 	}
+	return register_action_entry(app, name, description, native, 0)
+}
+
+register_lua_action :: proc(
+	app: ^App,
+	name: string,
+	description: string,
+	lua_ref: u32,
+) -> (Action_Ref, bool) {
+	if lua_ref == 0 do return Action_Ref{}, false
+	return register_action_entry(app, name, description, nil, lua_ref)
+}
+
+@(private)
+register_action_entry :: proc(
+	app: ^App,
+	name: string,
+	description: string,
+	native: Native_Action_Proc,
+	lua_ref: u32,
+) -> (Action_Ref, bool) {
+	if len(name) == 0 || name == "none" {
+		return Action_Ref{}, false
+	}
+	if _, exists := action_from_name(name); exists {
+		return Action_Ref{}, false
+	}
+	for a in app.actions.user {
+		if a.name == name {
+			return Action_Ref{}, false
+		}
+	}
 	append(
 		&app.actions.user,
 		User_Action {
 			name        = strings.clone(name),
 			description = strings.clone(description),
 			native      = native,
+			lua_ref     = lua_ref,
 		},
 	)
 	return User_Action_ID(len(app.actions.user)), true
@@ -161,8 +208,9 @@ dispatch_action_ref :: proc(
 			defer app.actions.depth -= 1
 			a.native(app, ctx)
 		} else if a.lua_ref != 0 {
-			// Future Lua callback dispatch plugs in here through pcall.
-			push_notification(app, fmt.tprintf("Lua action '%s' unavailable", a.name))
+			app.actions.depth += 1
+			defer app.actions.depth -= 1
+			lua_invoke_action(app, a.lua_ref, ctx)
 		}
 	}
 }

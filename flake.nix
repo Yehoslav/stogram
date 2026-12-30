@@ -24,21 +24,23 @@
           nativeBuildInputs = [ pkgs.odin pkgs.pkg-config ];
           buildInputs = [ notcurses ];
 
+          # vendor:lua/5.4 links its static archive with an absolute `-l:` path;
+          # gold handles that directly (GNU ld.bfd via the Nix wrapper does not).
           buildPhase = ''
             odin build src/ \
               -out:stogram \
               -debug \
               -ignore-unknown-attributes \
-              -extra-linker-flags:"-L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,\$ORIGIN $(pkg-config --libs notcurses notcurses-ffi)"
+              -extra-linker-flags:"-fuse-ld=gold -L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,\$ORIGIN $(pkg-config --libs notcurses notcurses-ffi)"
           '';
 
           doCheck = true;
           checkPhase = ''
             runHook preCheck
             odin test src -ignore-unknown-attributes \
-              -extra-linker-flags:"-L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,$PWD/vendor/tdlib/lib $(pkg-config --libs notcurses notcurses-ffi)"
+              -extra-linker-flags:"-fuse-ld=gold -L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,$PWD/vendor/tdlib/lib $(pkg-config --libs notcurses notcurses-ffi)"
             odin test src/tui_layout -ignore-unknown-attributes \
-              -extra-linker-flags:"$(pkg-config --libs notcurses notcurses-ffi)"
+              -extra-linker-flags:"-fuse-ld=gold $(pkg-config --libs notcurses notcurses-ffi)"
             runHook postCheck
           '';
 

@@ -334,8 +334,10 @@ def build_project(options: Options) -> Path:
     libs = pkg_config_libs()
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
+    # Odin's vendor:lua/5.4 binds its static archive via `-l:<abs path>`; the
+    # leading `-L/` lets GNU ld resolve that absolute archive path.
     linker_flags = (
-        f"-L{VENDOR_TDLIB_LIB_DIR} -ltdjson -Wl,-rpath,$ORIGIN {libs}"
+        f"-L/ -L{VENDOR_TDLIB_LIB_DIR} -ltdjson -Wl,-rpath,$ORIGIN {libs}"
     )
     command: list[str] = [
         "odin",

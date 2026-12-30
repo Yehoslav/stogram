@@ -62,6 +62,7 @@ App :: struct {
 	ui:                     tui.Context,
 	theme:                  UI_Theme,
 	config:                 Config,
+	lua:                    Lua_Config,
 	auth:                   Auth,
 	modal:                  Modal,
 	help_open:              bool,
@@ -180,6 +181,7 @@ clean_app :: proc(app: ^App) {
 	delete(app.modal.editor_reply.full_text)
 	busy_destroy(app)
 	action_registry_destroy(app)
+	lua_config_destroy(app)
 	keybinds_destroy(&app.keybinds)
 }
 
@@ -257,18 +259,13 @@ main :: proc() {
 	}
 
 	plane := nc.stdplane(ncs)
-	terminal_colors := false
-	for arg in os.args[1:] {
-		if arg == "--terminal-colors" {
-			terminal_colors = true
-		}
-	}
+	cli := parse_cli_args(os.args[1:])
 
 	app := App {
 		ncs = ncs,
 		pl = plane,
 		td = td,
-		theme = terminal_theme(ncs, terminal_colors),
+		theme = terminal_theme(ncs, cli.terminal_colors),
 		config = config_defaults(),
 		auth = {step = .WaitTdlibParams},
 		focus = .Auth,
@@ -284,22 +281,26 @@ main :: proc() {
 				referring_msg_id: i64,
 			}),
 	}
-	if terminal_colors {
+	if cli.terminal_colors {
 		app.config.theme_mode = .Terminal
 	}
 	input_box_init(&app.input_box)
 	busy_init(&app)
 	when DIAGNOSTICS {
-		for arg in os.args[1:] {
-			if arg == "--busy" || arg == "--busy-screen" || arg == "-b" {
-				app.busy.open = true
-			}
+		if cli.busy_open {
+			app.busy.open = true
 		}
 	}
 	app.keybinds = default_keybinds()
 	strings.builder_init_len_cap(&app.title_buf, 0, 128)
 	strings.builder_init_len_cap(&app.auth.info_buf, 0, 256)
 	strings.builder_init_len_cap(&app.auth.prompt_buf, 0, 256)
+	if lua_config_init(&app) {
+		config_load_startup(&app, cli)
+	} else {
+		log.errorf("Failed to initialize Lua")
+		push_notification(&app, "Failed to initialize Lua")
+	}
 
 	event_center_init(&app.ev, td, ncs, runtime.heap_allocator())
 

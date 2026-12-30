@@ -597,6 +597,37 @@ keymap_del_string :: proc(
 	return ok
 }
 
+keybinds_reset :: proc(kb: ^Keybinds) {
+	reset_map :: proc(km: ^Keymap) {
+		if km.bindings_owned do delete(km.bindings)
+		if km.shared_owned do delete(km.shared)
+		delete(km.user_bindings)
+		delete(km.user_removed)
+		km.user_bindings = nil
+		km.user_removed = nil
+		km.bindings = km.base_bindings
+		km.shared = km.base_shared
+		km.bindings_owned = false
+		km.shared_owned = false
+	}
+	for i in 0 ..< len(kb.normal) do reset_map(&kb.normal[FocusPane(i)])
+	reset_map(&kb.insert)
+	reset_map(&kb.search)
+	reset_map(&kb.chat_search)
+	reset_map(&kb.modal)
+	reset_map(&kb.delete_modal)
+	reset_map(&kb.save_as)
+	reset_map(&kb.procs)
+	reset_map(&kb.topics)
+	reset_map(&kb.marks)
+	reset_map(&kb.auth)
+	reset_map(&kb.busy)
+	reset_map(&kb.help)
+	reset_map(&kb.quit_wait)
+	for chord in kb.owned_chords do delete(chord)
+	clear(&kb.owned_chords)
+}
+
 keybinds_destroy :: proc(kb: ^Keybinds) {
 	destroy_map :: proc(km: ^Keymap) {
 		if km.bindings_owned do delete(km.bindings)

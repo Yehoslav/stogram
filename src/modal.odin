@@ -139,3 +139,64 @@ build_modal :: proc(app: ^App) {
 		tui.text(&app.ui, seed, tui.fixed_h(1), line.text, line.color, app.theme.modal_bg)
 	}
 }
+
+// build_quit_overlay explains which child processes are keeping shutdown
+// pending and exposes force-quit/cancel controls (or shows a finalizing
+// message while background workers are being stopped).
+build_quit_overlay :: proc(app: ^App, cols, rows: int) {
+	if !app.quitting {return}
+	lines := make([dynamic]string, 0, 16, context.temp_allocator)
+	finalizing := quit_can_exit(app) || app.auth.step == .Closing
+	if finalizing {
+		append(&lines, "Quitting…")
+		append(&lines, "")
+		append(&lines, "  Stopping background workers and closing session…")
+	} else {
+		append(&lines, "Quitting — waiting for subprocesses to finish")
+		append(&lines, "")
+		if app.editor.waiting {
+			editor_name := app.editor.name != "" ? app.editor.name : "editor"
+			append(
+				&lines,
+				fmt.tprintf("  • external editor: %s (pid %d)", editor_name, app.editor.process.pid),
+			)
+		}
+		if app.attach.waiting {
+			append(&lines, fmt.tprintf("  • file picker (pid %d)", app.attach.process.pid))
+		}
+		for &e in app.subprocesses {
+			append(&lines, fmt.tprintf("  • %s (pid %d)", e.label, e.process.pid))
+		}
+		append(&lines, "")
+		append(&lines, "q / Enter: force quit (abort blockers)    Esc: cancel")
+	}
+
+	w := 0
+	for line in lines {
+		w = max(w, string_visual_width(line))
+	}
+	w = min(w + 4, max(cols - 2, 20))
+	if rows < 4 {return}
+
+	tui.begin_floating(
+		&app.ui,
+		"quit_overlay",
+		.Center,
+		w,
+		0,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.modal_title, draw_border = true},
+	)
+	for line, i in lines {
+		text := line
+		if string_visual_width(text) > w - 4 {
+			text = grapheme_truncate(text, w - 4)
+		}
+		fg := app.theme.text_primary
+		if i == 0 {
+			fg = app.theme.modal_title
+		} else if i == len(lines) - 1 {
+			fg = app.theme.modal_hint
+		}
+		tui.text(&app.ui, fmt.tprintf("qw_%d", i), tui.fixed_h(1), text, fg, app.theme.modal_bg)
+	}
+}

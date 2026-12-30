@@ -11,6 +11,8 @@ import tui "tui_layout"
 action_description :: proc(a: Action) -> string {
 	switch a {
 	case .Quit: return "quit"
+	case .ForceQuit: return "force quit (abort blocking subprocesses)"
+	case .QuitCancel: return "cancel quit, keep running"
 	case .SwitchFocus: return "switch focus pane"
 	case .ScrollDown: return "scroll/select down"
 	case .ScrollUp: return "scroll/select up"
@@ -380,6 +382,9 @@ help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 
 	help_add_header(&lines, "Keybind help", app)
 	help_add_bindings(&lines, help_bindings, app)
+
+	help_add_header(&lines, "Quit wait dialog", app)
+	help_add_bindings(&lines, quit_wait_bindings, app)
 	return lines
 }
 

@@ -293,3 +293,32 @@ help_panel_bindings :: proc(t: ^testing.T) {
 	testing.expect_value(t, kind, Match_Kind.Exact)
 	testing.expect_value(t, action, Action.InputEditExternal)
 }
+
+@(test)
+quit_wait_controls_and_blockers :: proc(t: ^testing.T) {
+	app: App
+	app.quitting = true
+	app.keybinds = default_keybinds()
+	app.busy.paused = true
+
+	kb := keymap_for(&app.keybinds, .QuitWait, .Messages)
+	action, kind := match_chord(kb, []KeyStroke{{key = 'q'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ForceQuit)
+
+	action, kind = match_chord(kb, []KeyStroke{{key = nc.NCKEY_ESC}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.QuitCancel)
+
+	testing.expect(t, quit_can_exit(&app), "no blockers means immediate quit")
+	app.editor.waiting = true
+	testing.expect(t, !quit_can_exit(&app), "editor blocks quit")
+	app.editor.waiting = false
+	app.attach.waiting = true
+	testing.expect(t, !quit_can_exit(&app), "file picker blocks quit")
+	app.attach.waiting = false
+	app.subprocesses = make([dynamic]Proc_Entry)
+	defer delete(app.subprocesses)
+	append(&app.subprocesses, Proc_Entry{label = "mpv"})
+	testing.expect(t, !quit_can_exit(&app), "tracked subprocess blocks quit")
+}

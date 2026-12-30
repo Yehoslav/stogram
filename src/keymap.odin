@@ -26,6 +26,7 @@ Mode :: enum {
 	AuthPrompt,
 	BusyPanel,
 	HelpPanel,
+	QuitWait,
 }
 
 // ── Binding tables ──
@@ -73,6 +74,7 @@ Keybinds :: struct {
 	auth:        Keymap,
 	busy:        Keymap,
 	help:        Keymap,
+	quit_wait:   Keymap,
 }
 
 // ── Default tables ──
@@ -348,6 +350,16 @@ help_bindings := []Binding{
 	{chord = {{key = 'q'}}, action = .HelpClose},
 }
 
+@(private)
+quit_wait_bindings := []Binding{
+	{chord = {{key = 'q'}}, action = .ForceQuit},
+	{chord = {{key = 'q', mods = M_SHIFT}}, action = .ForceQuit},
+	{chord = {{key = 10}}, action = .ForceQuit},
+	{chord = {{key = 13}}, action = .ForceQuit},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .ForceQuit},
+	{chord = {{key = nc.NCKEY_ESC}}, action = .QuitCancel},
+}
+
 default_keybinds :: proc() -> Keybinds {
 	return {
 		normal = {
@@ -366,6 +378,7 @@ default_keybinds :: proc() -> Keybinds {
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
 		busy =        {bindings = busy_bindings,              shared = scroll_bindings, fallback = .Swallow},
 		help =        {bindings = help_bindings,              shared = scroll_bindings, fallback = .Swallow},
+		quit_wait =   {bindings = quit_wait_bindings,         fallback = .Swallow},
 	}
 }
 
@@ -374,6 +387,7 @@ default_keybinds :: proc() -> Keybinds {
 // while the message box is actually focused and typing.
 active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 	focus = app.focus
+	if app.quitting {return .QuitWait, focus}
 	if app.modal.active {
 		if app.modal.type == .SaveAs {return .SaveAs, focus}
 		if app.modal.type == .Delete {return .DeleteModal, focus}
@@ -425,6 +439,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.busy
 	case .HelpPanel:
 		return kb.help
+	case .QuitWait:
+		return kb.quit_wait
 	}
 	return kb.normal[focus]
 }
@@ -598,7 +614,7 @@ handle_unbound :: proc(
 			}
 		}
 		chat_search_recompute(app)
-	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel, .HelpPanel:
+	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel, .HelpPanel, .QuitWait:
 		// no text field targeted
 	}
 }

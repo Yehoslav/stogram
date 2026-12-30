@@ -106,6 +106,7 @@ App :: struct {
 	msg_content_id:         tui.UI_ID,
 	keybinds:               Keybinds,
 	key_state:              KeyState,
+	quitting:               bool,
 	scroll_anchor_id:       i64,
 	scroll_anchor_rel:      int,
 	msg_count_prev:         int,
@@ -114,6 +115,20 @@ App :: struct {
 
 clean_app :: proc(app: ^App) {
 	event_center_shutdown(&app.ev)
+	if app.editor.waiting {
+		_ = os.process_kill(app.editor.process)
+		app.editor.waiting = false
+		cleanup_editor(app)
+	}
+	if app.attach.waiting {
+		_ = os.process_kill(app.attach.process)
+		app.attach.waiting = false
+	}
+	for &e in app.subprocesses {
+		_ = os.process_kill(e.process)
+		delete(e.label)
+	}
+	delete(app.subprocesses)
 	for &chat in &app.chats do destroy_chat(&chat)
 	delete(app.chats)
 	for &chat in &app.hidden_chats do destroy_chat(&chat)
@@ -198,7 +213,6 @@ main :: proc() {
 	tdlib.set_log_verbosity(3)
 
 	td := tdlib.create()
-	defer tdlib.destroy(td)
 
 	ncs, ok := nc.init()
 	if !ok {
@@ -206,6 +220,9 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer nc.destroy(ncs)
+	// Register after nc.destroy so LIFO teardown runs tdlib.destroy while the
+	// terminal still shows the "Quitting…" frame on a slow shutdown.
+	defer tdlib.destroy(td)
 	unblock_resize_signal()
 	// notcurses enables the kitty keyboard protocol (including "report
 	// associated text"). Some terminals then report composed/IME text as a
@@ -269,17 +286,53 @@ main :: proc() {
 	app_loop(&app)
 }
 
+@(private)
+process_msg :: proc(app: ^App, msg: Msg, sample: ^Iter_Sample, had_resize: ^bool) {
+	op_start := time.tick_now()
+	op_name := ""
+	#partial switch m in msg {
+	case TDLibEvent:
+		sample.td_events += 1
+		op_name = diag_td_event_name(m.obj)
+	case KeyPress:
+		sample.key_events += 1
+	case ResizeEvent:
+		had_resize^ = true
+		sample.other_events += 1
+		op_name = "resize"
+	case EditorPoll:
+		sample.other_events += 1
+		op_name = "poll editor"
+	case AttachPoll:
+		sample.other_events += 1
+		op_name = "poll attach"
+	case PasteMsg:
+		sample.other_events += 1
+		op_name = "paste"
+	case PasteTimeout:
+		sample.other_events += 1
+		op_name = "key timeout"
+	}
+	handle_msg(app, msg)
+	op_ms := diag_ms_between(op_start, time.tick_now())
+	if op_ms > sample.max_op_ms do sample.max_op_ms = op_ms
+	if len(op_name) > 0 {
+		diag_record_op(app, op_name, op_ms)
+	}
+	if ev, ok := msg.(TDLibEvent); ok {
+		json.destroy_value(ev.owned, app.ev.alloc)
+	}
+}
+
 app_loop :: proc(app: ^App) {
 	msgs: [dynamic]Msg
 	defer delete(msgs)
 
 	for app.auth.step != .Closing {
-		// Block first: wakes on a keypress, TDLib update, or periodic tick.
-		// The single event consumed here stays in msgs and is processed below
-		// (never cleared out-of-band, so no lost/leaked events).
+		// Block until an event is queued, then drain high-priority events first.
 		diag_set_phase(app, .Wait)
 		wait_start := time.tick_now()
-		event_center_wait(&app.ev, &msgs)
+		event_center_wait(&app.ev)
 		wait_ms := diag_ms_between(wait_start, time.tick_now())
 
 		diag_set_phase(app, .Prepare)
@@ -294,9 +347,14 @@ app_loop :: proc(app: ^App) {
 		if app.attach.waiting {
 			append(&msgs, Msg(AttachPoll{}))
 		}
+		// If quitting and all blocking children finished during prepare, close
+		// without waiting for any remaining queued updates.
+		if app.quitting && quit_can_exit(app) {
+			quit_finish(app)
+		}
 		prep_ms := diag_ms_between(prep_start, time.tick_now())
 
-		had_work := len(msgs) > 0 || len(app.notifications) > 0
+		had_work := len(msgs) > 0 || len(app.notifications) > 0 || app.quitting
 		had_resize := false
 
 		sample: Iter_Sample
@@ -318,41 +376,28 @@ app_loop :: proc(app: ^App) {
 		if len(msgs) > 0 {
 			diag_set_phase(app, .Handle)
 			handle_start := time.tick_now()
+
+			// First pass: keys/resizes/paste/editor polls preempt TDLib
+			// updates, so a quit key is handled before any queued update.
 			for msg in msgs {
-				op_start := time.tick_now()
-				op_name := ""
-				#partial switch m in msg {
-				case TDLibEvent:
-					sample.td_events += 1
-					op_name = diag_td_event_name(m.obj)
-				case KeyPress:
-					sample.key_events += 1
-				case ResizeEvent:
-					had_resize = true
-					sample.other_events += 1
-					op_name = "resize"
-				case EditorPoll:
-					sample.other_events += 1
-					op_name = "poll editor"
-				case AttachPoll:
-					sample.other_events += 1
-					op_name = "poll attach"
-				case PasteMsg:
-					sample.other_events += 1
-					op_name = "paste"
-				case PasteTimeout:
-					sample.other_events += 1
-					op_name = "key timeout"
-				}
-				handle_msg(app, msg)
-				op_ms := diag_ms_between(op_start, time.tick_now())
-				if op_ms > sample.max_op_ms do sample.max_op_ms = op_ms
-				if len(op_name) > 0 {
-					diag_record_op(app, op_name, op_ms)
-				}
-				if ev, ok := msg.(TDLibEvent); ok {
+				if _, is_td := msg.(TDLibEvent); is_td {continue}
+				if app.auth.step == .Closing {break}
+				process_msg(app, msg, &sample, &had_resize)
+			}
+
+			// Second pass: TDLib updates. Once quitting/closing, drop them
+			// (freeing owned JSON) instead of delaying exit.
+			for msg in msgs {
+				ev, is_td := msg.(TDLibEvent)
+				if !is_td {continue}
+				if app.quitting || app.auth.step == .Closing {
 					json.destroy_value(ev.owned, app.ev.alloc)
+					continue
 				}
+				process_msg(app, msg, &sample, &had_resize)
+			}
+			if app.quitting && quit_can_exit(app) {
+				quit_finish(app)
 			}
 			sample.handle_ms = diag_ms_between(handle_start, time.tick_now())
 		}
@@ -360,8 +405,8 @@ app_loop :: proc(app: ^App) {
 
 		draw_timings: Draw_Timings
 		present_ms: f64
-		if had_work || app.busy.open {
-			if had_resize {
+		if (had_work || app.busy.open) && (app.auth.step != .Closing || app.quitting) {
+			if had_resize && app.auth.step != .Closing {
 				// Refresh BEFORE drawing the new frame: notcurses_resize() inside
 				// refresh() updates stdplane geometry, then the screen is cleared
 				// and the previous text frame is repainted. The normal render
@@ -415,7 +460,7 @@ app_loop :: proc(app: ^App) {
 		clear(&msgs)
 
 		// Set the timer cadence from current scheduled work before the next block.
-		sync.atomic_store(&app.ev.poll_ms, next_poll_ms(app))
+		event_center_set_poll_ms(&app.ev, next_poll_ms(app))
 	}
 }
 
@@ -540,6 +585,7 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	build_help_panel(app, cols, rows)
 	build_notifications(app, cols)
 	build_chord_popup(app, cols, rows)
+	build_quit_overlay(app, cols, rows)
 
 	timings.build_ms = diag_ms_between(build_start, time.tick_now())
 

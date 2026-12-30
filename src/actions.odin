@@ -20,6 +20,8 @@ KEY_JUMP_FIRST_NEW :: 'u'
 Action :: enum {
 	// global
 	Quit,
+	ForceQuit,
+	QuitCancel,
 
 	// navigation / focus
 	SwitchFocus,
@@ -131,6 +133,41 @@ input_text_w :: proc(app: ^App, mode: Mode) -> int {
 	return max(avail - INPUT_PREFIX_WIDTH, 1)
 }
 
+// quit_can_exit reports whether all child processes that should finish before
+// exit have completed.
+quit_can_exit :: proc(app: ^App) -> bool {
+	return !app.editor.waiting && !app.attach.waiting && len(app.subprocesses) == 0
+}
+
+// quit_abort_blockers forcibly terminates child processes that are blocking
+// shutdown (used by force quit).
+quit_abort_blockers :: proc(app: ^App) {
+	if app.editor.waiting {
+		_ = os.process_kill(app.editor.process)
+		app.editor.waiting = false
+		cleanup_editor(app)
+	}
+	if app.attach.waiting {
+		_ = os.process_kill(app.attach.process)
+		app.attach.waiting = false
+		cleanup_attach_tmp(app)
+	}
+	for &e in app.subprocesses {
+		_ = os.process_kill(e.process)
+		delete(e.label)
+	}
+	clear(&app.subprocesses)
+}
+
+// quit_finish transitions the app into closing; no further TDLib updates are
+// processed and the main loop exits promptly.
+quit_finish :: proc(app: ^App) {
+	if app.auth.step == .Closing {return}
+	app.quitting = true
+	tdlib.send(app.td, tdlib.close())
+	app.auth.step = .Closing
+}
+
 // reply_target_setup fills the input box's reply context from the cursor
 // message. Shared by the inline `r` and external-editor `R` actions.
 @(private)
@@ -186,19 +223,27 @@ dispatch_action :: proc(
 		scroll_handle(app, a, mode, focus)
 
 	case .Quit:
-		if app.input_box.is_typing {return}
-		if app.editor.waiting {
-			_ = os.process_kill(app.editor.process)
-			app.editor.waiting = false
-			cleanup_editor(app)
+		if app.input_box.is_typing || app.auth.step == .Closing {return}
+		if app.quitting {return}
+		if quit_can_exit(app) {
+			quit_finish(app)
+			return
 		}
-		for &e in app.subprocesses {
-			_ = os.process_kill(e.process)
-			delete(e.label)
+		// Wait for subprocesses (editor, file picker, tracked children) while
+		// showing an overlay that explains why and offers force quit/cancel.
+		app.quitting = true
+		app.key_state.len = 0
+
+	case .ForceQuit:
+		if !app.quitting || app.auth.step == .Closing {return}
+		quit_abort_blockers(app)
+		quit_finish(app)
+
+	case .QuitCancel:
+		if app.quitting && app.auth.step != .Closing {
+			app.quitting = false
+			app.key_state.len = 0
 		}
-		delete(app.subprocesses)
-		tdlib.send(app.td, tdlib.close())
-		app.auth.step = .Closing
 
 	case .SwitchFocus:
 		if app.focus == .Chats && app.active_idx >= 0 {

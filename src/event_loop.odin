@@ -3,7 +3,6 @@ package main
 import "core:encoding/json"
 import "core:mem"
 import "core:sync"
-import "core:sync/chan"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
@@ -46,16 +45,13 @@ unblock_resize_signal :: proc() {
 	_ = posix.pthread_sigmask(.UNBLOCK, &set, nil)
 }
 
-// RawEvent is a single unified message pushed to the event channel by
-// background reader threads and consumed by the main loop.
+// RawEvent is a single unified message pushed by background reader threads
+// and consumed by the main loop.
 //
-// Approach C: instead of one thread + poll() on fds (Approach A), we run
-// dedicated reader threads for TDLib and the keyboard, each blocking in its
-// own blocking primitive. Both push into one buffered channel; the main loop
-// does a single blocking chan.recv() which returns instantly on a keypress, a
-// TDLib update, a resize signal, or a periodic tick. Idle CPU is ~0% (main
-// blocked in recv, key thread sleeping between probes, TDLib thread blocked in
-// receive).
+// Events are split into two priority queues: keys/resizes are high priority
+// and always drained before TDLib updates. This lets a quit key preempt a burst
+// of queued updates instead of waiting behind them. Main blocks on a condition
+// variable while both queues are empty, so idle CPU remains ~0%.
 RawEvent :: union {
 	TDEvent,
 	KeyEvent,
@@ -75,8 +71,25 @@ ResizeEvent :: struct {}
 
 TickEvent :: struct {}
 
+EVENT_HIGH_CAP :: 128
+EVENT_LOW_CAP :: 256
+EVENT_LOW_BATCH :: 16 // max TDLib/tick events drained per loop iteration
+
+EventQueue :: struct {
+	mu:         sync.Mutex,
+	has_events: sync.Cond,
+	space:      sync.Cond,
+	timer_cond: sync.Cond,
+	high:       [EVENT_HIGH_CAP]RawEvent,
+	high_head:  int,
+	high_len:   int,
+	low:        [EVENT_LOW_CAP]RawEvent,
+	low_head:   int,
+	low_len:    int,
+}
+
 EventCenter :: struct {
-	rawq:              chan.Chan(RawEvent),
+	q:                 EventQueue,
 	stop:              b32,
 	started:           bool,
 	poll_ms:           i64, // atomic; timer cadence (<=0 means slow idle cadence)
@@ -95,8 +108,12 @@ EventCenter :: struct {
 // idle cadence for the timer thread when poll_ms <= 0 (ms).
 EVENT_IDLE_MS :: 200
 
+// Reader poll timeouts. They bound how long shutdown can spend joining the
+// TDLib/key threads, since those calls are not directly interruptible.
+TD_RECEIVE_TIMEOUT :: 0.1
+KEY_POLL_TIMEOUT_MS :: 80
+
 event_center_init :: proc(ec: ^EventCenter, td: tdlib.Client, ncs: ^nc.Notcurses, alloc: mem.Allocator, cap := 256) -> bool {
-	ec.rawq, _ = chan.create(chan.Chan(RawEvent), cap, allocator = alloc)
 	ec.td = td
 	ec.ncs = ncs
 	ec.alloc = alloc
@@ -150,15 +167,21 @@ event_center_shutdown :: proc(ec: ^EventCenter) {
 		return
 	}
 	ec.started = false
+	// Wake any producer blocked on a full queue and all waiters, then join.
+	sync.lock(&ec.q.mu)
 	ec.stop = true
+	sync.broadcast(&ec.q.has_events)
+	sync.broadcast(&ec.q.space)
+	sync.broadcast(&ec.q.timer_cond)
+	sync.unlock(&ec.q.mu)
 	// Wake the resize watcher's blocking pipe read so it can observe stop.
 	if ec.resize_installed {
 		wake := u8(1)
 		_ = posix.write(ec.resize_pipe[1], cast([^]byte)&wake, 1)
 	}
-	// td_receive returns within 0.25s in the reader, so the td thread exits
-	// promptly. The key thread probes at EVENT_KEY_SLEEP and the timer at
-	// EVENT_IDLE_MS, so both also exit within a bounded time.
+	// td_receive returns within TD_RECEIVE_TIMEOUT and the key reader within
+	// KEY_POLL_TIMEOUT_MS; the timer waits on timer_cond and is woken by the
+	// shutdown broadcast. All joins therefore stay short.
 	thread.destroy(ec.t_td)
 	thread.destroy(ec.t_key)
 	thread.destroy(ec.t_timer)
@@ -172,36 +195,101 @@ event_center_shutdown :: proc(ec: ^EventCenter) {
 		_ = posix.close(ec.resize_pipe[1])
 		ec.resize_installed = false
 	}
-	chan.destroy(ec.rawq)
+	// Free any TDLib JSON values still sitting in the queues.
+	sync.lock(&ec.q.mu)
+	for {
+		ev, ok := event_queue_pop_locked(&ec.q)
+		if !ok {break}
+		if td, is_td := ev.(TDEvent); is_td {
+			json.destroy_value(td.val, ec.alloc)
+		}
+	}
+	sync.unlock(&ec.q.mu)
+}
+
+@(private)
+event_queue_push_locked :: proc(q: ^EventQueue, ev: RawEvent, high: bool) -> bool {
+	if high {
+		if q.high_len >= EVENT_HIGH_CAP {return false}
+		idx := (q.high_head + q.high_len) % EVENT_HIGH_CAP
+		q.high[idx] = ev
+		q.high_len += 1
+	} else {
+		if q.low_len >= EVENT_LOW_CAP {return false}
+		idx := (q.low_head + q.low_len) % EVENT_LOW_CAP
+		q.low[idx] = ev
+		q.low_len += 1
+	}
+	return true
+}
+
+@(private)
+event_queue_pop_locked :: proc(q: ^EventQueue) -> (RawEvent, bool) {
+	if q.high_len > 0 {
+		ev := q.high[q.high_head]
+		q.high_head = (q.high_head + 1) % EVENT_HIGH_CAP
+		q.high_len -= 1
+		return ev, true
+	}
+	if q.low_len > 0 {
+		ev := q.low[q.low_head]
+		q.low_head = (q.low_head + 1) % EVENT_LOW_CAP
+		q.low_len -= 1
+		return ev, true
+	}
+	return {}, false
+}
+
+// event_queue_push enqueues with backpressure (blocking while the target queue
+// is full), returning false if the event loop is shutting down.
+event_queue_push :: proc(ec: ^EventCenter, ev: RawEvent, high: bool) -> bool {
+	sync.lock(&ec.q.mu)
+	defer sync.unlock(&ec.q.mu)
+	for !ec.stop {
+		if event_queue_push_locked(&ec.q, ev, high) {
+			sync.signal(&ec.q.has_events)
+			return true
+		}
+		sync.wait(&ec.q.space, &ec.q.mu)
+	}
+	return false
+}
+
+// event_queue_try_push enqueues without blocking (for optional timer ticks).
+event_queue_try_push :: proc(ec: ^EventCenter, ev: RawEvent, high: bool) -> bool {
+	sync.lock(&ec.q.mu)
+	defer sync.unlock(&ec.q.mu)
+	if ec.stop || !event_queue_push_locked(&ec.q, ev, high) {
+		return false
+	}
+	sync.signal(&ec.q.has_events)
+	return true
 }
 
 td_reader_proc :: proc(t: ^thread.Thread) {
 	ec := cast(^EventCenter)t.data
 	for !ec.stop {
-		val, ok := tdlib.receive_owned(ec.td, 0.25, allocator = ec.alloc)
+		val, ok := tdlib.receive_owned(ec.td, TD_RECEIVE_TIMEOUT, allocator = ec.alloc)
 		if !ok {
 			continue
 		}
-		// Buffered channel w/ blocking send -> backpressure: if the main loop
-		// falls behind, this thread blocks instead of leaking memory.
-		if !chan.send(ec.rawq, RawEvent(TDEvent{val})) {
+		// Blocking push gives backpressure: if the main loop falls behind,
+		// this thread blocks instead of leaking unbounded memory.
+		if !event_queue_push(ec, RawEvent(TDEvent{val}), false) {
 			json.destroy_value(val, ec.alloc)
 		}
 	}
 }
 
-// Key reader thread. Uses notcurses_get() with a 1ms timeout: blocks inside
+// Key reader thread. Uses notcurses_get() with a 120ms timeout: blocks inside
 // notcurses' own input layer (keeps all key decoding), returns instantly on a
 // key, and returns on timeout so the loop re-checks the stop flag for clean
-// shutdown. Latency ~1ms at ~0% idle CPU.
+// shutdown. Key events are pushed to the high-priority queue.
 key_reader_proc :: proc(t: ^thread.Thread) {
 	ec := cast(^EventCenter)t.data
-	// notcurses_get with a timeout: blocks inside notcurses' own input
-	// layer (kept all key decoding), returns instantly on a key, and returns
-	// on timeout so the loop re-checks the stop flag for clean shutdown.
 	for !ec.stop {
-		if _, ni, ok := nc.get_timeout(ec.ncs, 120); ok {
-			chan.send(ec.rawq, RawEvent(KeyEvent{ni}))
+		if _, ni, ok := nc.get_timeout(ec.ncs, KEY_POLL_TIMEOUT_MS); ok {
+			_ = event_queue_push(ec, RawEvent(KeyEvent{ni}), true)
 		}
 	}
 }
@@ -226,31 +314,47 @@ resize_watcher_proc :: proc(t: ^thread.Thread) {
 			continue
 		}
 		if ec.stop {break}
-		for !ec.stop {
-			if chan.try_send(ec.rawq, RawEvent(ResizeEvent{})) {break}
-			time.sleep(time.Millisecond)
-		}
+		_ = event_queue_push(ec, RawEvent(ResizeEvent{}), true)
 	}
 }
 
 timer_proc :: proc(t: ^thread.Thread) {
 	ec := cast(^EventCenter)t.data
-	idle_ms := EVENT_IDLE_MS * time.Millisecond
 	for !ec.stop {
 		ms := sync.atomic_load(&ec.poll_ms)
-		if ms > 0 {
-			// Scheduled work pending (subprocesses/editor/attach or a
-			// notification to redraw): sleep the cadence, then wake the main
-			// loop with a tick.
-			time.sleep(time.Duration(ms) * time.Millisecond)
-			if ec.stop { return }
-			_ = chan.try_send(ec.rawq, RawEvent(TickEvent{}))
-		} else {
-			// Idle: no scheduled work. Sleep a stride just to re-read poll_ms
-			// and check the stop flag, but emit NOTHING — the main loop stays
-			// blocked in recv until a real keypress or TDLib update arrives.
-			time.sleep(idle_ms)
+		wait_ms := ms > 0 ? ms : EVENT_IDLE_MS
+		// Waiting on timer_cond lets shutdown wake the timer immediately
+		// instead of sleeping out the full cadence.
+		sync.lock(&ec.q.mu)
+		if ec.stop {
+			sync.unlock(&ec.q.mu)
+			return
 		}
+		timed_out := !sync.cond_wait_with_timeout(
+			&ec.q.timer_cond,
+			&ec.q.mu,
+			time.Duration(wait_ms) * time.Millisecond,
+		)
+		stop := ec.stop
+		sync.unlock(&ec.q.mu)
+		if stop {return}
+		if timed_out && ms > 0 {
+			// Scheduled work pending (subprocesses/editor/attach or a
+			// notification to redraw): wake the main loop with a tick.
+			_ = event_queue_try_push(ec, RawEvent(TickEvent{}), false)
+		}
+	}
+}
+
+// event_center_set_poll_ms updates the timer cadence and wakes the timer so a
+// newly shortened cadence takes effect immediately.
+event_center_set_poll_ms :: proc(ec: ^EventCenter, ms: i64) {
+	old := sync.atomic_load(&ec.poll_ms)
+	sync.atomic_store(&ec.poll_ms, ms)
+	if ms != old {
+		sync.lock(&ec.q.mu)
+		sync.signal(&ec.q.timer_cond)
+		sync.unlock(&ec.q.mu)
 	}
 }
 
@@ -272,34 +376,48 @@ push_raw :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg, ev: RawEvent) {
 	}
 }
 
-// non-blocking drain of the raw event channel into msgs; returns count.
+// Drain queued events into msgs, always taking all high-priority events first,
+// then at most EVENT_LOW_BATCH normal-priority events. Bounding the low batch
+// keeps key/quit responsiveness while still batching ordinary TDLib updates.
 event_center_drain :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg) -> int {
+	sync.lock(&ec.q.mu)
+	defer sync.unlock(&ec.q.mu)
 	n := 0
-	for {
-		ev, ok := chan.try_recv(ec.rawq)
-		if !ok {
-			break
-		}
+	for ec.q.high_len > 0 {
+		ev, _ := event_queue_pop_locked(&ec.q)
 		push_raw(ec, msgs, ev)
 		n += 1
+	}
+	low_n := 0
+	for low_n < EVENT_LOW_BATCH && ec.q.low_len > 0 {
+		ev, _ := event_queue_pop_locked(&ec.q)
+		push_raw(ec, msgs, ev)
+		n += 1
+		low_n += 1
+	}
+	if n > 0 {
+		sync.broadcast(&ec.q.space)
 	}
 	return n
 }
 
-// blocking receive of a single raw event, pushed into msgs. Returns when the
-// channel is non-empty (a keypress, TDLib update, or tick). This is the idle
-// wait point: main blocks here, so idle CPU is ~0%.
-event_center_wait :: proc(ec: ^EventCenter, msgs: ^[dynamic]Msg) {
-	ev, ok := chan.recv(ec.rawq)
-	if ok {
-		push_raw(ec, msgs, ev)
+// event_center_wait blocks until either priority queue is non-empty (or the
+// loop is stopping). This is the idle wait point: main sleeps here, so idle
+// CPU is ~0%. Call event_center_drain afterwards to collect events.
+event_center_wait :: proc(ec: ^EventCenter) {
+	sync.lock(&ec.q.mu)
+	defer sync.unlock(&ec.q.mu)
+	for ec.q.high_len == 0 && ec.q.low_len == 0 && !ec.stop {
+		sync.wait(&ec.q.has_events, &ec.q.mu)
 	}
 }
 
 // Poll cadence (ms) for the next scheduled work, or <= 0 for idle.
 next_poll_ms :: proc(app: ^App) -> i64 {
 	base: i64 = -1
-	if len(app.paste.prefix) > 0 {
+	if app.quitting {
+		base = 50
+	} else if len(app.paste.prefix) > 0 {
 		remaining := PASTE_PREFIX_TIMEOUT - time.since(app.paste.prefix_started)
 		if remaining < 0 {remaining = 0}
 		ms := i64(time.duration_milliseconds(remaining))

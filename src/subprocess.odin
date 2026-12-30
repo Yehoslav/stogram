@@ -71,6 +71,7 @@ handle_editor_done :: proc(app: ^App) {
 	if w_err != nil || !state.exited {return}
 	app.editor.waiting = false
 	defer cleanup_editor(app)
+	if app.quitting {return}
 
 	if !state.success {
 		push_notification(
@@ -391,6 +392,7 @@ handle_attach_done :: proc(app: ^App) {
 	if w_err != nil || !state.exited {return}
 	app.attach.waiting = false
 	defer cleanup_attach_tmp(app)
+	if app.quitting {return}
 
 	paths := read_chooser_paths(app)
 	defer {

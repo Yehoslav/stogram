@@ -23,6 +23,7 @@ Mode :: enum {
 	SaveAs,
 	ProcsPanel,
 	TopicsPanel,
+	MarksPanel,
 	AuthPrompt,
 	BusyPanel,
 	HelpPanel,
@@ -61,6 +62,12 @@ KeyState :: struct {
 	focus:   FocusPane,
 }
 
+Mark_Prefix :: enum {
+	None,
+	Set,
+	Jump,
+}
+
 Keybinds :: struct {
 	normal:      [FocusPane]Keymap, // per-pane Normal-mode tables
 	insert:      Keymap,
@@ -71,6 +78,7 @@ Keybinds :: struct {
 	save_as:     Keymap,
 	procs:       Keymap,
 	topics:      Keymap,
+	marks:       Keymap,
 	auth:        Keymap,
 	busy:        Keymap,
 	help:        Keymap,
@@ -122,6 +130,7 @@ chats_normal_bindings := []Binding{
 	{chord = {{key = '['}}, action = .FolderPrev},
 	{chord = {{key = ']'}}, action = .FolderNext},
 	{chord = {{key = 't'}}, action = .ToggleTopics},
+	{chord = {{key = 'm', mods = M_SHIFT}}, action = .OpenMarksPanel},
 	{chord = {{key = 'p', mods = M_SHIFT}}, action = .OpenProcsPanel},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
 	{chord = {{key = '?'}}, action = .OpenHelpPanel},
@@ -142,8 +151,8 @@ msg_normal_bindings := []Binding{
 	{chord = {{key = 's'}}, action = .SaveMedia},
 	{chord = {{key = 'g'}, {key = 'i'}}, action = .ToggleChatInfo},
 	{chord = {{key = 'f', mods = M_SHIFT}}, action = .ToggleAutoscroll},
-	{chord = {{key = 'm'}}, action = .ToggleMark},
-	{chord = {{key = 'm', mods = M_SHIFT}}, action = .ClearMarks},
+	{chord = {{key = 'v'}}, action = .ToggleSelection},
+	{chord = {{key = 'v', mods = M_SHIFT}}, action = .ClearSelection},
 	{chord = {{key = 'y'}}, action = .Yank},
 	{chord = {{key = 'p'}, {key = 'y'}}, action = .ForwardYank},
 	{chord = {{key = 'o'}}, action = .ExpandMessage},
@@ -165,6 +174,7 @@ msg_normal_bindings := []Binding{
 	{chord = {{key = '['}}, action = .FolderPrev},
 	{chord = {{key = ']'}}, action = .FolderNext},
 	{chord = {{key = 't'}}, action = .ToggleTopics},
+	{chord = {{key = 'm', mods = M_SHIFT}}, action = .OpenMarksPanel},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
 	{chord = {{key = '?'}}, action = .OpenHelpPanel},
 	{chord = {{key = 'q'}}, action = .Quit},
@@ -333,6 +343,16 @@ topics_bindings := []Binding{
 }
 
 @(private)
+marks_bindings := []Binding{
+	{chord = {{key = nc.NCKEY_ESC}}, action = .MarksClose},
+	{chord = {{key = 'q'}}, action = .MarksClose},
+	{chord = {{key = 'm', mods = M_SHIFT}}, action = .MarksClose},
+	{chord = {{key = 10}}, action = .MarksSelect},
+	{chord = {{key = 13}}, action = .MarksSelect},
+	{chord = {{key = nc.NCKEY_ENTER}}, action = .MarksSelect},
+}
+
+@(private)
 busy_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_ESC}}, action = .BusyClose},
 	{chord = {{key = 'b'}}, action = .BusyClose},
@@ -375,6 +395,7 @@ default_keybinds :: proc() -> Keybinds {
 		save_as =     {bindings = save_as_bindings,           fallback = .InsertChar},
 		procs =       {bindings = procs_bindings,             shared = scroll_bindings, fallback = .Swallow},
 		topics =      {bindings = topics_bindings,            shared = scroll_bindings, fallback = .Swallow},
+		marks =       {bindings = marks_bindings,             shared = scroll_bindings, fallback = .Swallow},
 		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
 		busy =        {bindings = busy_bindings,              shared = scroll_bindings, fallback = .Swallow},
 		help =        {bindings = help_bindings,              shared = scroll_bindings, fallback = .Swallow},
@@ -399,6 +420,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 	if app.chat_search.active {return .ChatSearch, focus}
 	if app.procs_panel.open {return .ProcsPanel, focus}
 	if app.topics.open {return .TopicsPanel, focus}
+	if app.marks_panel.open {return .MarksPanel, focus}
 	if app.focus == .Auth {
 		#partial switch app.auth.step {
 		case .EnterPhone, .EnterCode, .EnterPassword:
@@ -433,6 +455,8 @@ keymap_for :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> Keymap {
 		return kb.procs
 	case .TopicsPanel:
 		return kb.topics
+	case .MarksPanel:
+		return kb.marks
 	case .AuthPrompt:
 		return kb.auth
 	case .BusyPanel:
@@ -497,6 +521,29 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 
 	mode, focus := active_mode(app)
 	kb := keymap_for(&app.keybinds, mode, focus)
+
+	if mode != .Normal || focus == .Auth {
+		app.mark_prefix = .None
+	} else if app.mark_prefix != .None {
+		if _, ok := mark_letter_index(stroke); ok {
+			action := app.mark_prefix == .Set ? Action.SetMark : Action.JumpMark
+			app.mark_prefix = .None
+			app.key_state.len = 0
+			dispatch_action(app, action, mode, focus, stroke, ni)
+			diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+			return
+		}
+		app.mark_prefix = .None
+	} else if app.key_state.len == 0 && stroke.mods == {} {
+		switch stroke.key {
+		case 'm':
+			app.mark_prefix = .Set
+			return
+		case '\'', '`':
+			app.mark_prefix = .Jump
+			return
+		}
+	}
 
 	if app.key_state.len > 0 &&
 	   (app.key_state.mode != mode || app.key_state.focus != focus) {
@@ -614,7 +661,7 @@ handle_unbound :: proc(
 			}
 		}
 		chat_search_recompute(app)
-	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .BusyPanel, .HelpPanel, .QuitWait:
+	case .Normal, .Modal, .DeleteModal, .ProcsPanel, .TopicsPanel, .MarksPanel, .BusyPanel, .HelpPanel, .QuitWait:
 		// no text field targeted
 	}
 }

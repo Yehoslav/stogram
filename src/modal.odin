@@ -200,3 +200,83 @@ build_quit_overlay :: proc(app: ^App, cols, rows: int) {
 		tui.text(&app.ui, fmt.tprintf("qw_%d", i), tui.fixed_h(1), text, fg, app.theme.modal_bg)
 	}
 }
+
+Marks_Panel :: struct {
+	open: bool,
+	sel:  int,
+}
+
+// build_marks_panel displays the app-wide message mark registry. The selection
+// follows valid marks (a-z), and Enter jumps to the highlighted mark.
+build_marks_panel :: proc(app: ^App, cols, rows: int) {
+	p := &app.marks_panel
+	if !p.open {return}
+
+	letters, n := valid_mark_letters(app)
+	p.sel = clamp(p.sel, 0, max(n - 1, 0))
+
+	body_rows := max(min(max(n, 1), max(rows - 5, 1)), 1)
+	first := 0
+	if n > body_rows {
+		first = clamp(p.sel - body_rows / 2, 0, n - body_rows)
+	}
+	w := min(max(cols - 2, 10), 82)
+	h := body_rows + 3
+
+	tui.begin_floating(
+		&app.ui,
+		"marks_panel",
+		.Center,
+		w,
+		h,
+		opts = {bg = app.theme.modal_bg, fg = app.theme.modal_title, draw_border = true},
+	)
+	tui.text(
+		&app.ui,
+		"marks_hdr",
+		tui.fixed_h(1),
+		" marks — j/k select · Enter jump · Esc/M close ",
+		app.theme.accent,
+		app.theme.modal_bg,
+		{.Bold},
+	)
+
+	if n == 0 {
+		tui.text(
+			&app.ui,
+			"marks_empty",
+			tui.fixed_h(1),
+			" no marks set (m{a-z} to set)",
+			app.theme.text_dim,
+			app.theme.modal_bg,
+		)
+		return
+	}
+
+	for row in 0 ..< body_rows {
+		idx := first + row
+		if idx >= n {break}
+		letter := letters[idx]
+		mark := app.marks[letter]
+		chat_title := "Unknown chat"
+		if c := find_chat_anywhere(app, mark.chat_id); c != nil {
+			chat_title = c.title
+		}
+		when_str := mark.date != 0 ? format_time(mark.date) : "          "
+		snippet := mark.snippet != "" ? mark.snippet : "[message]"
+		selected := idx == p.sel
+		marker := selected ? '>' : ' '
+		line := fmt.tprintf(
+			"%c %c  %s  %s  %s",
+			marker,
+			rune('a' + letter),
+			chat_title,
+			when_str,
+			snippet,
+		)
+		line = grapheme_truncate(line, max(w - 4, 1))
+		fg := selected ? app.theme.cursor_fg : app.theme.text_primary
+		bg := selected ? app.theme.cursor_bg : app.theme.modal_bg
+		tui.text(&app.ui, fmt.tprintf("mp_%d", row), tui.fixed_h(1), line, fg, bg)
+	}
+}

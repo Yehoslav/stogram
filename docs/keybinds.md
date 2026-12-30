@@ -29,6 +29,7 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `[` / `]` | Previous / next folder |
 | `t` | Toggle topics panel |
 | `P` | Open subprocess panel |
+| `M` | Open marks registry |
 | `b` | Open busy diagnostics |
 | `?` | Open keybind help |
 | `q` | Quit |
@@ -42,9 +43,11 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `i` / `I` | Compose new message / compose in external editor |
 | `r` / `R` | Reply / reply in external editor |
 | `c` / `C` | Change (edit) message / change in external editor |
-| `s` | Save media |
-| `m` / `M` | Toggle mark / clear marks |
-| `y` | Yank selected/marked messages |
+| `s` | Save media (bulk download/save when multiple messages selected) |
+| `v` / `V` | Toggle message selection / clear selection |
+| `m{a-z}` / `'{a-z}` / `` `{a-z} `` | Set / jump to named message mark |
+| `M` | Open marks registry |
+| `y` | Yank selected messages (or cursor message) |
 | `p y` | Forward yanked messages |
 | `o` | Expand/collapse message |
 | `Enter` | Open media |
@@ -83,6 +86,8 @@ Available in the chat list, messages, procs/topics/busy panels:
 
 - **Procs**: `Esc`/`P` close, `d p` kill selected process, shared scroll keys.
 - **Topics**: `Esc`/`t` close, `Enter` select, shared scroll keys.
+- **Marks**: `M` opens the mark registry; `j`/`k` select, `Enter` jump,
+  `Esc`/`M`/`q` close.
 - **Busy**: `Esc`/`b`/`q` close, `Space`/`p` pause, `r` reset, shared scroll keys.
 - **Chat search**: `Enter` submit, `Esc` cancel, `j`/`k`/arrows move matches.
 - **Keybind help**: `?` opens a scrollable window listing every binding;
@@ -98,8 +103,10 @@ Available in the chat list, messages, procs/topics/busy panels:
   chord `y` + `Enter`. Bare `Enter` does **not** confirm deletion.
 - Forward yanked messages: `p y` chord, not a single key.
 - Kill subprocess: `d p` chord, not a single key.
-- Clearing marks: `M` (Shift+m), not `Esc`, so leaving normal mode/overlays
+- Clearing selection: `V` (Shift+v), not `Esc`, so leaving normal mode/overlays
   doesn't accidentally drop a selection.
+- Marks: `m{letter}` sets an app-wide mark (letters `a-z`); `'{letter}` or
+  `` `{letter} `` jumps to that chat/message, loading surrounding history if needed.
 - `Ctrl+d` is reserved for generic page-down; it does not delete anything.
 
 ## Chord feedback

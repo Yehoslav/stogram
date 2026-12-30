@@ -13,6 +13,7 @@ Scroll_Target :: enum {
 	Messages,
 	Procs,
 	Topics,
+	Marks,
 	Busy,
 	ChatSearch,
 	Help,
@@ -31,6 +32,8 @@ scroll_target_for :: proc(mode: Mode, focus: FocusPane) -> Scroll_Target {
 		return .Procs
 	case .TopicsPanel:
 		return .Topics
+	case .MarksPanel:
+		return .Marks
 	case .BusyPanel:
 		return .Busy
 	case .ChatSearch:
@@ -52,6 +55,8 @@ scroll_handle :: proc(app: ^App, a: Action, mode: Mode, focus: FocusPane) {
 		scroll_procs(app, a)
 	case .Topics:
 		scroll_topics(app, a)
+	case .Marks:
+		scroll_marks(app, a)
 	case .Busy:
 		scroll_busy(app, a)
 	case .ChatSearch:
@@ -166,6 +171,32 @@ scroll_procs :: proc(app: ^App, a: Action) {
 		idx += scroll_page_rows(app)
 	case .ScrollPageUp:
 		idx -= scroll_page_rows(app)
+	case .ScrollFirst:
+		idx = 0
+	case .ScrollLast:
+		idx = n - 1
+	case:
+		return
+	}
+	p.sel = clamp(idx, 0, n - 1)
+}
+
+@(private)
+scroll_marks :: proc(app: ^App, a: Action) {
+	_, n := valid_mark_letters(app)
+	if n == 0 {return}
+	p := &app.marks_panel
+	idx := clamp(p.sel, 0, n - 1)
+	page := max(app.cached_root_height - 5, 1)
+	#partial switch a {
+	case .ScrollDown:
+		idx += 1
+	case .ScrollUp:
+		idx -= 1
+	case .ScrollPageDown:
+		idx += page
+	case .ScrollPageUp:
+		idx -= page
 	case .ScrollFirst:
 		idx = 0
 	case .ScrollLast:

@@ -25,7 +25,7 @@ action_description :: proc(a: Action) -> string {
 	case .JumpToReply: return "jump to replied-to message"
 	case .JumpToFirstNew: return "jump before first new message"
 	case .OpenMedia: return "open media"
-	case .ClearMarks: return "clear marks"
+	case .ClearSelection: return "clear selection"
 	case .StartInsert: return "compose message"
 	case .StartInsertEditor: return "compose message in editor"
 	case .Reply: return "reply"
@@ -35,8 +35,13 @@ action_description :: proc(a: Action) -> string {
 	case .SaveMedia: return "save media"
 	case .ToggleChatInfo: return "toggle chat info"
 	case .ToggleAutoscroll: return "toggle autoscroll"
-	case .ToggleMark: return "toggle mark"
-	case .Yank: return "yank selected/marked messages"
+	case .ToggleSelection: return "toggle selection"
+	case .SetMark: return "set message mark"
+	case .JumpMark: return "jump to message mark"
+	case .OpenMarksPanel: return "open marks"
+	case .MarksClose: return "close marks"
+	case .MarksSelect: return "jump to selected mark"
+	case .Yank: return "yank selected messages"
 	case .ForwardYank: return "forward yanked messages"
 	case .ExpandMessage: return "expand/collapse message"
 	case .DeleteMessage: return "delete message(s)"
@@ -338,6 +343,17 @@ help_add_bindings :: proc(lines: ^[dynamic]Help_Line, bindings: []Binding, app: 
 }
 
 @(private)
+help_add_note :: proc(lines: ^[dynamic]Help_Line, text: string, app: ^App) {
+	append(
+		lines,
+		Help_Line {
+			text = fmt.tprintf(" %s", text),
+			fg = app.theme.text_primary,
+		},
+	)
+}
+
+@(private)
 help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 	lines := make([dynamic]Help_Line, 0, 256, context.temp_allocator)
 
@@ -349,6 +365,10 @@ help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 
 	help_add_header(&lines, "Messages", app)
 	help_add_bindings(&lines, msg_normal_bindings, app)
+
+	help_add_header(&lines, "Marks", app)
+	help_add_note(&lines, "m{a-z}                  set message mark", app)
+	help_add_note(&lines, "'{a-z} / `{a-z}         jump to message mark", app)
 
 	help_add_header(&lines, "Compose / edit input", app)
 	help_add_bindings(&lines, insert_bindings, app)
@@ -376,6 +396,9 @@ help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 
 	help_add_header(&lines, "Topics panel", app)
 	help_add_bindings(&lines, topics_bindings, app)
+
+	help_add_header(&lines, "Marks panel", app)
+	help_add_bindings(&lines, marks_bindings, app)
 
 	help_add_header(&lines, "Busy diagnostics", app)
 	help_add_bindings(&lines, busy_bindings, app)

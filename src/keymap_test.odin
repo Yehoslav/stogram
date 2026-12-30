@@ -295,6 +295,52 @@ help_panel_bindings :: proc(t: ^testing.T) {
 }
 
 @(test)
+selection_and_mark_keys :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	msg := keymap_for(&kbs, .Normal, .Messages)
+	action, kind := match_chord(msg, []KeyStroke{{key = 'v'}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ToggleSelection)
+	action, kind = match_chord(msg, []KeyStroke{{key = 'v', mods = M_SHIFT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.ClearSelection)
+
+	app: App
+	app.focus = .Messages
+	app.active_idx = -1
+	app.keybinds = kbs
+	app.busy.paused = true
+
+	action, kind = match_chord(msg, []KeyStroke{{key = 'm', mods = M_SHIFT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.OpenMarksPanel)
+	marks_kb := keymap_for(&kbs, .MarksPanel, .Messages)
+	action, kind = match_chord(marks_kb, []KeyStroke{{key = nc.NCKEY_ENTER}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.MarksSelect)
+	action, kind = match_chord(marks_kb, []KeyStroke{{key = nc.NCKEY_ESC}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.MarksClose)
+
+	// `m` enters mark-set prefix; the next letter is consumed as the mark name.
+	handle_key(&app, nc.NcInput{id = 'm'})
+	testing.expect_value(t, app.mark_prefix, Mark_Prefix.Set)
+	handle_key(&app, nc.NcInput{id = 'a'})
+	testing.expect_value(t, app.mark_prefix, Mark_Prefix.None)
+
+	// `'` / backtick enter jump prefix; Esc cancels it and falls through.
+	handle_key(&app, nc.NcInput{id = '\''})
+	testing.expect_value(t, app.mark_prefix, Mark_Prefix.Jump)
+	handle_key(&app, nc.NcInput{id = 27})
+	testing.expect_value(t, app.mark_prefix, Mark_Prefix.None)
+
+	idx, ok := mark_letter_index(KeyStroke{key = 'z'})
+	testing.expect(t, ok && idx == 25, "z maps to mark index 25")
+	_, ok = mark_letter_index(KeyStroke{key = 'a', mods = M_CTRL})
+	testing.expect(t, !ok, "modified letters are not mark names")
+}
+
+@(test)
 quit_wait_controls_and_blockers :: proc(t: ^testing.T) {
 	app: App
 	app.quitting = true

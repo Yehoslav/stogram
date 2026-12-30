@@ -89,6 +89,7 @@ App :: struct {
 	show_chat_info:         bool,
 	subprocesses:           [dynamic]Proc_Entry,
 	procs_panel:            Procs_Panel,
+	marks_panel:            Marks_Panel,
 	notifications:          [dynamic]Notification,
 	paste:                  PasteState,
 	next_history_token:     u64,
@@ -106,6 +107,9 @@ App :: struct {
 	msg_content_id:         tui.UI_ID,
 	keybinds:               Keybinds,
 	key_state:              KeyState,
+	mark_prefix:            Mark_Prefix,
+	marks:                  [26]Message_Mark,
+	bulk_saves:             [dynamic]Bulk_Save_Item,
 	quitting:               bool,
 	scroll_anchor_id:       i64,
 	scroll_anchor_rel:      int,
@@ -155,6 +159,11 @@ clean_app :: proc(app: ^App) {
 	}
 	delete(app.attach.temp_files)
 	delete(app.attach.files)
+	for item in app.bulk_saves do delete(item.dest)
+	delete(app.bulk_saves)
+	for &mark in app.marks {
+		invalidate_mark(&mark)
+	}
 	delete(app.yank_msg_ids)
 	paste_destroy(&app.paste)
 	strings.builder_destroy(&app.title_buf)
@@ -581,6 +590,7 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	build_chat_search_bar(app)
 	build_procs_panel(app)
 	build_topics_panel(app)
+	build_marks_panel(app, cols, rows)
 	build_busy_panel(app, cols, rows)
 	build_help_panel(app, cols, rows)
 	build_notifications(app, cols)
@@ -689,8 +699,8 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 		if ci.autoscroll {
 			return "AUTO", app.theme.accent
 		}
-		if len(ci.marked) > 0 {
-			return fmt.tprintf("%d marked", len(ci.marked)), app.theme.accent
+		if len(ci.selected) > 0 {
+			return fmt.tprintf("%d selected", len(ci.selected)), app.theme.accent
 		}
 	}
 	return "", fg

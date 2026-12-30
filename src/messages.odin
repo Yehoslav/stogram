@@ -432,7 +432,7 @@ build_message :: proc(
 	bg: UI_Color
 	if is_cursor_row {
 		bg = app.theme.cursor_bg
-	} else if _, marked := ci.marked[msg.id]; marked {
+	} else if _, selected := ci.selected[msg.id]; selected {
 		bg = app.theme.selection_bg
 	}
 	row_lig_fg := pick_row_fg(is_cursor_row, app.theme.ligature, app.theme.cursor_fg)

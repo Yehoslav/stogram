@@ -26,6 +26,11 @@ Proc_Entry :: struct {
 	label:   string,
 }
 
+Bulk_Save_Item :: struct {
+	file_id: i32,
+	dest:    string, // full destination path, owned
+}
+
 Editor :: struct {
 	using subprocess: Subprocess,
 	initial_text:     string,
@@ -590,6 +595,117 @@ save_message_file :: proc(app: ^App, msg: ^MessageInfo, name: string) -> bool {
 	}
 	push_notification(app, fmt.aprintf("Saved to ./%s", base_filename(dst)))
 	return true
+}
+
+@(private)
+unique_save_path :: proc(cwd, name: string, used: ^map[string]bool) -> string {
+	base := base_filename(name)
+	dot := strings.last_index_byte(base, '.')
+	stem := base
+	ext := ""
+	if dot > 0 {
+		stem = base[:dot]
+		ext = base[dot:]
+	}
+	candidate := base
+	n := 1
+	for {
+		full := fmt.aprintf("%s/%s", cwd, candidate)
+		if !os.exists(full) && !(candidate in used^) {
+			used^[strings.clone(candidate)] = true
+			return full
+		}
+		delete(full)
+		candidate = fmt.tprintf("%s (%d)%s", stem, n, ext)
+		n += 1
+	}
+}
+
+// bulk_save_selected starts downloading and/or saving every deliverable media
+// message in the chat's current selection. Already-downloaded files are copied
+// immediately; pending downloads are saved when updateFile reports completion.
+bulk_save_selected :: proc(app: ^App, ci: ^ChatInfo) {
+	cwd := "."
+	own_cwd := false
+	if wd, err := os.get_working_directory(context.allocator); err == nil {
+		cwd = wd
+		own_cwd = true
+	}
+	defer if own_cwd do delete(cwd)
+
+	used := make(map[string]bool)
+	defer {
+		for k, _ in used do delete(k)
+		delete(used)
+	}
+	for item in app.bulk_saves {
+		bn := base_filename(item.dest)
+		if !(bn in used) {
+			used[strings.clone(bn)] = true
+		}
+	}
+
+	saved := 0
+	pending := 0
+	failed := 0
+	for i := count(&ci.messages) - 1; i >= 0; i -= 1 {
+		msg := get(&ci.messages, i)
+		if _, ok := ci.selected[msg.id]; !ok {continue}
+		if msg.media_type == .Text || msg.media_type == .Other {continue}
+		has_local := msg.file_local_path != "" && os.exists(msg.file_local_path)
+		if !has_local && msg.file_id == 0 {continue}
+
+		name := default_save_name(msg)
+		dest := unique_save_path(cwd, name, &used)
+		delete(name)
+
+		if has_local {
+			if os.copy_file(dest, msg.file_local_path) == nil {
+				saved += 1
+			} else {
+				failed += 1
+			}
+			delete(dest)
+		} else {
+			append(&app.bulk_saves, Bulk_Save_Item{file_id = msg.file_id, dest = dest})
+			tdlib.send(app.td, tdlib.download_file(msg.file_id))
+			pending += 1
+		}
+	}
+
+	if saved == 0 && pending == 0 && failed == 0 {
+		push_notification(app, "No media in selection")
+		return
+	}
+	if saved > 0 {
+		push_notification(app, fmt.aprintf("Saved %d file(s) to ./", saved))
+	}
+	if failed > 0 {
+		push_notification(app, fmt.aprintf("Failed to save %d file(s)", failed))
+	}
+	if pending > 0 {
+		push_notification(app, fmt.aprintf("Downloading %d file(s) to save...", pending))
+	}
+}
+
+// complete_bulk_saves_for_file saves any queued bulk-download items whose file
+// has just finished downloading.
+complete_bulk_saves_for_file :: proc(app: ^App, file_id: i32, path: string) {
+	i := 0
+	for i < len(app.bulk_saves) {
+		item := &app.bulk_saves[i]
+		if item.file_id == file_id {
+			if os.copy_file(item.dest, path) == nil {
+				push_notification(app, fmt.aprintf("Saved to ./%s", base_filename(item.dest)))
+			} else {
+				push_notification(app, fmt.aprintf("Save failed: %s", base_filename(item.dest)))
+			}
+			delete(item.dest)
+			ordered_remove(&app.bulk_saves, i)
+			continue
+		}
+		i += 1
+	}
 }
 
 reap_subprocesses :: proc(app: ^App) {

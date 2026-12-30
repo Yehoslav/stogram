@@ -52,7 +52,7 @@ ChatInfo :: struct {
 	top_loaded:              bool,
 	bot_loaded:              bool,
 	history_generation:      u64,
-	marked:                  map[i64]bool,
+	selected:                map[i64]bool,
 	new_msg_ids:             map[i64]bool,
 }
 
@@ -120,7 +120,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		destroy_message(get(&chat.messages, i))
 	}
 	window_free(&chat.messages)
-	delete(chat.marked)
+	delete(chat.selected)
 	delete(chat.new_msg_ids)
 }
 
@@ -136,7 +136,7 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 	ci.top_loaded = false
 	ci.bot_loaded = false
 	ci.history_generation += 1
-	clear(&ci.marked)
+	clear(&ci.selected)
 	clear(&ci.new_msg_ids)
 }
 

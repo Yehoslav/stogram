@@ -3,6 +3,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
+import "core:os"
 import "core:strings"
 
 import "tdlib"
@@ -258,6 +259,11 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 						delete_key(&ci.new_msg_ids, old_id)
 						ci.new_msg_ids[new_id] = true
 					}
+					for &mark in app.marks {
+						if mark.valid && mark.chat_id == ci.id && mark.msg_id == old_id {
+							mark.msg_id = new_id
+						}
+					}
 					break
 				}
 			}
@@ -345,6 +351,8 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 				for j := count(&ci.messages) - 1; j >= 0; j -= 1 {
 					if get(&ci.messages, j).id == msg_id {
 						delete_key(&ci.new_msg_ids, msg_id)
+						delete_key(&ci.selected, msg_id)
+						invalidate_marks_for_message(app, ci.id, msg_id)
 						destroy_message(get(&ci.messages, j))
 						remove_at(&ci.messages, j)
 						if ci.msg_cursor_id == msg_id {
@@ -365,22 +373,28 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			fid, _ := tdlib.get_int(file_obj, "id")
 			if local_obj, ok := tdlib.get_object(file_obj, "local"); ok {
 				path, _ := tdlib.get_string(local_obj, "path")
-				if path != "" && app.active_idx >= 0 {
-					ci := &app.chats[app.active_idx]
-					for i in 0 ..< count(&ci.messages) {
-						m := get(&ci.messages, i)
-						matched := false
-						if m.file_id == i32(fid) {
-							delete(m.file_local_path)
-							m.file_local_path = strings.clone(path)
-							matched = true
+				completed, _ := tdlib.get_bool(local_obj, "is_downloading_completed")
+				if path != "" {
+					if completed && os.exists(path) {
+						complete_bulk_saves_for_file(app, i32(fid), path)
+					}
+					if app.active_idx >= 0 {
+						ci := &app.chats[app.active_idx]
+						for i in 0 ..< count(&ci.messages) {
+							m := get(&ci.messages, i)
+							matched := false
+							if m.file_id == i32(fid) {
+								delete(m.file_local_path)
+								m.file_local_path = strings.clone(path)
+								matched = true
+							}
+							if m.thumbnail_file_id == i32(fid) {
+								delete(m.thumbnail_local_path)
+								m.thumbnail_local_path = strings.clone(path)
+								matched = true
+							}
+							if matched do break
 						}
-						if m.thumbnail_file_id == i32(fid) {
-							delete(m.thumbnail_local_path)
-							m.thumbnail_local_path = strings.clone(path)
-							matched = true
-						}
-						if matched do break
 					}
 				}
 			}

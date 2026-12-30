@@ -36,7 +36,7 @@ Action :: enum {
 	JumpToReply,
 	JumpToFirstNew,
 	OpenMedia,
-	ClearMarks,
+	ClearSelection,
 
 	// messaging (Normal · Messages)
 	StartInsert,
@@ -48,7 +48,12 @@ Action :: enum {
 	SaveMedia,
 	ToggleChatInfo,
 	ToggleAutoscroll,
-	ToggleMark,
+	ToggleSelection,
+	SetMark,
+	JumpMark,
+	OpenMarksPanel,
+	MarksClose,
+	MarksSelect,
 	Yank,
 	ForwardYank,
 	ExpandMessage,
@@ -131,6 +136,108 @@ input_text_w :: proc(app: ^App, mode: Mode) -> int {
 		if app.show_chat_info {avail -= 30}
 	}
 	return max(avail - INPUT_PREFIX_WIDTH, 1)
+}
+
+// Message_Mark is a named jump target, analogous to a Neovim mark. Marks are
+// app-wide (keyed by a-z) and remember the chat, message id, date, and a
+// snippet for the marks panel.
+Message_Mark :: struct {
+	valid:   bool,
+	chat_id: i64,
+	msg_id:  i64,
+	date:    i64,
+	snippet: string, // owned
+}
+
+invalidate_mark :: proc(mark: ^Message_Mark) {
+	if len(mark.snippet) > 0 {
+		delete(mark.snippet)
+	}
+	mark^ = {}
+}
+
+invalidate_marks_for_message :: proc(app: ^App, chat_id, msg_id: i64) {
+	for &mark in app.marks {
+		if mark.valid && mark.chat_id == chat_id && mark.msg_id == msg_id {
+			invalidate_mark(&mark)
+		}
+	}
+}
+
+mark_letter_index :: proc(stroke: KeyStroke) -> (int, bool) {
+	if (stroke.mods & {.CTRL, .ALT, .SUPER, .HYPER, .META}) != {} {return 0, false}
+	if stroke.key >= 'a' && stroke.key <= 'z' {
+		return int(stroke.key - 'a'), true
+	}
+	return 0, false
+}
+
+valid_mark_letters :: proc(app: ^App) -> ([26]int, int) {
+	letters: [26]int
+	n := 0
+	for i in 0 ..< 26 {
+		if app.marks[i].valid {
+			letters[n] = i
+			n += 1
+		}
+	}
+	return letters, n
+}
+
+jump_to_mark :: proc(app: ^App, letter: int) {
+	if letter < 0 || letter >= 26 {return}
+	mark := app.marks[letter]
+	if !mark.valid {
+		push_notification(app, fmt.tprintf("Mark '%c' is not set", rune('a' + letter)))
+		return
+	}
+	target_idx := -1
+	for c, i in app.chats {
+		if c.id == mark.chat_id {
+			target_idx = i
+			break
+		}
+	}
+	if target_idx < 0 {
+		push_notification(app, "Marked chat is not in the current list")
+		return
+	}
+	if target_idx != app.active_idx {
+		target_ci := &app.chats[target_idx]
+		target_ci.msg_cursor_id = mark.msg_id
+		target_ci.recentre = true
+		preview_chat(app, target_idx)
+		app.chat_sel = target_idx
+		app.focus = .Messages
+	} else if app.focus == .Chats {
+		app.focus = .Messages
+	}
+	ci := &app.chats[app.active_idx]
+	found := false
+	for i in 0 ..< count(&ci.messages) {
+		if get(&ci.messages, i).id == mark.msg_id {
+			found = true
+			break
+		}
+	}
+	if found {
+		ci.msg_cursor_id = mark.msg_id
+		ci.recentre = true
+		mark_cursor_seen(app, ci)
+	} else if !ci.loaded ||
+	   (!history_request_pending(app, ci.id, .AroundReply) &&
+		   !history_request_pending(app, ci.id, .Initial)) {
+		send_history_request(
+			app,
+			ci.id,
+			50,
+			mark.msg_id,
+			-25,
+			.AroundReply,
+			target_id = mark.msg_id,
+		)
+	}
+	push_notification(app, fmt.tprintf("Jumped to mark '%c'", rune('a' + letter)))
 }
 
 // quit_can_exit reports whether all child processes that should finish before
@@ -267,12 +374,12 @@ dispatch_action :: proc(
 		if app.active_idx < 0 {return}
 		app.focus = .Chats
 
-	case .ClearMarks:
+	case .ClearSelection:
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
-		if len(ci.marked) > 0 {
-			clear(&ci.marked)
-			push_notification(app, "Marks cleared")
+		if len(ci.selected) > 0 {
+			clear(&ci.selected)
+			push_notification(app, "Selection cleared")
 		}
 
 	case .StartInsert:
@@ -320,19 +427,38 @@ dispatch_action :: proc(
 		if app.editor.waiting {return}
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
-		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx < count(&ci.messages) {
-			msg := get(&ci.messages, cursor_idx)
-			if msg.media_type != .Text && msg.media_type != .Other {
-				if msg.file_id != 0 &&
-				   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-					app.modal.active = true
-					app.modal.type = .Download
-					app.modal.chat_id = app.active_chat
-					app.modal.msg_id = msg.id
-				} else {
-					open_save_as_modal(app, msg)
+		if len(ci.selected) > 1 {
+			bulk_save_selected(app, ci)
+			return
+		}
+		msg: ^MessageInfo = nil
+		if len(ci.selected) == 1 {
+			for i in 0 ..< count(&ci.messages) {
+				candidate := get(&ci.messages, i)
+				if _, ok := ci.selected[candidate.id]; ok {
+					msg = candidate
+					break
 				}
+			}
+			if msg == nil {
+				push_notification(app, "Selected message is not loaded")
+				return
+			}
+		} else {
+			cursor_idx := get_cursor_idx(ci)
+			if cursor_idx < count(&ci.messages) {
+				msg = get(&ci.messages, cursor_idx)
+			}
+		}
+		if msg != nil && msg.media_type != .Text && msg.media_type != .Other {
+			if msg.file_id != 0 &&
+			   (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
+				app.modal.active = true
+				app.modal.type = .Download
+				app.modal.chat_id = app.active_chat
+				app.modal.msg_id = msg.id
+			} else {
+				open_save_as_modal(app, msg)
 			}
 		}
 
@@ -357,29 +483,83 @@ dispatch_action :: proc(
 			push_notification(app, "Auto-scroll on — F to stop")
 		}
 
-	case .ToggleMark:
+	case .ToggleSelection:
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
 			msg_id := get(&ci.messages, cursor_idx).id
-			if _, exists := ci.marked[msg_id]; exists {
-				delete_key(&ci.marked, msg_id)
+			if _, exists := ci.selected[msg_id]; exists {
+				delete_key(&ci.selected, msg_id)
 			} else {
-				ci.marked[msg_id] = true
+				ci.selected[msg_id] = true
 			}
 		}
+
+	case .SetMark:
+		if app.active_idx < 0 {return}
+		letter, ok := mark_letter_index(stroke)
+		if !ok {return}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= count(&ci.messages) {return}
+		msg := get(&ci.messages, cursor_idx)
+		snippet := msg.content
+		if snippet == "" {
+			snippet = msg.caption
+		}
+		if snippet == "" {
+			snippet = "[media]"
+		}
+		if nl := strings.index_byte(snippet, '\n'); nl >= 0 {
+			snippet = snippet[:nl]
+		}
+		mark := &app.marks[letter]
+		if len(mark.snippet) > 0 {
+			delete(mark.snippet)
+		}
+		mark^ = Message_Mark {
+			valid   = true,
+			chat_id = ci.id,
+			msg_id  = msg.id,
+			date    = msg.date,
+			snippet = strings.clone(snippet),
+		}
+		push_notification(app, fmt.tprintf("Mark '%c' set", rune('a' + letter)))
+
+	case .JumpMark:
+		letter, ok := mark_letter_index(stroke)
+		if !ok {return}
+		jump_to_mark(app, letter)
+
+	case .OpenMarksPanel:
+		app.marks_panel.open = true
+		app.marks_panel.sel = 0
+
+	case .MarksClose:
+		app.marks_panel.open = false
+
+	case .MarksSelect:
+		letters, n := valid_mark_letters(app)
+		if n == 0 {
+			app.marks_panel.open = false
+			return
+		}
+		idx := clamp(app.marks_panel.sel, 0, n - 1)
+		letter := letters[idx]
+		app.marks_panel.open = false
+		jump_to_mark(app, letter)
 
 	case .Yank:
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
 		clear(&app.yank_msg_ids)
 		app.yank_chat_id = app.active_chat
-		if len(ci.marked) > 0 {
+		if len(ci.selected) > 0 {
 			texts: [dynamic]string
 			for i in 0 ..< count(&ci.messages) {
 				msg := get(&ci.messages, i)
-				if _, ok := ci.marked[msg.id]; ok {
+				if _, ok := ci.selected[msg.id]; ok {
 					append(&app.yank_msg_ids, msg.id)
 					if len(msg.content) > 0 {
 						append(&texts, msg.content)
@@ -519,13 +699,13 @@ dispatch_action :: proc(
 		if app.active_idx < 0 {return}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
-		if len(ci.marked) > 0 {
+		if len(ci.selected) > 0 {
 			app.modal.active = true
 			app.modal.type = .Delete
 			app.modal.chat_id = app.active_chat
 			app.modal.msg_id = 0
 			app.modal.msg_ids = make([dynamic]i64)
-			for id, _ in ci.marked {
+			for id, _ in ci.selected {
 				append(&app.modal.msg_ids, id)
 			}
 			app.modal.revoke = true
@@ -889,12 +1069,13 @@ confirm_modal :: proc(app: ^App) {
 					for i in 0 ..< count(&ci.messages) {
 						if get(&ci.messages, i).id == id {
 							delete_key(&ci.new_msg_ids, id)
+							invalidate_marks_for_message(app, ci.id, id)
 							destroy_message(get(&ci.messages, i))
 							remove_at(&ci.messages, i)
 							if ci.msg_cursor_id == id {
 								ci.msg_cursor_id = 0
 							}
-							delete_key(&ci.marked, id)
+							delete_key(&ci.selected, id)
 							break
 						}
 					}
@@ -914,6 +1095,7 @@ confirm_modal :: proc(app: ^App) {
 				for i in 0 ..< count(&ci.messages) {
 					if get(&ci.messages, i).id == app.modal.msg_id {
 						delete_key(&ci.new_msg_ids, app.modal.msg_id)
+						invalidate_marks_for_message(app, ci.id, app.modal.msg_id)
 						destroy_message(get(&ci.messages, i))
 						remove_at(&ci.messages, i)
 						if ci.msg_cursor_id == app.modal.msg_id {

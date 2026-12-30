@@ -8,6 +8,7 @@ Alpha_Mode :: tui.Alpha_Mode
 color_rgb :: tui.color_rgb
 color_palette :: tui.color_palette
 color_transparent :: tui.color_transparent
+color_default :: tui.color_default
 
 Text_Style_Bit :: enum {
 	Bold,
@@ -85,17 +86,23 @@ UI_Theme :: struct {
 // ── Notcurses application ──
 
 apply_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	if c.mode == .Palette {
+	switch c.mode {
+	case .Default, .Transparent:
+		nc.set_fg_default(pl)
+	case .Palette:
 		nc.set_fg_palindex(pl, int(c.palindex))
-	} else {
+	case .Opaque, .Blend:
 		nc.set_fg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
 	}
 }
 
 apply_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	if c.mode == .Palette {
+	switch c.mode {
+	case .Default, .Transparent:
+		nc.set_bg_default(pl)
+	case .Palette:
 		nc.set_bg_palindex(pl, int(c.palindex))
-	} else {
+	case .Opaque, .Blend:
 		nc.set_bg_rgb(pl, c.channels.r, c.channels.g, c.channels.b)
 	}
 }
@@ -238,12 +245,73 @@ stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
 	}
 }
 
+// stoogram_theme_terminal is the --terminal-colors variant: it uses the
+// terminal's default foreground/background plus ANSI palette indexes, so the
+// app follows the terminal emulator's configured colors instead of fixed RGB.
+stoogram_theme_terminal :: proc(colors: int) -> UI_Theme {
+	hi := colors >= 16
+	default_fg := color_default()
+	default_bg := color_default()
+	black := color_palette(0)
+	dim := color_palette(u8(hi ? 8 : 7))
+	cyan := color_palette(6)
+	bright_cyan := color_palette(u8(hi ? 14 : 6))
+	// Selection/cursor use the terminal's cyan slot with dark text, which
+	// looked best across the terminal palettes tried.
+	highlight := cyan
+	return UI_Theme {
+		bg_base          = default_bg,
+		bg_surface       = default_bg,
+		bg_elevated      = default_bg,
+		text_primary     = default_fg,
+		text_secondary   = dim,
+		text_dim         = dim,
+		accent           = bright_cyan,
+		accent_dim       = cyan,
+		border           = dim,
+		border_focused   = bright_cyan,
+		ligature         = dim,
+		selection_bg     = color_palette(4),
+		cursor_bg        = highlight,
+		cursor_fg        = black,
+		status_accent    = color_palette(u8(hi ? 9 : 1)),
+		online_green     = color_palette(u8(hi ? 10 : 2)),
+		online_yellow    = color_palette(u8(hi ? 11 : 3)),
+		in_name          = color_palette(u8(hi ? 10 : 2)),
+		in_text          = default_fg,
+		in_reply         = dim,
+		out_name         = color_palette(u8(hi ? 11 : 3)),
+		out_text         = default_fg,
+		out_reply        = dim,
+		forwarded_text   = dim,
+		edited_text      = dim,
+		unread_dot       = bright_cyan,
+		status_read      = dim,
+		pending_text     = dim,
+		input_bg         = default_bg,
+		input_fg         = default_fg,
+		input_cursor_bg  = bright_cyan,
+		input_cursor_fg  = black,
+		input_context    = bright_cyan,
+		modal_bg         = default_bg,
+		modal_title      = bright_cyan,
+		modal_option     = default_fg,
+		modal_hint       = dim,
+		chat_selected_bg = highlight,
+	}
+}
+
 // terminal_theme picks the theme the terminal can actually display: RGB /
 // 256-color terminals keep the truecolor theme, 8/16-color TTYs get indexed
-// ANSI colors instead of RGB that would quantize unpredictably.
-terminal_theme :: proc(ncs: ^nc.Notcurses) -> UI_Theme {
+// ANSI colors instead of RGB that would quantize unpredictably. With
+// force_terminal_colors (--terminal-colors), always use the terminal-default
+// + palette theme.
+terminal_theme :: proc(ncs: ^nc.Notcurses, force_terminal_colors := false) -> UI_Theme {
 	caps := nc.capabilities(ncs)
 	colors := nc.palette_size(ncs)
+	if force_terminal_colors {
+		return stoogram_theme_terminal(colors)
+	}
 	if caps.rgb || colors >= 256 {
 		return stoogram_theme
 	}

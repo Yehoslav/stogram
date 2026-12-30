@@ -95,18 +95,24 @@ render_command :: proc(
 
 @(private)
 apply_cmd_fg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	if c.mode == .Palette {
+	switch c.mode {
+	case .Default, .Transparent:
+		nc.set_fg_default(pl)
+	case .Palette:
 		nc.set_fg_palindex(pl, int(c.palindex))
-	} else {
+	case .Opaque, .Blend:
 		nc.set_fg_rgb(pl, c.channels[0], c.channels[1], c.channels[2])
 	}
 }
 
 @(private)
 apply_cmd_bg :: proc(pl: ^nc.Plane, c: UI_Color) {
-	if c.mode == .Palette {
+	switch c.mode {
+	case .Default, .Transparent:
+		nc.set_bg_default(pl)
+	case .Palette:
 		nc.set_bg_palindex(pl, int(c.palindex))
-	} else {
+	case .Opaque, .Blend:
 		nc.set_bg_rgb(pl, c.channels[0], c.channels[1], c.channels[2])
 	}
 }

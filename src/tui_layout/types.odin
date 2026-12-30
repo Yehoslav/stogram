@@ -30,6 +30,12 @@ color_transparent :: proc() -> UI_Color {
 	return UI_Color{mode = .Transparent}
 }
 
+// color_default selects the terminal's own default foreground/background
+// (not a fixed RGB value). Used by the --terminal-colors theme variant.
+color_default :: proc() -> UI_Color {
+	return UI_Color{channels = {0, 0, 0, 255}, mode = .Default}
+}
+
 UI_ID :: distinct u64
 
 Rect :: struct {

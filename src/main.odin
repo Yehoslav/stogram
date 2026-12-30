@@ -253,12 +253,18 @@ main :: proc() {
 	}
 
 	plane := nc.stdplane(ncs)
+	terminal_colors := false
+	for arg in os.args[1:] {
+		if arg == "--terminal-colors" {
+			terminal_colors = true
+		}
+	}
 
 	app := App {
 		ncs = ncs,
 		pl = plane,
 		td = td,
-		theme = terminal_theme(ncs),
+		theme = terminal_theme(ncs, terminal_colors),
 		auth = {step = .WaitTdlibParams},
 		focus = .Auth,
 		chats = make([dynamic]ChatInfo),

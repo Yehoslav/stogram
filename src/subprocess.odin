@@ -69,6 +69,7 @@ apply_editor_result :: proc(
 	app.input_box.reply_target_owned = reply_owned
 	input_box_add_text(&app.input_box, content)
 	app.input_box.is_typing = true
+	app.input_box.chat_id = app.active_chat
 }
 
 handle_editor_done :: proc(app: ^App) {
@@ -293,6 +294,7 @@ launch_editor :: proc(app: ^App) {
 	input_box_clear(&app.input_box)
 	input_box_clear_reply_target(&app.input_box)
 	app.input_box.editing_msg_id = 0
+	app.input_box.chat_id = 0
 	app.input_box.is_typing = false
 	push_notification(
 		app,
@@ -309,6 +311,7 @@ Attach :: struct {
 	using subprocess: Subprocess,
 	direct:           bool, // true = send immediately, false = stage for caption
 	path:             string, // chooser output temp file
+	picker_name:      string, // owned name of the running picker
 	files:            [dynamic]string,
 	temp_files:       [dynamic]string, // pasted/created files to remove on exit
 }
@@ -357,6 +360,10 @@ launch_file_picker :: proc(app: ^App, direct: bool) {
 	app.attach.process = p
 	app.attach.chat_id = app.active_chat
 	app.attach.direct = direct
+	if len(app.attach.picker_name) > 0 {
+		delete(app.attach.picker_name)
+	}
+	app.attach.picker_name = strings.clone(picker_name)
 	app.attach.waiting = true
 	if !direct {
 		push_notification(
@@ -373,6 +380,10 @@ cleanup_attach_tmp :: proc(app: ^App) {
 		_ = os.remove(app.attach.path)
 		delete(app.attach.path)
 		app.attach.path = ""
+	}
+	if len(app.attach.picker_name) > 0 {
+		delete(app.attach.picker_name)
+		app.attach.picker_name = ""
 	}
 	app.attach.chat_id = 0
 	app.attach.direct = false

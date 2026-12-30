@@ -292,6 +292,9 @@ help_panel_bindings :: proc(t: ^testing.T) {
 	action, kind = match_chord(insert, []KeyStroke{{key = 'e', mods = M_ALT}})
 	testing.expect_value(t, kind, Match_Kind.Exact)
 	testing.expect_value(t, action, Action.InputEditExternal)
+	action, kind = match_chord(insert, []KeyStroke{{key = 'h', mods = M_ALT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action, Action.OpenHelpPanel)
 }
 
 @(test)
@@ -338,6 +341,47 @@ selection_and_mark_keys :: proc(t: ^testing.T) {
 	testing.expect(t, ok && idx == 25, "z maps to mark index 25")
 	_, ok = mark_letter_index(KeyStroke{key = 'a', mods = M_CTRL})
 	testing.expect(t, !ok, "modified letters are not mark names")
+}
+
+@(test)
+input_draft_is_scoped_to_its_chat :: proc(t: ^testing.T) {
+	app: App
+	app.keybinds = default_keybinds()
+	app.busy.paused = true
+	app.focus = .Messages
+	app.active_idx = 0
+	app.active_chat = 100
+	app.input_box.is_typing = true
+	app.input_box.chat_id = 100
+
+	testing.expect(t, input_box_active(&app), "draft active in its chat")
+	mode, _ := active_mode(&app)
+	testing.expect_value(t, mode, Mode.Insert)
+
+	app.active_chat = 200
+	testing.expect(t, !input_box_active(&app), "draft hidden in another chat")
+	mode, _ = active_mode(&app)
+	testing.expect_value(t, mode, Mode.Normal)
+
+	// Alt+h opens help from inside the input box and filters it to input keys.
+	app.active_chat = 100
+	handle_key(&app, nc.NcInput{id = 'h', modifiers = {.ALT}})
+	testing.expect(t, app.help_open, "Alt+h opens help while typing")
+	testing.expect(t, app.help_filtered, "input help is filtered")
+	lines := help_collect_lines(&app)
+	defer delete(lines)
+	has_input_hint := false
+	has_chat_list_hint := false
+	for line in lines {
+		if strings.contains(line.text, "edit current input in external editor") {
+			has_input_hint = true
+		}
+		if strings.contains(line.text, "open chat") {
+			has_chat_list_hint = true
+		}
+	}
+	testing.expect(t, has_input_hint, "input bindings shown")
+	testing.expect(t, !has_chat_list_hint, "chat list bindings filtered out")
 }
 
 @(test)

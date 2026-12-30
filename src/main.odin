@@ -67,6 +67,8 @@ App :: struct {
 	help_scroll:            int,
 	help_max_scroll:        int,
 	help_page:              int,
+	help_filtered:          bool,
+	help_filter:            Mode,
 	focus:                  FocusPane,
 	input_box:              InputBox,
 	cached_root_width:      int,
@@ -638,14 +640,6 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
 	fg = app.theme.accent
 	if app.focus == .Auth {return "", fg}
-
-	if app.editor.waiting {
-		editor_chat := "chat"
-		if c := find_chat_anywhere(app, app.editor.chat_id); c != nil {
-			editor_chat = c.title
-		}
-		return fmt.tprintf("✎ editor open: %s — waiting…", editor_chat), app.theme.accent
-	}
 
 	hidden_newer := false
 	new_count := 0

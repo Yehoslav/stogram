@@ -22,13 +22,21 @@ InputBox :: struct {
 	cursor_pos:          int, // rune index into text
 	scroll_offset:       int, // first visible wrapped-line index
 	is_typing:           bool,
+	chat_id:             i64, // chat this draft belongs to
 	editing_msg_id:      i64,
 	reply_target:        ReplyTarget,
 	reply_target_owned:  bool, // true when reply_target strings are heap clones
 }
 
+// input_box_active reports whether the draft is open for the active chat.
+input_box_active :: proc(app: ^App) -> bool {
+	return app.input_box.is_typing && app.input_box.chat_id == app.active_chat
+}
+
 MAX_INPUT_VISIBLE_LINES :: 3
-INPUT_PREFIX_WIDTH :: 2 // "> " or "· "
+INPUT_PREFIX_WIDTH :: 3 // " > " or " · "
+INPUT_RAIL_WIDTH :: 1 // left accent rail
+INPUT_CHROME_WIDTH :: INPUT_PREFIX_WIDTH + INPUT_RAIL_WIDTH
 
 input_box_init :: proc(box: ^InputBox) {
 	box.cursor_pos = 0
@@ -39,6 +47,7 @@ input_box_clear :: proc(box: ^InputBox) {
 	clear(&box.text)
 	box.cursor_pos = 0
 	box.scroll_offset = 0
+	box.chat_id = 0
 }
 
 input_box_clear_reply_target :: proc(box: ^InputBox) {

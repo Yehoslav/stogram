@@ -659,7 +659,35 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 
 				// Emit prefix.
 				if p_w > 0 && len(p) > 0 {
-					emit_putstr(ctx, {r.x, r.y + i, p_w, 1}, p, node.cursor_fg, node.style.bg)
+					prefix_fg := node.cursor_fg
+					if line_idx == 0 {
+						if node.prefix_fg.channels.a > 0 {
+							prefix_fg = node.prefix_fg
+						}
+					} else if node.cont_prefix_fg.channels.a > 0 {
+						prefix_fg = node.cont_prefix_fg
+					} else if node.prefix_fg.channels.a > 0 {
+						prefix_fg = node.prefix_fg
+					}
+					emit_putstr(ctx, {r.x, r.y + i, p_w, 1}, p, prefix_fg, node.style.bg)
+				}
+
+				// Placeholder for an empty input: place it after the cursor cell.
+				if len(node.style.text) == 0 &&
+				   line_idx == 0 &&
+				   len(node.placeholder) > 0 &&
+				   r.w - p_w - 1 > 0 {
+					placeholder_fg := node.placeholder_fg
+					if placeholder_fg.channels.a == 0 {
+						placeholder_fg = node.style.fg
+					}
+					emit_putstr(
+						ctx,
+						{r.x + p_w + 1, r.y + i, r.w - p_w - 1, 1},
+						node.placeholder,
+						placeholder_fg,
+						node.style.bg,
+					)
 				}
 
 				// Emit line text.

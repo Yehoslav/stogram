@@ -145,7 +145,7 @@ stoogram_theme :: UI_Theme {
 	text_secondary   = {{119, 119, 119, 255}, .Opaque, 0},
 	text_dim         = {{119, 119, 119, 255}, .Opaque, 0},
 	accent           = {{99, 250, 213, 255}, .Opaque, 0},
-	accent_dim       = {{81, 139, 252, 255}, .Opaque, 0},
+	accent_dim       = {{64, 170, 148, 255}, .Opaque, 0},
 	border           = {{51, 51, 51, 255}, .Opaque, 0},
 	border_focused   = {{99, 250, 213, 255}, .Opaque, 0},
 	ligature         = {{80, 80, 80, 255}, .Opaque, 0},
@@ -166,11 +166,11 @@ stoogram_theme :: UI_Theme {
 	unread_dot       = {{99, 250, 213, 255}, .Opaque, 0},
 	status_read      = {{119, 119, 119, 255}, .Opaque, 0},
 	pending_text     = {{119, 119, 119, 255}, .Opaque, 0},
-	input_bg         = {{51, 51, 51, 255}, .Opaque, 0},
+	input_bg         = {{39, 47, 45, 255}, .Opaque, 0},
 	input_fg         = {{238, 228, 217, 255}, .Opaque, 0},
-	input_cursor_bg  = {{203, 186, 249, 255}, .Opaque, 0},
+	input_cursor_bg  = {{99, 250, 213, 255}, .Opaque, 0},
 	input_cursor_fg  = {{32, 31, 30, 255}, .Opaque, 0},
-	input_context    = {{203, 186, 249, 255}, .Opaque, 0},
+	input_context    = {{99, 250, 213, 255}, .Opaque, 0},
 	modal_bg         = {{51, 51, 51, 255}, .Opaque, 0},
 	modal_title      = {{99, 250, 213, 255}, .Opaque, 0},
 	modal_option     = {{186, 178, 178, 255}, .Opaque, 0},
@@ -196,7 +196,6 @@ stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
 	accent := color_palette(u8(hi ? 14 : 6))
 	highlight := color_palette(6) // cyan block, black text
 	elevated := color_palette(u8(hi ? 8 : 0))
-	magenta := color_palette(u8(hi ? 13 : 5))
 	return UI_Theme {
 		bg_base          = black,
 		bg_surface       = black,
@@ -205,7 +204,7 @@ stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
 		text_secondary   = white,
 		text_dim         = dim,
 		accent           = accent,
-		accent_dim       = color_palette(u8(hi ? 12 : 4)),
+		accent_dim       = color_palette(u8(hi ? 6 : 6)),
 		border           = color_palette(u8(hi ? 8 : 4)),
 		border_focused   = accent,
 		ligature         = color_palette(u8(hi ? 8 : 4)),
@@ -228,9 +227,9 @@ stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
 		pending_text     = dim,
 		input_bg         = elevated,
 		input_fg         = primary,
-		input_cursor_bg  = magenta,
+		input_cursor_bg  = accent,
 		input_cursor_fg  = black,
-		input_context    = magenta,
+		input_context    = accent,
 		modal_bg         = elevated,
 		modal_title      = accent,
 		modal_option     = white,

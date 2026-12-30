@@ -27,7 +27,7 @@ paste_destroy :: proc(p: ^PasteState) {
 }
 
 insert_pasted_text :: proc(app: ^App, text: string) {
-	if app.focus != .Messages || app.active_idx < 0 || !app.input_box.is_typing do return
+	if app.focus != .Messages || app.active_idx < 0 || !input_box_active(app) do return
 	if len(text) == 0 do return
 	input_box_add_text(&app.input_box, text)
 	input_box_ensure_cursor_visible(
@@ -36,7 +36,7 @@ insert_pasted_text :: proc(app: ^App, text: string) {
 			app.cached_root_width -
 				25 -
 				(app.show_chat_info ? 30 : 0) -
-				INPUT_PREFIX_WIDTH,
+				INPUT_CHROME_WIDTH,
 			1,
 		),
 	)

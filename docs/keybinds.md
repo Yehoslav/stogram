@@ -77,6 +77,7 @@ Available in the chat list, messages, procs/topics/busy panels:
 | `Enter` | Send message / submit |
 | `Esc` | Cancel input |
 | `Alt+e` | Edit current input buffer in external editor |
+| `Alt+h` | Open keybind help |
 | `Ctrl+v` | Paste image |
 | `Alt+a` | Attach files |
 | `Ctrl+u` / `Ctrl+w` | Delete to line start / previous word |

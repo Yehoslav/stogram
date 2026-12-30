@@ -135,7 +135,7 @@ input_text_w :: proc(app: ^App, mode: Mode) -> int {
 		avail -= 25
 		if app.show_chat_info {avail -= 30}
 	}
-	return max(avail - INPUT_PREFIX_WIDTH, 1)
+	return max(avail - INPUT_CHROME_WIDTH, 1)
 }
 
 // Message_Mark is a named jump target, analogous to a Neovim mark. Marks are
@@ -330,7 +330,7 @@ dispatch_action :: proc(
 		scroll_handle(app, a, mode, focus)
 
 	case .Quit:
-		if app.input_box.is_typing || app.auth.step == .Closing {return}
+		if input_box_active(app) || app.auth.step == .Closing {return}
 		if app.quitting {return}
 		if quit_can_exit(app) {
 			quit_finish(app)
@@ -396,6 +396,7 @@ dispatch_action :: proc(
 		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
 		app.input_box.is_typing = true
+		app.input_box.chat_id = app.active_chat
 		push_notification(app, "Input box opened")
 
 	case .StartInsertEditor:
@@ -413,6 +414,7 @@ dispatch_action :: proc(
 		input_box_clear_reply_target(&app.input_box)
 		reply_target_setup(app)
 		app.input_box.is_typing = true
+		app.input_box.chat_id = app.active_chat
 
 	case .ReplyEditor:
 		if app.editor.waiting {return}
@@ -425,6 +427,7 @@ dispatch_action :: proc(
 	case .EditMessage:
 		if !edit_message_setup(app) {return}
 		app.input_box.is_typing = true
+		app.input_box.chat_id = app.active_chat
 
 	case .EditMessageEditor:
 		if !edit_message_setup(app) {return}
@@ -758,6 +761,7 @@ dispatch_action :: proc(
 		append(&app.attach.files, strings.clone(path))
 		append(&app.attach.temp_files, path)
 		app.input_box.is_typing = true
+		app.input_box.chat_id = app.active_chat
 		push_notification(app, "Image pasted — Enter to send")
 
 	case .Snapshot:
@@ -773,7 +777,7 @@ dispatch_action :: proc(
 		}
 
 	case .OpenProcsPanel:
-		if app.input_box.is_typing {return}
+		if input_box_active(app) {return}
 		if app.editor.waiting {return}
 		if app.search.active || app.chat_search.active {return}
 		if len(app.chats) == 0 {return}
@@ -787,16 +791,18 @@ dispatch_action :: proc(
 		kill_subprocess(app, app.procs_panel.sel)
 
 	case .OpenBusyPanel:
-		if app.input_box.is_typing || app.editor.waiting {return}
+		if input_box_active(app) || app.editor.waiting {return}
 		if app.modal.active || app.search.active || app.chat_search.active {return}
 		if app.procs_panel.open || app.topics.open {return}
 		app.busy.open = true
 		app.busy.scroll = 0
 
 	case .OpenHelpPanel:
-		if app.input_box.is_typing || app.editor.waiting {return}
+		if app.editor.waiting {return}
 		app.help_open = true
 		app.help_scroll = 0
+		app.help_filtered = mode == .Insert
+		app.help_filter = mode
 
 	case .HelpClose:
 		app.help_open = false
@@ -811,12 +817,12 @@ dispatch_action :: proc(
 		busy_reset_stats(app)
 
 	case .FolderPrev:
-		if !app.input_box.is_typing {
+		if !input_box_active(app) {
 			cycle_folder(app, -1)
 		}
 
 	case .FolderNext:
-		if !app.input_box.is_typing {
+		if !input_box_active(app) {
 			cycle_folder(app, 1)
 		}
 
@@ -835,7 +841,7 @@ dispatch_action :: proc(
 
 	case .StartSearch:
 		if app.editor.waiting {return}
-		if app.search.active || app.input_box.is_typing {return}
+		if app.search.active || input_box_active(app) {return}
 		if app.active_idx < 0 {return}
 		app.search.active = true
 		clear(&app.search.query)
@@ -873,7 +879,7 @@ dispatch_action :: proc(
 
 	case .StartChatSearch:
 		if app.editor.waiting {return}
-		if app.chat_search.active || app.input_box.is_typing {return}
+		if app.chat_search.active || input_box_active(app) {return}
 		if len(app.chats) == 0 {return}
 		start_chat_search(app)
 
@@ -949,6 +955,7 @@ dispatch_action :: proc(
 	case .InputCancel:
 		if mode == .AuthPrompt {return}
 		app.input_box.is_typing = false
+		app.input_box.chat_id = 0
 		app.input_box.editing_msg_id = 0
 		input_box_clear_reply_target(&app.input_box)
 		clear_attachments(app)

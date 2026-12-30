@@ -109,28 +109,59 @@ build_messages_and_input :: proc(app: ^App) {
 			}
 		}
 
-		// Input box — only create when typing
-		if !app.editor.waiting && app.input_box.is_typing {
-			if tui.begin_box(&app.ui, "msg_input", .Vertical, tui.content()) {
+		// Input box — visible while composing, editing, waiting on the
+		// external editor, or waiting for the attachment picker.
+		typing_here := input_box_active(app)
+		in_editor := app.editor.waiting && app.editor.chat_id == app.active_chat
+		in_attach := app.attach.waiting && app.attach.chat_id == app.active_chat
+		if in_editor || in_attach || typing_here {
+			if tui.begin_box(&app.ui, "msg_input", .Horizontal, tui.content()) {
+				rail_fg := app.focus == .Messages ? app.theme.accent : app.theme.accent_dim
+				if in_editor || (in_attach && !typing_here) {
+					rail_fg = app.theme.accent_dim
+				}
+				if tui.begin_box(
+					&app.ui,
+					"input_rail",
+					.Vertical,
+					tui.fixed_w(INPUT_RAIL_WIDTH),
+					opts = {fill_char = '▌', fg = rail_fg, bg = app.theme.input_bg},
+				) {}
+				if tui.begin_box(
+					&app.ui,
+					"input_body",
+					.Vertical,
+					tui.elastic(),
+					opts = {bg = app.theme.input_bg},
+				) {
+				edit_id: i64
+				reply: ReplyTarget
+				if in_editor {
+					edit_id = app.editor.editing_msg_id
+					reply = app.editor.reply_target
+				} else if typing_here {
+					edit_id = app.input_box.editing_msg_id
+					reply = app.input_box.reply_target
+				}
 				// Context bar (reply or edit)
-				if app.input_box.editing_msg_id != 0 || app.input_box.reply_target.msg_id != 0 {
+				if edit_id != 0 || reply.msg_id != 0 {
 					if tui.begin_box(
 						&app.ui,
 						"input_ctx",
 						.Horizontal,
 						tui.fixed_h(1),
-						opts = {fg = app.theme.accent, bg = app.theme.input_bg},
+						opts = {fg = app.theme.input_context, bg = app.theme.input_bg},
 					) {
-						if app.input_box.editing_msg_id != 0 {
+						if edit_id != 0 {
 							tui.text(
 								&app.ui,
 								"ctx",
 								tui.fill(),
-								"─ Editing message...",
-								app.theme.accent,
+								in_editor ? "  ✎ Editing message (external editor)" : "  ✎ Editing message",
+								app.theme.input_context,
 								app.theme.input_bg,
 							)
-						} else if app.input_box.reply_target.msg_id != 0 {
+						} else if reply.msg_id != 0 {
 							chat_w := 25
 							if chats_r, ok := tui.query_rect(
 								&app.ui,
@@ -140,13 +171,10 @@ build_messages_and_input :: proc(app: ^App) {
 							}
 							avail_w := max(app.cached_root_width - chat_w, 40)
 							max_vis_w := max(avail_w - 8, 1)
-							snippet := grapheme_truncate(
-								app.input_box.reply_target.snippet,
-								max_vis_w,
-							)
+							snippet := grapheme_truncate(reply.snippet, max_vis_w)
 							reply_line := fmt.tprintf(
-								"─  ↳%s: %s",
-								app.input_box.reply_target.sender,
+								"  ↳ Reply · %s: %s",
+								reply.sender,
 								snippet,
 							)
 							tui.text(
@@ -154,20 +182,41 @@ build_messages_and_input :: proc(app: ^App) {
 								"ctx",
 								tui.fill(),
 								reply_line,
-								app.theme.accent,
+								app.theme.input_context,
 								app.theme.input_bg,
 							)
 						}
 					}
 				}
-				// Attachment indicator bar
+				// Attachment indicator bar (while typing, keep the picker
+				// indicator above the editable input; direct mode uses the
+				// main hint line below instead).
+				if in_attach && typing_here {
+					picker := app.attach.picker_name != "" ? app.attach.picker_name : "file picker"
+					if tui.begin_box(
+						&app.ui,
+						"attach_wait",
+						.Horizontal,
+						tui.fixed_h(1),
+						opts = {fg = app.theme.input_context, bg = app.theme.input_bg},
+					) {
+						tui.text(
+							&app.ui,
+							"attach_wait_txt",
+							tui.fill(),
+							fmt.tprintf("  📎 Waiting for attachment selection (%s)…", picker),
+							app.theme.input_context,
+							app.theme.input_bg,
+						)
+					}
+				}
 				if len(app.attach.files) > 0 {
 					if tui.begin_box(
 						&app.ui,
 						"attach_ctx",
 						.Horizontal,
 						tui.fixed_h(1),
-						opts = {fg = app.theme.accent, bg = app.theme.input_bg},
+						opts = {fg = app.theme.input_context, bg = app.theme.input_bg},
 					) {
 						joined := make(
 							[dynamic]string,
@@ -181,7 +230,7 @@ build_messages_and_input :: proc(app: ^App) {
 						names := strings.join(joined[:], ", ", context.temp_allocator)
 						snippet := grapheme_truncate(names, max(app.cached_root_width - 40, 10))
 						line := fmt.tprintf(
-							"─ 📎 %d attached: %s",
+							"  📎 %d attached: %s",
 							len(app.attach.files),
 							snippet,
 						)
@@ -190,11 +239,70 @@ build_messages_and_input :: proc(app: ^App) {
 							"attach",
 							tui.fill(),
 							line,
-							app.theme.accent,
+							app.theme.input_context,
 							app.theme.input_bg,
 						)
 					}
 				}
+				if in_editor {
+					editor_name := app.editor.name != "" ? app.editor.name : "editor"
+					if tui.begin_box(
+						&app.ui,
+						"input_editor",
+						.Horizontal,
+						tui.fixed_h(1),
+						opts = {bg = app.theme.input_bg},
+					) {
+						tui.text(
+							&app.ui,
+							"prefix",
+							tui.fixed_w(INPUT_PREFIX_WIDTH),
+							" > ",
+							app.theme.accent_dim,
+							app.theme.input_bg,
+						)
+						tui.text(
+							&app.ui,
+							"txt",
+							tui.fill(),
+							fmt.tprintf(
+								"Content is in external editor (%s) — waiting…",
+								editor_name,
+							),
+							app.theme.text_secondary,
+							app.theme.input_bg,
+						)
+					}
+				} else if in_attach && !typing_here {
+					picker := app.attach.picker_name != "" ? app.attach.picker_name : "file picker"
+					if tui.begin_box(
+						&app.ui,
+						"input_attach_wait",
+						.Horizontal,
+						tui.fixed_h(1),
+						opts = {bg = app.theme.input_bg},
+					) {
+						tui.text(
+							&app.ui,
+							"prefix",
+							tui.fixed_w(INPUT_PREFIX_WIDTH),
+							" > ",
+							app.theme.accent_dim,
+							app.theme.input_bg,
+						)
+						tui.text(
+							&app.ui,
+							"txt",
+							tui.fill(),
+							fmt.tprintf(
+								"Waiting for attachment selection (%s)…",
+								picker,
+							),
+							app.theme.text_secondary,
+							app.theme.input_bg,
+						)
+					}
+				} else {
 				// Input text — scroll container sized by its wrapped lines
 				if tui.begin_box(
 					&app.ui,
@@ -223,7 +331,7 @@ build_messages_and_input :: proc(app: ^App) {
 						}
 					}
 					input_line_w := max(
-						app.cached_root_width - chat_w - chat_info_w - INPUT_PREFIX_WIDTH,
+						app.cached_root_width - chat_w - chat_info_w - INPUT_CHROME_WIDTH,
 						1,
 					)
 					lines := input_wrap(app.input_box.text[:], input_line_w)
@@ -255,12 +363,72 @@ build_messages_and_input :: proc(app: ^App) {
 						full_text,
 						cursor_byte,
 						{
-							fg = app.theme.input_fg,
-							bg = app.theme.input_bg,
-							cursor_fg = app.theme.input_bg,
-							cursor_bg = app.theme.accent,
+							fg             = app.theme.input_fg,
+							bg             = app.theme.input_bg,
+							cursor_fg      = app.theme.input_cursor_fg,
+							cursor_bg      = app.theme.input_cursor_bg,
+							prefix         = " > ",
+							cont_prefix    = " · ",
+							prefix_fg      = app.theme.accent,
+							cont_prefix_fg = app.theme.accent_dim,
+							placeholder    = "Type a message…",
+							placeholder_fg = app.theme.text_dim,
 						},
 					)
+				}
+				}
+				// Composer metadata/hint line, inside the input panel.
+				if tui.begin_box(
+					&app.ui,
+					"input_meta",
+					.Horizontal,
+					tui.fixed_h(1),
+					opts = {bg = app.theme.input_bg},
+				) {
+					label := "Compose"
+					if in_editor {
+						label = "Editor"
+					} else if in_attach {
+						label = "Attach"
+					} else if app.input_box.editing_msg_id != 0 {
+						label = "Edit"
+					} else if app.input_box.reply_target.msg_id != 0 {
+						label = "Reply"
+					}
+					tui.text(
+						&app.ui,
+						"meta_label",
+						tui.fixed_w(9),
+						fmt.tprintf(" %-7s", label),
+						app.theme.accent,
+						app.theme.input_bg,
+					)
+					hint_line := "· Alt+h help · Alt+e editor · Alt+a attach"
+					if in_editor {
+						hint_line = "· content is in the external editor — close it to return to chat"
+					} else if in_attach {
+						picker := app.attach.picker_name != "" ? app.attach.picker_name : "file picker"
+						if typing_here {
+							hint_line = fmt.tprintf(
+								"· waiting for %s · Alt+h help",
+								picker,
+							)
+						} else {
+							hint_line = fmt.tprintf(
+								"· waiting for %s — close it to return to chat",
+								picker,
+							)
+						}
+					}
+					tui.text(
+						&app.ui,
+						"meta_hint",
+						tui.fill(),
+						hint_line,
+						app.theme.text_dim,
+						app.theme.input_bg,
+					)
+				}
 				}
 			}
 		}

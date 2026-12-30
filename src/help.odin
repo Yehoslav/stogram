@@ -357,6 +357,12 @@ help_add_note :: proc(lines: ^[dynamic]Help_Line, text: string, app: ^App) {
 help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 	lines := make([dynamic]Help_Line, 0, 256, context.temp_allocator)
 
+	if app.help_filtered && app.help_filter == .Insert {
+		help_add_header(&lines, "Compose / edit input", app)
+		help_add_bindings(&lines, insert_bindings, app)
+		return lines
+	}
+
 	help_add_header(&lines, "Shared scroll views (chats, messages, panels)", app)
 	help_add_bindings(&lines, scroll_bindings, app)
 
@@ -435,11 +441,16 @@ build_help_panel :: proc(app: ^App, cols, rows: int) {
 		0,
 		opts = {bg = app.theme.modal_bg, fg = app.theme.modal_title, draw_border = true},
 	)
+	header_text :=
+		" Keybinds · j/k scroll · PgUp/PgDn · gg/G · ?/Esc close "
+	if app.help_filtered && app.help_filter == .Insert {
+		header_text = " Input keybinds · j/k scroll · PgUp/PgDn · gg/G · ?/Esc close "
+	}
 	tui.text(
 		&app.ui,
 		"help_hdr",
 		tui.fixed_h(1),
-		" Keybinds · j/k scroll · PgUp/PgDn · gg/G · ?/Esc close ",
+		header_text,
 		app.theme.accent,
 		app.theme.modal_bg,
 		{.Bold},

@@ -212,6 +212,7 @@ insert_bindings := []Binding{
 	{chord = {{key = 'u', mods = M_CTRL}}, action = .InputDeleteToStart},
 	{chord = {{key = 'w', mods = M_CTRL}}, action = .InputDeleteWord},
 	{chord = {{key = 'a', mods = M_ALT}}, action = .AttachFiles},
+	{chord = {{key = 'h', mods = M_ALT}}, action = .OpenHelpPanel},
 	{chord = {{key = 'v', mods = M_CTRL}}, action = .PasteImage},
 	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
 }
@@ -429,7 +430,7 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 			return .Normal, .Auth
 		}
 	}
-	if app.focus == .Messages && app.input_box.is_typing {
+	if app.focus == .Messages && input_box_active(app) {
 		return .Insert, .Messages
 	}
 	return .Normal, focus

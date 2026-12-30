@@ -114,6 +114,39 @@ input_full_last_row_gets_a_cursor_row :: proc(t: ^testing.T) {
 	testing.expect_value(t, n.cursor_col, 0)
 }
 
+@(test)
+horizontal_composer_rail_matches_body_height :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 6})
+	rail_id, body_id, root_id: UI_ID
+	if begin_box(&ctx, "msg_input", .Horizontal, content()) {
+		if begin_box(
+			&ctx,
+			"rail",
+			.Vertical,
+			fixed_w(1),
+			opts = {fill_char = '▌'},
+		) {}
+		if begin_box(&ctx, "body", .Vertical, elastic()) {
+			text(&ctx, "line", fixed_h(1), " > hello")
+			text(&ctx, "meta", fixed_h(1), "Compose · Enter send")
+		}
+		rail_id = path_to_id(&ctx, {"msg_input", "rail"})
+		body_id = path_to_id(&ctx, {"msg_input", "body"})
+		root_id = path_to_id(&ctx, {"msg_input"})
+	}
+	end_frame(&ctx)
+	solve(&ctx)
+
+	testing.expect_value(t, node_of(&ctx, root_id).resolved_h, 2)
+	testing.expect_value(t, node_of(&ctx, body_id).resolved_h, 2)
+	testing.expect_value(t, node_of(&ctx, body_id).resolved_w, 19)
+	testing.expect_value(t, node_of(&ctx, rail_id).resolved_h, 2)
+}
+
 // A 6-row input in a 3-row scroll container: every offset must show 3 rows.
 @(test)
 scrolled_input_keeps_filling_its_viewport :: proc(t: ^testing.T) {

@@ -155,12 +155,16 @@ Floating_Options :: struct {
 }
 
 Input_Options :: struct {
-	fg:          UI_Color,
-	bg:          UI_Color,
-	cursor_fg:   UI_Color,
-	cursor_bg:   UI_Color,
-	prefix:      string, // first-line prefix, e.g. "> "
-	cont_prefix: string, // continuation prefix, e.g. "· "
+	fg:              UI_Color,
+	bg:              UI_Color,
+	cursor_fg:       UI_Color,
+	cursor_bg:       UI_Color,
+	prefix_fg:       UI_Color,
+	cont_prefix_fg:  UI_Color,
+	prefix:          string, // first-line prefix, e.g. "> "
+	cont_prefix:     string, // continuation prefix, e.g. "· "
+	placeholder:     string,
+	placeholder_fg:  UI_Color,
 }
 
 Node_Style :: struct {
@@ -218,6 +222,10 @@ UI_Node :: struct {
 	cont_prefix:        string, // continuation prefix (e.g. "· ")
 	cursor_fg:          UI_Color, // cursor foreground (inverted)
 	cursor_bg:          UI_Color, // cursor background (inverted)
+	prefix_fg:          UI_Color,
+	cont_prefix_fg:     UI_Color,
+	placeholder:        string,
+	placeholder_fg:     UI_Color,
 }
 
 Scissor_Stack :: struct {

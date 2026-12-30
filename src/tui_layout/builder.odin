@@ -239,6 +239,10 @@ input :: proc(
 	if len(opts.cont_prefix) > 0 {node.cont_prefix = opts.cont_prefix}
 	node.cursor_fg = opts.cursor_fg
 	node.cursor_bg = opts.cursor_bg
+	node.prefix_fg = opts.prefix_fg
+	node.cont_prefix_fg = opts.cont_prefix_fg
+	node.placeholder = opts.placeholder
+	node.placeholder_fg = opts.placeholder_fg
 	return id
 }
 

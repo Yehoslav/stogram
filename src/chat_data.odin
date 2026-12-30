@@ -61,6 +61,13 @@ ChatInfo :: struct {
 	retained_folder_id:      i32,
 	retained_order:          i64,
 	retained_pinned:         bool,
+	// Message viewport model/state (see message_view.odin). Per-chat so
+	// switching chats never reuses another chat's anchor or layout.
+	view:                    Message_View,
+	view_height:             int,
+	view_cursor_id:          i64,
+	view_anchor_id:          i64,
+	view_anchor_rel:         int,
 }
 
 MediaType :: enum {
@@ -106,6 +113,7 @@ MessageInfo :: struct {
 	reply_to_sender:   string,
 	expanded:          bool,
 	topic_id:          i32,
+	revision:          u64, // bumped on every height-affecting mutation
 }
 
 destroy_message :: proc(msg: ^MessageInfo) {
@@ -127,6 +135,7 @@ destroy_chat :: proc(chat: ^ChatInfo) {
 		destroy_message(get(&chat.messages, i))
 	}
 	window_free(&chat.messages)
+	message_view_destroy(chat)
 	delete(chat.selected)
 	delete(chat.new_msg_ids)
 }
@@ -138,6 +147,7 @@ clear_chat_messages :: proc(ci: ^ChatInfo) {
 		destroy_message(get(&ci.messages, i))
 	}
 	window_clear(&ci.messages)
+	message_view_clear(ci)
 	ci.msg_scroll = 0
 	ci.loaded = false
 	ci.top_loaded = false
@@ -868,6 +878,7 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		forwarded         = forwarded,
 		forward_from_name = strings.clone(forward_from_name),
 		topic_id          = topic_id,
+		revision          = 1,
 	}
 	if info.sender_is_user && info.sender_id > 0 && !(info.sender_id in app.users) {
 		tdlib.send(app.td, tdlib.get_user(info.sender_id))
@@ -1044,6 +1055,7 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 				ref.reply_to_sender = strings.clone(get_sender_name(app, rmsg))
 				delete(ref.reply_to_content)
 				ref.reply_to_content = strings.clone(rmsg.content)
+				message_touch(ref)
 			}
 		} else {
 			reply_ids[rid] = msg_id

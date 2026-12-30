@@ -113,9 +113,6 @@ App :: struct {
 	marks:                  [26]Message_Mark,
 	bulk_saves:             [dynamic]Bulk_Save_Item,
 	quitting:               bool,
-	scroll_anchor_id:       i64,
-	scroll_anchor_rel:      int,
-	msg_count_prev:         int,
 	busy:                   BusyState,
 }
 
@@ -271,9 +268,11 @@ main :: proc() {
 	}
 	input_box_init(&app.input_box)
 	busy_init(&app)
-	for arg in os.args[1:] {
-		if arg == "--busy" || arg == "--busy-screen" || arg == "-b" {
-			app.busy.open = true
+	when DIAGNOSTICS {
+		for arg in os.args[1:] {
+			if arg == "--busy" || arg == "--busy-screen" || arg == "-b" {
+				app.busy.open = true
+			}
 		}
 	}
 	app.keybinds = default_keybinds()
@@ -559,7 +558,7 @@ handle_msg :: proc(app: ^App, msg: Msg) {
 	}
 }
 
-draw :: proc(app: ^App) -> (timings: Draw_Timings) {
+build_frame :: proc(app: ^App) -> (build_ms: f64) {
 	diag_set_phase(app, .Build)
 	build_start := time.tick_now()
 
@@ -609,19 +608,20 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 	build_chord_popup(app, cols, rows)
 	build_quit_overlay(app, cols, rows)
 
-	timings.build_ms = diag_ms_between(build_start, time.tick_now())
+	return diag_ms_between(build_start, time.tick_now())
+}
 
+solve_frame :: proc(app: ^App) -> (solve_ms: f64) {
 	diag_set_phase(app, .Solve)
 	solve_start := time.tick_now()
 	tui.solve(&app.ui)
-	timings.solve_ms = diag_ms_between(solve_start, time.tick_now())
+	return diag_ms_between(solve_start, time.tick_now())
+}
 
+emit_frame :: proc(app: ^App, footer_text: string, footer_fg: UI_Color) -> (emit_ms: f64) {
 	diag_set_phase(app, .Emit)
 	emit_start := time.tick_now()
-	sync_msg_scroll(app)
-	// Compute the status text before clip_all: visibility must use unclipped
-	// node rects (clip_all intersects scrolled children with the viewport).
-	footer_text, footer_fg := footer_status(app)
+	rows, cols := nc.dim_yx(app.pl)
 	tui.clip_all(&app.ui)
 	tui.emit_tree(&app.ui)
 	if len(footer_text) > 0 {
@@ -637,17 +637,28 @@ draw :: proc(app: ^App) -> (timings: Draw_Timings) {
 		)
 	}
 	tui.emit_floating(&app.ui)
-	timings.emit_ms = diag_ms_between(emit_start, time.tick_now())
+	return diag_ms_between(emit_start, time.tick_now())
+}
 
+raster_frame :: proc(app: ^App) -> (raster_ms: f64) {
 	diag_set_phase(app, .Rasterize)
 	raster_start := time.tick_now()
 	tui.render_commands(&app.ui, app.pl, app.ncs)
-	timings.raster_ms = diag_ms_between(raster_start, time.tick_now())
+	return diag_ms_between(raster_start, time.tick_now())
+}
 
+draw :: proc(app: ^App) -> (timings: Draw_Timings) {
+	timings.build_ms = build_frame(app)
+	timings.solve_ms = solve_frame(app)
+	// Compute the status row after solve (unclipped geometry) and before the
+	// emit phase so emit only rasterizes commands.
+	footer_text, footer_fg := footer_status(app)
+	timings.emit_ms = emit_frame(app, footer_text, footer_fg)
+	timings.raster_ms = raster_frame(app)
 	return
 }
 
-	footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
+footer_status :: proc(app: ^App) -> (status: string, fg: UI_Color) {
 	fg = app.theme.accent
 	if app.focus == .Auth {return "", fg}
 

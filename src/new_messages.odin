@@ -124,24 +124,18 @@ reconcile_new_messages :: proc(ci: ^ChatInfo) {
 }
 
 // msg_content_has_hidden_newer reports whether there are messages below the
-// current viewport: either the newest loaded message extends past the bottom
-// edge of msg_content, or newer messages have not been loaded yet. Must be
-// called before clip_all() mutates calculated rects.
+// current viewport: either the measured timeline extends past the bottom edge
+// of the viewport, or newer messages have not been loaded yet.
 msg_content_has_hidden_newer :: proc(app: ^App, ci: ^ChatInfo) -> bool {
 	if app.msg_content_id == 0 || count(&ci.messages) == 0 {
 		return false
 	}
-	C := tui.get_node_rect(&app.ui, app.msg_content_id)
-	if C.w <= 0 || C.h <= 0 {
+	if ci.view_height <= 0 || ci.view.total_height <= 0 {
 		return false
 	}
-	newest_seed := fmt.tprintf("box_%d", front(&ci.messages).id)
-	R := tui.get_node_rect(&app.ui, tui.child_id(app.msg_content_id, newest_seed))
 	// While a .Newer probe is in flight we don't yet know if newer messages
 	// exist, so don't claim they're available until it resolves.
 	missing_newer := !ci.bot_loaded && !history_request_pending(app, ci.id, .Newer)
-	if R.h <= 0 {
-		return missing_newer
-	}
-	return R.y + R.h > C.y + C.h || missing_newer
+	hidden_below := ci.view.total_height > ci.msg_scroll + ci.view_height
+	return hidden_below || missing_newer
 }

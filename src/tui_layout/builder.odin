@@ -1,18 +1,29 @@
 package tui_layout
 
 import "core:fmt"
+import "core:log"
 
 import nc "../notcurses"
 
+// Debug-only duplicate sibling id check. Set TUI_DUP_ID_CHECK=false to disable
+// even in debug builds.
+TUI_DUP_ID_CHECK :: #config(TUI_DUP_ID_CHECK, true)
+
 init :: proc(ctx: ^Context) {
 	clear(&ctx.nodes)
-	_ctx_stack_top = 0
-	_ctx_scissor.count = 0
-	_ctx_command_count = 0
-	_ctx_graphic_plane_count = 0
+	clear(&_ctx_stack)
+	clear(&_ctx_commands)
+	clear(&_ctx_graphic_planes)
 }
 
 destroy :: proc(ctx: ^Context) {
+	destroy_graphic_planes(ctx)
+	delete(_ctx_graphic_planes)
+	_ctx_graphic_planes = nil
+	delete(_ctx_stack)
+	_ctx_stack = nil
+	delete(_ctx_commands)
+	_ctx_commands = nil
 	delete(ctx.nodes)
 	ctx.nodes = nil
 	delete(ctx.layout_cache)
@@ -21,10 +32,9 @@ destroy :: proc(ctx: ^Context) {
 
 begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 	clear(&ctx.nodes)
-	_ctx_stack_top = 0
-	_ctx_scissor.count = 0
+	clear(&_ctx_stack)
+	clear(&_ctx_commands)
 	_ctx_root_rect = screen_rect
-	_ctx_command_count = 0
 	ctx.overlay_start = -1
 
 	append(
@@ -35,15 +45,15 @@ begin_frame :: proc(ctx: ^Context, screen_rect: Rect) {
 			group_axis = .Vertical,
 			parent = -1,
 			first_child = -1,
+			last_child = -1,
 			next_sibling = -1,
 		},
 	)
-	_ctx_stack[_ctx_stack_top] = 0
-	_ctx_stack_top += 1
+	append(&_ctx_stack, 0)
 }
 
 end_frame :: proc(ctx: ^Context) {
-	_ctx_stack_top = 0
+	clear(&_ctx_stack)
 }
 
 // query_rect returns the previous frame's calculated_rect for a node by ID.
@@ -59,10 +69,10 @@ query_rect :: proc(ctx: ^Context, id: UI_ID) -> (Rect, bool) {
 // shutdown and before a full refresh/resize (which invalidates the physical
 // screen contents, including sixel pixels).
 destroy_graphic_planes :: proc(ctx: ^Context) {
-	for i in 0 ..< _ctx_graphic_plane_count {
+	for i in 0 ..< len(_ctx_graphic_planes) {
 		free_graphic_entry(&_ctx_graphic_planes[i])
 	}
-	_ctx_graphic_plane_count = 0
+	clear(&_ctx_graphic_planes)
 	if _ctx_overlay_plane != nil {
 		nc.plane_destroy(_ctx_overlay_plane)
 		_ctx_overlay_plane = nil
@@ -92,22 +102,36 @@ push_node :: proc(ctx: ^Context, id: UI_ID, is_group: bool, axis: Axis, size: Pa
 			size = size,
 			parent = -1,
 			first_child = -1,
+			last_child = -1,
 			next_sibling = -1,
 		},
 	)
 
-	if _ctx_stack_top > 0 {
-		parent_idx := _ctx_stack[_ctx_stack_top - 1]
+	if len(_ctx_stack) > 0 {
+		parent_idx := _ctx_stack[len(_ctx_stack) - 1]
 		ctx.nodes[idx].parent = parent_idx
 		p := &ctx.nodes[parent_idx]
 		if p.first_child == -1 {
 			p.first_child = idx
+			p.last_child = idx
 		} else {
-			sib := p.first_child
-			for ctx.nodes[sib].next_sibling != -1 {
-				sib = ctx.nodes[sib].next_sibling
+			when ODIN_DEBUG && TUI_DUP_ID_CHECK {
+				sib := p.first_child
+				for sib != -1 {
+					if ctx.nodes[sib].id == id {
+						log.warnf(
+							"duplicate sibling UI_ID %v under parent %v (seed/index %d)",
+							id,
+							p.id,
+							idx,
+						)
+						break
+					}
+					sib = ctx.nodes[sib].next_sibling
+				}
 			}
-			ctx.nodes[sib].next_sibling = idx
+			ctx.nodes[p.last_child].next_sibling = idx
+			p.last_child = idx
 		}
 	}
 	return idx
@@ -121,14 +145,37 @@ begin_box :: proc(
 	size: Pane_Size,
 	opts := Box_Options{},
 ) -> bool {
-	if _ctx_stack_top == 0 do return false
-	parent_idx := _ctx_stack[_ctx_stack_top - 1]
+	if len(_ctx_stack) == 0 do return false
+	parent_idx := _ctx_stack[len(_ctx_stack) - 1]
 	parent_id := ctx.nodes[parent_idx].id
 	id := ui_id(seed, parent_id)
+	return begin_box_with_id_impl(ctx, id, axis, size, opts)
+}
 
+// begin_box_with_id is begin_box for callers that already computed the
+// stable UI_ID (for example directly hashing a message id without formatting
+// a per-frame seed string).
+@(require_results, deferred_none = end_box)
+begin_box_with_id :: proc(
+	ctx: ^Context,
+	id: UI_ID,
+	axis: Axis,
+	size: Pane_Size,
+	opts := Box_Options{},
+) -> bool {
+	return begin_box_with_id_impl(ctx, id, axis, size, opts)
+}
+
+@(private)
+begin_box_with_id_impl :: proc(
+	ctx: ^Context,
+	id: UI_ID,
+	axis: Axis,
+	size: Pane_Size,
+	opts := Box_Options{},
+) -> bool {
+	if len(_ctx_stack) == 0 do return false
 	idx := push_node(ctx, id, true, axis, size)
-	if idx < 0 do return false
-
 	node := &ctx.nodes[idx]
 	node.scroll = opts.scroll
 	node.style.fill_char = opts.fill_char
@@ -152,20 +199,19 @@ begin_box :: proc(
 		}
 	}
 
-	_ctx_stack[_ctx_stack_top] = idx
-	_ctx_stack_top += 1
+	append(&_ctx_stack, idx)
 	return true
 }
 
 end_box :: proc() {
-	if _ctx_stack_top > 1 {
-		_ctx_stack_top -= 1
+	if len(_ctx_stack) > 1 {
+		pop(&_ctx_stack)
 	}
 }
 
 leaf :: proc(ctx: ^Context, seed: string, size: Pane_Size) -> UI_ID {
-	if _ctx_stack_top == 0 {return UI_ID(0)}
-	parent_idx := _ctx_stack[_ctx_stack_top - 1]
+	if len(_ctx_stack) == 0 {return UI_ID(0)}
+	parent_idx := _ctx_stack[len(_ctx_stack) - 1]
 	parent_id := ctx.nodes[parent_idx].id
 	id := ui_id(seed, parent_id)
 
@@ -269,6 +315,7 @@ floating :: proc(
 			offset_y = offset_y,
 			parent = -1,
 			first_child = -1,
+			last_child = -1,
 			next_sibling = -1,
 		},
 	)
@@ -302,24 +349,24 @@ begin_floating :: proc(
 			style = {fg = opts.fg, bg = opts.bg, draw_border = opts.draw_border},
 			parent = -1,
 			first_child = -1,
+			last_child = -1,
 			next_sibling = -1,
 		},
 	)
 	idx := len(ctx.nodes) - 1
 
-	_ctx_stack[_ctx_stack_top] = idx
-	_ctx_stack_top += 1
+	append(&_ctx_stack, idx)
 }
 
 end_floating :: proc() {
-	if _ctx_stack_top > 0 {
-		_ctx_stack_top -= 1
+	if len(_ctx_stack) > 0 {
+		pop(&_ctx_stack)
 	}
 }
 
 current_node :: proc(ctx: ^Context) -> ^UI_Node {
-	if _ctx_stack_top == 0 {return nil}
-	return &ctx.nodes[_ctx_stack[_ctx_stack_top - 1]]
+	if len(_ctx_stack) == 0 {return nil}
+	return &ctx.nodes[_ctx_stack[len(_ctx_stack) - 1]]
 }
 
 get_node_rect :: proc(ctx: ^Context, id: UI_ID) -> Rect {
@@ -342,8 +389,8 @@ path_to_id :: proc(ctx: ^Context, path: []string) -> UI_ID {
 // current_id returns the UI_ID of the innermost open group (top of the builder
 // stack). Use with child_id to query nodes without threading seed strings.
 current_id :: proc(ctx: ^Context) -> UI_ID {
-	if _ctx_stack_top == 0 {return UI_ID(0)}
-	return ctx.nodes[_ctx_stack[_ctx_stack_top - 1]].id
+	if len(_ctx_stack) == 0 {return UI_ID(0)}
+	return ctx.nodes[_ctx_stack[len(_ctx_stack) - 1]].id
 }
 
 // child_id hashes a seed onto a parent UI_ID, equivalent to what path_to_id
@@ -373,15 +420,13 @@ get_node_rect_by_path :: proc(ctx: ^Context, path: []string) -> Rect {
 // calls append rows to it. Returns the container's id, or UI_ID(0) on failure.
 @(require_results, deferred_none = end_scroll)
 begin_scroll :: proc(ctx: ^Context, path: []string) -> UI_ID {
-	if _ctx_stack_top >= MAX_DEPTH {return UI_ID(0)}
 	id := path_to_id(ctx, path)
 	idx := find_node(ctx, id)
 	if idx < 0 {return UI_ID(0)}
 	node := &ctx.nodes[idx]
 	if !node.is_group || !node.scroll.vertical {return UI_ID(0)}
 	node.style.text = "" // clear empty-state text on re-entry
-	_ctx_stack[_ctx_stack_top] = idx
-	_ctx_stack_top += 1
+	append(&_ctx_stack, idx)
 	return id
 }
 
@@ -433,9 +478,7 @@ set_scroll_focus :: proc(ctx: ^Context, child_id: UI_ID) {
 
 @(private)
 emit_command :: proc(ctx: ^Context, c: Render_Command) {
-	if _ctx_command_count >= MAX_COMMANDS {return}
-	_ctx_commands[_ctx_command_count] = c
-	_ctx_command_count += 1
+	append(&_ctx_commands, c)
 }
 
 emit_putstr :: proc(

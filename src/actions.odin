@@ -321,6 +321,21 @@ dispatch_action :: proc(
 	stroke: KeyStroke,
 	ni: nc.NcInput,
 ) {
+	if dispatch_navigation_action(app, a, mode, focus, stroke, ni) {return}
+	if dispatch_message_action(app, a, mode, focus, stroke, ni) {return}
+	if dispatch_panel_action(app, a, mode, focus, stroke, ni) {return}
+	_ = dispatch_input_modal_action(app, a, mode, focus, stroke, ni)
+}
+
+@(private)
+dispatch_navigation_action :: proc(
+	app: ^App,
+	a: Action,
+	mode: Mode,
+	focus: FocusPane,
+	stroke: KeyStroke,
+	ni: nc.NcInput,
+) -> bool {
 	#partial switch a {
 	case .ScrollDown,
 	     .ScrollUp,
@@ -331,11 +346,11 @@ dispatch_action :: proc(
 		scroll_handle(app, a, mode, focus)
 
 	case .Quit:
-		if input_box_active(app) || app.auth.step == .Closing {return}
-		if app.quitting {return}
+		if input_box_active(app) || app.auth.step == .Closing {return true}
+		if app.quitting {return true}
 		if quit_can_exit(app) {
 			quit_finish(app)
-			return
+			return true
 		}
 		// Wait for subprocesses (editor, file picker, tracked children) while
 		// showing an overlay that explains why and offers force quit/cancel.
@@ -343,7 +358,7 @@ dispatch_action :: proc(
 		app.key_state.len = 0
 
 	case .ForceQuit:
-		if !app.quitting || app.auth.step == .Closing {return}
+		if !app.quitting || app.auth.step == .Closing {return true}
 		quit_abort_blockers(app)
 		quit_finish(app)
 
@@ -361,7 +376,7 @@ dispatch_action :: proc(
 		}
 
 	case .OpenChat:
-		if app.focus != .Chats {return}
+		if app.focus != .Chats {return true}
 		if len(app.chats) > 0 {
 			if app.active_idx != app.chat_sel {
 				preview_chat(app, app.chat_sel)
@@ -379,11 +394,11 @@ dispatch_action :: proc(
 		}
 
 	case .FocusChats:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		app.focus = .Chats
 
 	case .ClearSelection:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		if len(ci.selected) > 0 {
 			clear(&ci.selected)
@@ -391,8 +406,8 @@ dispatch_action :: proc(
 		}
 
 	case .StartInsert:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
@@ -401,16 +416,16 @@ dispatch_action :: proc(
 		push_notification(app, "Input box opened")
 
 	case .StartInsertEditor:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
 		launch_editor(app)
 
 	case .Reply:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		reply_target_setup(app)
@@ -418,29 +433,45 @@ dispatch_action :: proc(
 		app.input_box.chat_id = app.active_chat
 
 	case .ReplyEditor:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		reply_target_setup(app)
 		launch_editor(app)
 
 	case .EditMessage:
-		if !edit_message_setup(app) {return}
+		if !edit_message_setup(app) {return true}
 		app.input_box.is_typing = true
 		app.input_box.chat_id = app.active_chat
 
 	case .EditMessageEditor:
-		if !edit_message_setup(app) {return}
+		if !edit_message_setup(app) {return true}
 		launch_editor(app)
 
+	case:
+		return false
+	}
+	return true
+}
+
+@(private)
+dispatch_message_action :: proc(
+	app: ^App,
+	a: Action,
+	mode: Mode,
+	focus: FocusPane,
+	stroke: KeyStroke,
+	ni: nc.NcInput,
+) -> bool {
+	#partial switch a {
 	case .SaveMedia:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		if len(ci.selected) > 1 {
 			bulk_save_selected(app, ci)
-			return
+			return true
 		}
 		msg: ^MessageInfo = nil
 		if len(ci.selected) == 1 {
@@ -453,7 +484,7 @@ dispatch_action :: proc(
 			}
 			if msg == nil {
 				push_notification(app, "Selected message is not loaded")
-				return
+				return true
 			}
 		} else {
 			cursor_idx := get_cursor_idx(ci)
@@ -477,7 +508,7 @@ dispatch_action :: proc(
 		app.show_chat_info = !app.show_chat_info
 
 	case .ToggleAutoscroll:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		if ci.autoscroll {
 			ci.autoscroll = false
@@ -495,7 +526,7 @@ dispatch_action :: proc(
 		}
 
 	case .ToggleSelection:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
@@ -508,12 +539,12 @@ dispatch_action :: proc(
 		}
 
 	case .SetMark:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		letter, ok := mark_letter_index(stroke)
-		if !ok {return}
+		if !ok {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
-		if cursor_idx >= count(&ci.messages) {return}
+		if cursor_idx >= count(&ci.messages) {return true}
 		msg := get(&ci.messages, cursor_idx)
 		snippet := msg.content
 		if snippet == "" {
@@ -540,7 +571,7 @@ dispatch_action :: proc(
 
 	case .JumpMark:
 		letter, ok := mark_letter_index(stroke)
-		if !ok {return}
+		if !ok {return true}
 		jump_to_mark(app, letter)
 
 	case .OpenMarksPanel:
@@ -554,7 +585,7 @@ dispatch_action :: proc(
 		letters, n := valid_mark_letters(app)
 		if n == 0 {
 			app.marks_panel.open = false
-			return
+			return true
 		}
 		idx := clamp(app.marks_panel.sel, 0, n - 1)
 		letter := letters[idx]
@@ -562,7 +593,7 @@ dispatch_action :: proc(
 		jump_to_mark(app, letter)
 
 	case .Yank:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		clear(&app.yank_msg_ids)
 		app.yank_chat_id = app.active_chat
@@ -617,12 +648,12 @@ dispatch_action :: proc(
 		}
 
 	case .ForwardYank:
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		if len(app.yank_msg_ids) == 0 {
 			push_notification(app, "Nothing yanked")
-			return
+			return true
 		}
 		slice.sort(app.yank_msg_ids[:])
 		tdlib.send(
@@ -640,16 +671,17 @@ dispatch_action :: proc(
 		)
 
 	case .ExpandMessage:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
 			m := get(&ci.messages, cursor_idx)
 			m.expanded = !m.expanded
+			message_touch(m)
 		}
 
 	case .JumpToReply:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
@@ -679,16 +711,16 @@ dispatch_action :: proc(
 		}
 
 	case .JumpToFirstNew:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		target_idx := new_message_jump_target_idx(ci)
-		if target_idx < 0 {return}
+		if target_idx < 0 {return true}
 		ci.msg_cursor_id = get(&ci.messages, target_idx).id
 		ci.recentre = true
 		mark_cursor_seen(app, ci)
 
 	case .OpenMedia:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if cursor_idx < count(&ci.messages) {
@@ -707,7 +739,7 @@ dispatch_action :: proc(
 		}
 
 	case .DeleteMessage:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		ci := &app.chats[app.active_idx]
 		cursor_idx := get_cursor_idx(ci)
 		if len(ci.selected) > 0 {
@@ -730,12 +762,12 @@ dispatch_action :: proc(
 		}
 
 	case .RefreshChatInfo:
-		if app.active_idx < 0 {return}
+		if app.active_idx < 0 {return true}
 		push_notification(app, "Refreshing chat info...")
 		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
 
 	case .AttachFiles:
-		if app.attach.waiting {return}
+		if app.attach.waiting {return true}
 		if mode == .Insert {
 			if app.input_box.editing_msg_id != 0 {
 				push_notification(app, "Cannot attach while editing")
@@ -743,21 +775,21 @@ dispatch_action :: proc(
 				launch_file_picker(app, false)
 			}
 		} else if focus == .Messages && app.active_idx >= 0 {
-			if app.editor.waiting {return}
+			if app.editor.waiting {return true}
 			launch_file_picker(app, true)
 		}
 
 	case .PasteImage:
-		if app.editor.waiting || app.attach.waiting {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting || app.attach.waiting {return true}
+		if app.active_idx < 0 {return true}
 		if app.input_box.editing_msg_id != 0 {
 			push_notification(app, "Cannot attach while editing")
-			return
+			return true
 		}
 		path, ok := clipboard_read_image()
 		if !ok {
 			push_notification(app, "No image in clipboard")
-			return
+			return true
 		}
 		append(&app.attach.files, strings.clone(path))
 		append(&app.attach.temp_files, path)
@@ -765,6 +797,22 @@ dispatch_action :: proc(
 		app.input_box.chat_id = app.active_chat
 		push_notification(app, "Image pasted — Enter to send")
 
+	case:
+		return false
+	}
+	return true
+}
+
+@(private)
+dispatch_panel_action :: proc(
+	app: ^App,
+	a: Action,
+	mode: Mode,
+	focus: FocusPane,
+	stroke: KeyStroke,
+	ni: nc.NcInput,
+) -> bool {
+	#partial switch a {
 	case .Snapshot:
 		when CAPTURE_SESSION {
 			if app.active_idx >= 0 {
@@ -778,10 +826,10 @@ dispatch_action :: proc(
 		}
 
 	case .OpenProcsPanel:
-		if input_box_active(app) {return}
-		if app.editor.waiting {return}
-		if app.search.active || app.chat_search.active {return}
-		if len(app.chats) == 0 {return}
+		if input_box_active(app) {return true}
+		if app.editor.waiting {return true}
+		if app.search.active || app.chat_search.active {return true}
+		if len(app.chats) == 0 {return true}
 		app.procs_panel.open = true
 		app.procs_panel.sel = 0
 
@@ -792,14 +840,16 @@ dispatch_action :: proc(
 		kill_subprocess(app, app.procs_panel.sel)
 
 	case .OpenBusyPanel:
-		if input_box_active(app) || app.editor.waiting {return}
-		if app.modal.active || app.search.active || app.chat_search.active {return}
-		if app.procs_panel.open || app.topics.open {return}
-		app.busy.open = true
-		app.busy.scroll = 0
+		when DIAGNOSTICS {
+			if input_box_active(app) || app.editor.waiting {return true}
+			if app.modal.active || app.search.active || app.chat_search.active {return true}
+			if app.procs_panel.open || app.topics.open {return true}
+			app.busy.open = true
+			app.busy.scroll = 0
+		}
 
 	case .OpenHelpPanel:
-		if app.editor.waiting {return}
+		if app.editor.waiting {return true}
 		app.help_open = true
 		app.help_scroll = 0
 		app.help_filtered = mode == .Insert
@@ -809,13 +859,19 @@ dispatch_action :: proc(
 		app.help_open = false
 
 	case .BusyClose:
-		app.busy.open = false
+		when DIAGNOSTICS {
+			app.busy.open = false
+		}
 
 	case .BusyPause:
-		app.busy.paused = !app.busy.paused
+		when DIAGNOSTICS {
+			app.busy.paused = !app.busy.paused
+		}
 
 	case .BusyReset:
-		busy_reset_stats(app)
+		when DIAGNOSTICS {
+			busy_reset_stats(app)
+		}
 
 	case .FolderPrev:
 		if !input_box_active(app) {
@@ -841,9 +897,9 @@ dispatch_action :: proc(
 		topics_select_current(app)
 
 	case .StartSearch:
-		if app.editor.waiting {return}
-		if app.search.active || input_box_active(app) {return}
-		if app.active_idx < 0 {return}
+		if app.editor.waiting {return true}
+		if app.search.active || input_box_active(app) {return true}
+		if app.active_idx < 0 {return true}
 		app.search.active = true
 		clear(&app.search.query)
 		app.search.pending = false
@@ -868,20 +924,20 @@ dispatch_action :: proc(
 		}
 
 	case .SearchNext:
-		if app.editor.waiting {return}
+		if app.editor.waiting {return true}
 		search_navigate(app, true)
 
 	case .SearchPrev:
-		if app.editor.waiting {return}
+		if app.editor.waiting {return true}
 		search_navigate(app, false)
 
 	case .SaveSearchResults:
 		search_save_to_file(app)
 
 	case .StartChatSearch:
-		if app.editor.waiting {return}
-		if app.chat_search.active || input_box_active(app) {return}
-		if len(app.chats) == 0 {return}
+		if app.editor.waiting {return true}
+		if app.chat_search.active || input_box_active(app) {return true}
+		if len(app.chats) == 0 {return true}
 		start_chat_search(app)
 
 	case .ChatSearchSubmit:
@@ -898,17 +954,33 @@ dispatch_action :: proc(
 		}
 
 	case .ChatNavNext:
-		if app.editor.waiting {return}
+		if app.editor.waiting {return true}
 		if !app.chat_search.active && app.focus == .Chats {
 			chat_search_navigate(app, true)
 		}
 
 	case .ChatNavPrev:
-		if app.editor.waiting {return}
+		if app.editor.waiting {return true}
 		if !app.chat_search.active && app.focus == .Chats {
 			chat_search_navigate(app, false)
 		}
 
+	case:
+		return false
+	}
+	return true
+}
+
+@(private)
+dispatch_input_modal_action :: proc(
+	app: ^App,
+	a: Action,
+	mode: Mode,
+	focus: FocusPane,
+	stroke: KeyStroke,
+	ni: nc.NcInput,
+) -> bool {
+	#partial switch a {
 	case .ModalConfirm:
 		confirm_modal(app)
 
@@ -954,12 +1026,12 @@ dispatch_action :: proc(
 		input_submit(app, mode)
 
 	case .InputNewline:
-		if mode != .Insert {return}
+		if mode != .Insert {return true}
 		input_box_add_rune(&app.input_box, '\n')
 		input_box_ensure_cursor_visible(&app.input_box, input_text_w(app, mode))
 
 	case .InputCancel:
-		if mode == .AuthPrompt {return}
+		if mode == .AuthPrompt {return true}
 		app.input_box.is_typing = false
 		app.input_box.chat_id = 0
 		app.input_box.editing_msg_id = 0
@@ -967,9 +1039,9 @@ dispatch_action :: proc(
 		clear_attachments(app)
 
 	case .InputEditExternal:
-		if mode != .Insert {return}
-		if app.editor.waiting {return}
-		if app.active_idx < 0 {return}
+		if mode != .Insert {return true}
+		if app.editor.waiting {return true}
+		if app.active_idx < 0 {return true}
 		launch_editor(app)
 
 	case .InputBackspace:
@@ -1020,11 +1092,12 @@ dispatch_action :: proc(
 
 	case .None:
 		// no-op
+	case:
+		return false
 	}
+	return true
 }
 
-// input_submit sends the composed message (or advances an auth step),
-// depending on which mode is asking.
 input_submit :: proc(app: ^App, mode: Mode) {
 	if mode == .AuthPrompt {
 		submit_input(app)

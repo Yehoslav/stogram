@@ -419,7 +419,9 @@ active_mode :: proc(app: ^App) -> (mode: Mode, focus: FocusPane) {
 		return .Modal, focus
 	}
 	if app.help_open {return .HelpPanel, focus}
-	if app.busy.open {return .BusyPanel, focus}
+	when DIAGNOSTICS {
+		if app.busy.open {return .BusyPanel, focus}
+	}
 	if app.search.active {return .Search, focus}
 	if app.chat_search.active {return .ChatSearch, focus}
 	if app.procs_panel.open {return .ProcsPanel, focus}
@@ -534,7 +536,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			app.mark_prefix = .None
 			app.key_state.len = 0
 			dispatch_action(app, action, mode, focus, stroke, ni)
-			diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+			when DIAGNOSTICS {
+				diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+			}
 			return
 		}
 		app.mark_prefix = .None
@@ -598,8 +602,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		     .ScrollLast:
 			if mode == .BusyPanel {record = false}
 		}
-		if record {
-			diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+		when DIAGNOSTICS {
+			if record {
+				diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+			}
 		}
 		return
 	case .None:
@@ -608,8 +614,10 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 	handle_unbound(app, mode, focus, kb.fallback, stroke, ni)
 	if kb.fallback == .InsertChar && insertable(stroke) {
 		ch := effect_rune(ni)
-		if ch != 0 && unicode.is_graphic(ch) {
-			diag_record_op(app, "input char", diag_ms_since(start))
+		when DIAGNOSTICS {
+			if ch != 0 && unicode.is_graphic(ch) {
+				diag_record_op(app, "input char", diag_ms_since(start))
+			}
 		}
 	}
 }

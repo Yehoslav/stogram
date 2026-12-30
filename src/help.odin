@@ -407,8 +407,10 @@ help_collect_lines :: proc(app: ^App) -> [dynamic]Help_Line {
 	help_add_header(&lines, "Marks panel", app)
 	help_add_bindings(&lines, marks_bindings, app)
 
-	help_add_header(&lines, "Busy diagnostics", app)
-	help_add_bindings(&lines, busy_bindings, app)
+	when DIAGNOSTICS {
+		help_add_header(&lines, "Busy diagnostics", app)
+		help_add_bindings(&lines, busy_bindings, app)
+	}
 
 	help_add_header(&lines, "Keybind help", app)
 	help_add_bindings(&lines, help_bindings, app)

@@ -87,25 +87,9 @@ build_messages_and_input :: proc(app: ^App) {
 					app.theme.input_bg,
 				)
 			} else {
-				chat_w := chat_list_reserved_width(app)
-				if !is_narrow_layout(app) {
-					if chats_r, ok := tui.query_rect(
-						&app.ui,
-						tui.path_to_id(&app.ui, {"body", "chats"}),
-					); ok {
-						chat_w = chats_r.w
-					}
-				}
-				chat_info_w := chat_info_reserved_width(app)
-				if !is_narrow_layout(app) && app.show_chat_info {
-					if ci_r, ok := tui.query_rect(
-						&app.ui,
-						tui.path_to_id(&app.ui, {"body", "chat_info"}),
-					); ok {
-						chat_info_w = ci_r.w
-					}
-				}
-				msg_w := app.cached_root_width - chat_w - chat_info_w
+				msg_w := app.cached_root_width -
+					chat_list_reserved_width(app) -
+					chat_info_reserved_width(app)
 				build_message_content(app, ci, msg_w)
 			}
 		}
@@ -164,14 +148,6 @@ build_messages_and_input :: proc(app: ^App) {
 							)
 						} else if reply.msg_id != 0 {
 							chat_w := chat_list_reserved_width(app)
-							if !is_narrow_layout(app) {
-								if chats_r, ok := tui.query_rect(
-									&app.ui,
-									tui.path_to_id(&app.ui, {"body", "chats"}),
-								); ok {
-									chat_w = chats_r.w
-								}
-							}
 							avail_w := max(app.cached_root_width - chat_w, 40)
 							max_vis_w := max(avail_w - 8, 1)
 							snippet := grapheme_truncate(reply.snippet, max_vis_w)
@@ -317,23 +293,7 @@ build_messages_and_input :: proc(app: ^App) {
 					input_text_id := tui.current_id(&app.ui)
 					// Compute scroll offset from estimated width
 					chat_w := chat_list_reserved_width(app)
-					if !is_narrow_layout(app) {
-						if chats_r, ok := tui.query_rect(
-							&app.ui,
-							tui.path_to_id(&app.ui, {"body", "chats"}),
-						); ok {
-							chat_w = chats_r.w
-						}
-					}
 					chat_info_w := chat_info_reserved_width(app)
-					if !is_narrow_layout(app) && app.show_chat_info {
-						if ci_r, ok := tui.query_rect(
-							&app.ui,
-							tui.path_to_id(&app.ui, {"body", "chat_info"}),
-						); ok {
-							chat_info_w = ci_r.w
-						}
-					}
 					input_line_w := max(
 						app.cached_root_width - chat_w - chat_info_w - INPUT_CHROME_WIDTH,
 						1,
@@ -439,8 +399,10 @@ build_messages_and_input :: proc(app: ^App) {
 	}
 }
 
-// build_message_content emits message rows directly inside the msg_content
-// scroll container (single-pass, no begin_scroll re-entry).
+// build_message_content materializes only the visible slice of the measured
+// message timeline inside the msg_content scroll container. Leading/trailing
+// spacer leaves preserve the full content height so the solver's scroll offset
+// and clipping stay exact without building all messages every frame.
 build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	reconcile_new_messages(ci)
 	if avail_w < 10 {
@@ -449,132 +411,45 @@ build_message_content :: proc(app: ^App, ci: ^ChatInfo, avail_w: int) {
 	}
 
 	n := count(&ci.messages)
-
-	content_w := min(avail_w - 5, 100)
-	if content_w < 1 {content_w = 1}
-
-	MAX_WIN_MSGS :: 300
-	from := (n - 1)
-	to := (0)
-
-	sticker_clip := tui.Rect{0, 0, avail_w, MAX_WIN_MSGS}
-
-	cursor_idx := get_cursor_idx(ci)
-	mutated := n != app.msg_count_prev
-
-	// On stable frames choose this frame's viewport offset from last frame's
-	// cached geometry: keep the offset while the cursor row stays inside the
-	// viewport, shift minimally when it leaves, centre on jump requests.
-	// On mutation frames (history load, eviction) the cached rects are stale —
-	// keep the previous offset verbatim and let scroll anchoring in
-	// sync_msg_scroll hold the view steady instead.
-	if ci.autoscroll {
+	if n == 0 {
 		ci.msg_scroll = 0
-		ci.msg_cursor_id = 0
-	} else if !mutated {
-		if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
-			cursor_seed := fmt.tprintf("box_%d", get(&ci.messages, cursor_idx).id)
-			cursor_id := tui.child_id(app.msg_content_id, cursor_seed)
-			if R, ok_r := tui.query_rect(&app.ui, cursor_id); ok_r {
-				content_y := R.y - C.y - ci.msg_scroll_base + ci.msg_scroll
-				if ci.recentre {
-					ci.msg_scroll = max(content_y + R.h / 2 - C.h / 2, 0)
-					ci.recentre = false
-				} else if R.h >= C.h {
-					ci.msg_scroll = max(content_y, 0)
-				} else {
-					ci.msg_scroll = tui.scroll_ensure_visible(
-						ci.msg_scroll,
-						content_y,
-						R.h,
-						C.h,
-						0,
-					)
-				}
-			} else {
-				ci.recentre = false
-			}
-		}
-	}
-	tui.set_scroll(&app.ui, app.msg_content_id, ci.msg_scroll)
-
-	for midx := from; midx >= to; midx -= 1 {
-		box_seed := fmt.tprintf("box_%d", get(&ci.messages, midx).id)
-		if tui.begin_box(&app.ui, box_seed, .Vertical, tui.content()) {
-			is_cursor := midx == cursor_idx
-			if mutated && app.scroll_anchor_id == 0 {
-				// Anchor to the topmost row that was visible last frame so
-				// the viewport can be re-based onto the new layout.
-				if C, ok_c := tui.query_rect(&app.ui, app.msg_content_id); ok_c {
-					if R, ok_r := tui.query_rect(&app.ui, tui.current_id(&app.ui)); ok_r {
-						rel := R.y - C.y
-						if rel < C.h && rel + R.h > 0 {
-							app.scroll_anchor_id = get(&ci.messages, midx).id
-							app.scroll_anchor_rel = rel
-						}
-					}
-				}
-			}
-			build_message(app, ci, midx, is_cursor, sticker_clip, content_w)
-		}
+		return
 	}
 
-	app.msg_count_prev = n
-}
+	update := message_view_update(ci, avail_w)
+	view_h := message_viewport_height(app, avail_w)
+	offset := message_view_resolve_scroll(ci, view_h, update.changed)
+	tui.set_scroll(&app.ui, app.msg_content_id, offset)
 
-// sync_msg_scroll runs after tui.solve: on mutation frames it re-bases the
-// viewport onto an anchored row so loaded/evicted history doesn't shift the
-// view; then it verifies the cursor row is fully visible and corrects
-// minimally when not. Stamps the settled offset/base back onto ChatInfo.
-sync_msg_scroll :: proc(app: ^App) {
-	if app.active_idx < 0 {return}
-	if app.msg_content_id == 0 {return}
-	ci := &app.chats[app.active_idx]
-	if count(&ci.messages) == 0 {return}
+	first, last := message_view_visible_range(ci, offset, view_h)
+	if first >= last do return
 
-	C, ok_c := tui.query_rect(&app.ui, app.msg_content_id)
-	if !ok_c || C.h <= 0 {return}
-
-	O := tui.get_scroll(&app.ui, app.msg_content_id)
-	B := tui.get_scroll_base(&app.ui, app.msg_content_id)
-
-	// Re-base onto the mutation anchor: shift the offset by how far the
-	// anchored row moved between frames so the viewport shows the same
-	// content despite rows added/removed above it (history loads, evictions).
-	if app.scroll_anchor_id != 0 {
-		anchor_seed := fmt.tprintf("box_%d", app.scroll_anchor_id)
-		app.scroll_anchor_id = 0
-		if Ra, ok_a := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, anchor_seed));
-		   ok_a {
-			fresh_rel := Ra.y - C.y
-			tui.set_scroll(&app.ui, app.msg_content_id, O + fresh_rel - app.scroll_anchor_rel)
-			tui.solve(&app.ui)
-			O = tui.get_scroll(&app.ui, app.msg_content_id)
-			B = tui.get_scroll_base(&app.ui, app.msg_content_id)
-		}
+	lead_h := message_view_block_y(ci, first)
+	if lead_h > 0 {
+		tui.leaf(&app.ui, "msgs_above", tui.fixed_h(lead_h))
 	}
 
+	sticker_clip := tui.Rect{0, 0, avail_w, MAX_VIEWPORT_SIZE}
 	cursor_idx := get_cursor_idx(ci)
-	box_seed := fmt.tprintf("box_%d", get(&ci.messages, cursor_idx).id)
-	R, ok_r := tui.query_rect(&app.ui, tui.child_id(app.msg_content_id, box_seed))
-	if !ok_r {return}
-
-	if !(R.y >= C.y && R.y + R.h <= C.y + C.h) {
-		content_y := R.y - C.y - B + O
-		new_off: int
-		if R.h >= C.h {
-			new_off = max(content_y, 0)
-		} else {
-			new_off = tui.scroll_ensure_visible(O, content_y, R.h, C.h, 0)
+	for d := first; d < last; d += 1 {
+		block := &ci.view.blocks[d]
+		midx := n - 1 - d
+		box_id := tui.ui_id_i64("box", block.msg_id, app.msg_content_id)
+		if tui.begin_box_with_id(
+			&app.ui,
+			box_id,
+			.Vertical,
+			tui.fixed_h(block.height),
+		) {
+			build_message(app, ci, midx, midx == cursor_idx, sticker_clip)
 		}
-		tui.set_scroll(&app.ui, app.msg_content_id, new_off)
-		tui.solve(&app.ui)
-		O = tui.get_scroll(&app.ui, app.msg_content_id)
-		B = tui.get_scroll_base(&app.ui, app.msg_content_id)
 	}
 
-	ci.msg_scroll = O
-	ci.msg_scroll_base = B
+	tail_start := message_view_block_y(ci, last)
+	tail_h := ci.view.total_height - tail_start
+	if tail_h > 0 {
+		tui.leaf(&app.ui, "msgs_below", tui.fixed_h(tail_h))
+	}
 }
 
 // pick_row_fg forces the cursor-row foreground to the theme's selection
@@ -591,7 +466,6 @@ build_message :: proc(
 	midx: int,
 	is_cursor: bool,
 	sticker_clip: tui.Rect,
-	content_w: int,
 ) {
 	n := count(&ci.messages)
 	msg := get(&ci.messages, midx)
@@ -625,10 +499,9 @@ build_message :: proc(
 			who := get_sender_name(app, msg)
 			name_text = fmt.tprintf("%s %s", format_time(msg.date), who)
 		}
-		hdr_seed := fmt.tprintf("hdr_%d", midx)
 		if tui.begin_box(
 			&app.ui,
-			hdr_seed,
+			"hdr",
 			.Horizontal,
 			tui.fixed_h(1),
 			opts = {bg = bg},
@@ -667,10 +540,9 @@ build_message :: proc(
 
 		rpl_lig := is_last ? "╰─ " : "├─ "
 		rpl_cnt := fmt.tprintf("↳%s: %s", reply_who, reply_snippet)
-		rpl_seed := fmt.tprintf("rpl_%d", midx)
 		if tui.begin_box(
 			&app.ui,
-			rpl_seed,
+			"rpl",
 			.Horizontal,
 			tui.fixed_h(1),
 			opts = {bg = bg},
@@ -715,70 +587,14 @@ build_message :: proc(
 	edited_fg = pick_row_fg(is_cursor_row, edited_fg, app.theme.cursor_fg)
 	seen_fg = pick_row_fg(is_cursor_row, seen_fg, app.theme.cursor_fg)
 
-	txt := msg.content != "" ? msg.content : "[non-text message]"
-	if msg.media_type != .Text && msg.media_type != .Other {
-		if msg.file_id != 0 && (msg.file_local_path == "" || !os.exists(msg.file_local_path)) {
-			txt = fmt.tprintf("⬇ %s", txt)
-		}
-	}
-	is_graphic := false
-	visual_path := ""
-	media_rows := NCSTICKER_ROWS
-	if msg.media_type == .Sticker ||
-	   msg.media_type == .Photo ||
-	   msg.media_type == .Video ||
-	   msg.media_type == .Animation ||
-	   msg.media_type == .VideoNote {
-		thumb_ok :=
-			msg.thumbnail_local_path != "" &&
-			msg.thumbnail_file_id != 0 &&
-			os.exists(msg.thumbnail_local_path)
-		main_ok := msg.file_local_path != "" && os.exists(msg.file_local_path)
-		media_rows = msg.media_type == .Sticker ? NCSTICKER_ROWS : NCMEDIA_PREVIEW_ROWS
-		#partial switch msg.media_type {
-		case .Sticker:
-			if msg.prefer_thumbnail {
-				if thumb_ok {
-					visual_path = msg.thumbnail_local_path
-					is_graphic = true
-				}
-			} else if main_ok {
-				visual_path = msg.file_local_path
-				is_graphic = true
-			} else if thumb_ok {
-				visual_path = msg.thumbnail_local_path
-				is_graphic = true
-			}
-			if !is_graphic {
-				emoji := msg.content if msg.content != "" else "🖼️"
-				txt = fmt.tprintf("[sticker: %s]", emoji)
-			}
-		case .Photo:
-			if main_ok {
-				visual_path = msg.file_local_path
-				is_graphic = true
-			} else if thumb_ok {
-				visual_path = msg.thumbnail_local_path
-				is_graphic = true
-			}
-		case .Video, .Animation, .VideoNote:
-			if msg.prefer_thumbnail && thumb_ok {
-				visual_path = msg.thumbnail_local_path
-				is_graphic = true
-			} else if main_ok {
-				visual_path = msg.file_local_path
-				is_graphic = true
-			} else if thumb_ok {
-				visual_path = msg.thumbnail_local_path
-				is_graphic = true
-			}
-		case:
-		}
-	}
+	display := message_display_content(msg)
+	txt := display.text
+	is_graphic := display.is_graphic
+	visual_path := display.visual_path
+	media_rows := display.media_rows
 
-	content_seed := fmt.tprintf("cnt_%d", midx)
 	content_id: tui.UI_ID
-	if tui.begin_box(&app.ui, content_seed, .Horizontal, tui.content(), opts = {bg = bg}) {
+	if tui.begin_box(&app.ui, "cnt", .Horizontal, tui.content(), opts = {bg = bg}) {
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 		if tui.begin_box(&app.ui, "lig", .Vertical, tui.fixed_w(3)) {
 			if !is_reply {
@@ -823,11 +639,10 @@ build_message :: proc(
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 	}
 	if !is_graphic && !msg.expanded {
-		content_seed := fmt.tprintf("hellip_%d", midx)
 		more_fg := pick_row_fg(is_cursor_row, app.theme.text_dim, app.theme.cursor_fg)
 		if tui.begin_box(
 			&app.ui,
-			content_seed,
+			"hellip",
 			.Horizontal,
 			tui.fixed_h(1),
 			opts = {bg = bg, show_if_clamped = content_id},

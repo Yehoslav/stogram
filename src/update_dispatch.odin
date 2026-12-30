@@ -74,6 +74,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					ref.reply_to_sender = strings.clone(get_sender_name(app, &target))
 					delete(ref.reply_to_content)
 					ref.reply_to_content = strings.clone(target.content)
+					message_touch(ref)
 				}
 			}
 			return
@@ -252,6 +253,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					m := get(&ci.messages, i)
 					m.id = new_id
 					m.pending = false
+					message_touch(m)
 					if ci.msg_cursor_id == old_id {
 						ci.msg_cursor_id = new_id
 					}
@@ -335,6 +337,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 					tdlib.send(app.td, tdlib.download_file(parsed.thumbnail_file_id))
 				}
 				m.edited = true
+				message_touch(m)
 				break
 			}
 		}
@@ -393,7 +396,10 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 								m.thumbnail_local_path = strings.clone(path)
 								matched = true
 							}
-							if matched do break
+							if matched {
+								message_touch(m)
+								break
+							}
 						}
 					}
 				}

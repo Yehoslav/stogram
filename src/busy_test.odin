@@ -3,6 +3,8 @@ package main
 import "core:fmt"
 import "core:testing"
 
+when DIAGNOSTICS {
+
 @(test)
 busy_phase_stats_record_and_pause :: proc(t: ^testing.T) {
 	app: App
@@ -147,4 +149,6 @@ busy_poll_cadence :: proc(t: ^testing.T) {
 
 	app.editor.waiting = true
 	testing.expect(t, next_poll_ms(&app) == 50, "editor poll cadence still wins")
+}
+
 }

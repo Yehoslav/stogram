@@ -233,25 +233,27 @@ scroll_topics :: proc(app: ^App, a: Action) {
 
 @(private)
 scroll_busy :: proc(app: ^App, a: Action) {
-	b := &app.busy
-	off := clamp(b.scroll, 0, b.max_scroll)
-	#partial switch a {
-	case .ScrollDown:
-		off += 1
-	case .ScrollUp:
-		off -= 1
-	case .ScrollPageDown:
-		off += max(b.page, 1)
-	case .ScrollPageUp:
-		off -= max(b.page, 1)
-	case .ScrollFirst:
-		off = 0
-	case .ScrollLast:
-		off = b.max_scroll
-	case:
-		return
+	when DIAGNOSTICS {
+		b := &app.busy
+		off := clamp(b.scroll, 0, b.max_scroll)
+		#partial switch a {
+		case .ScrollDown:
+			off += 1
+		case .ScrollUp:
+			off -= 1
+		case .ScrollPageDown:
+			off += max(b.page, 1)
+		case .ScrollPageUp:
+			off -= max(b.page, 1)
+		case .ScrollFirst:
+			off = 0
+		case .ScrollLast:
+			off = b.max_scroll
+		case:
+			return
+		}
+		b.scroll = clamp(off, 0, b.max_scroll)
 	}
-	b.scroll = clamp(off, 0, b.max_scroll)
 }
 
 @(private)

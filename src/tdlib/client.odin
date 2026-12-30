@@ -79,5 +79,8 @@ set_log_verbosity :: proc(level: int) {
 }
 
 set_log_file_path :: proc(path: string) {
-	_set_log_file_path(cstring(raw_data(path)))
+	if len(path) == 0 {return}
+	c_path := strings.clone_to_cstring(path)
+	defer delete(c_path)
+	_set_log_file_path(c_path)
 }

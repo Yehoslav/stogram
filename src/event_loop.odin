@@ -113,7 +113,7 @@ EVENT_IDLE_MS :: 200
 TD_RECEIVE_TIMEOUT :: 0.1
 KEY_POLL_TIMEOUT_MS :: 80
 
-event_center_init :: proc(ec: ^EventCenter, td: tdlib.Client, ncs: ^nc.Notcurses, alloc: mem.Allocator, cap := 256) -> bool {
+event_center_init :: proc(ec: ^EventCenter, td: tdlib.Client, ncs: ^nc.Notcurses, alloc: mem.Allocator) -> bool {
 	ec.td = td
 	ec.ncs = ncs
 	ec.alloc = alloc
@@ -435,9 +435,11 @@ next_poll_ms :: proc(app: ^App) -> i64 {
 	}
 	// While the live busy screen is open (and not paused), wake periodically
 	// so its "now"/idle readouts keep moving even when nothing else happens.
-	if app.busy.open && !app.busy.paused {
-		if base < 0 || base > BUSY_REFRESH_MS {
-			base = BUSY_REFRESH_MS
+	when DIAGNOSTICS {
+		if app.busy.open && !app.busy.paused {
+			if base < 0 || base > BUSY_REFRESH_MS {
+				base = BUSY_REFRESH_MS
+			}
 		}
 	}
 	return base

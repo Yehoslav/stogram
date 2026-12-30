@@ -180,11 +180,6 @@ Node_Style :: struct {
 	border_right_fg: UI_Color,
 }
 
-MAX_DEPTH :: 8
-MAX_SCISSOR :: 16
-MAX_COMMANDS :: 4096
-MAX_GRAPHIC_PLANES :: 32
-
 UI_Node :: struct {
 	id:                 UI_ID,
 	is_group:           bool,
@@ -202,6 +197,7 @@ UI_Node :: struct {
 	calculated_rect:    Rect,
 	parent:             int,
 	first_child:        int,
+	last_child:         int,
 	next_sibling:       int,
 	is_floating:        bool,
 	anchor:             Anchor,
@@ -229,8 +225,7 @@ UI_Node :: struct {
 }
 
 Scissor_Stack :: struct {
-	rects: [MAX_SCISSOR]Rect,
-	count: int,
+	rects: [dynamic]Rect,
 }
 
 Render_Command_Kind :: enum {
@@ -271,11 +266,7 @@ Graphic_Cache_Entry :: struct {
 // Package-private state: not part of Context so the consumer's stack frame
 // stays small.  Only tui_layout procs touch these directly.
 _ctx_root_rect: Rect
-_ctx_stack: [MAX_DEPTH]int
-_ctx_stack_top: int
-_ctx_scissor: Scissor_Stack
-_ctx_commands: [MAX_COMMANDS]Render_Command
-_ctx_command_count: int
-_ctx_graphic_planes: [MAX_GRAPHIC_PLANES]Graphic_Cache_Entry
-_ctx_graphic_plane_count: int
+_ctx_stack: [dynamic]int
+_ctx_commands: [dynamic]Render_Command
+_ctx_graphic_planes: [dynamic]Graphic_Cache_Entry
 _ctx_overlay_plane: ^nc.Plane

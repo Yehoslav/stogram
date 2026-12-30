@@ -4,39 +4,34 @@
 
 ```
 src/
-  main.odin          — Entry point, app loop, auth flow, UI drawing
-  input_box.odin     — InputBox component: text buffer, cursor, wrapping, scrolling, drawing
-  messages.odin      — Message display: display rows, draw_messages, input_box_measure callback
-  chat_list.odin     — Chat list pane: update, draw, preview
+  main.odin          — Entry point, app loop, auth flow, build/solve/emit/raster frame phases
+  message_view.odin  — Per-chat measured timeline model: blocks, groups, revision cache, viewport
+  messages.odin      — Message block drawing, input panel, windowed materialization
+  input_box.odin     — InputBox component: text buffer, cursor, wrapping, scrolling
+  chat_list.odin     — Chat list pane content and preview
   chat_data.odin     — Chat/message lifecycle: add, destroy, history loading
   content_parse.odin — ParsedContent + parse_message_content for JSON message extraction
-  update_dispatch.odin — TDLib handle_update dispatch
-  modal.odin         — Modal dialog: ModalType, Modal, handle_modal_key, draw_modal
-  subprocess.odin    — External process spawning: editor, media player
-  auth.odin          — Auth flow: update_auth, draw_auth
-  notify.odin        — Notifications: push, draw, expiry
-  style.odin         — UI_Color, UI_Style, UI_Theme types, stoogram_theme, apply_fg/apply_bg helpers
-  helpers.odin       — sort_chats, wrap_text, same_group, etc.
+  update_dispatch.odin — TDLib update dispatch
+  event_loop.odin    — Threaded TDLib/key/timer readers feeding a unified channel
+  modal.odin         — Modal dialogs
+  subprocess.odin    — External process spawning: editor, media player, attach
+  auth.odin          — Auth flow
+  notify.odin        — Notifications
+  style.odin         — UI_Color, UI_Style, UI_Theme, theme helpers
+  helpers.odin       — shared helpers, same_group, formatting
+  busy.odin          — Busy diagnostics screen (DIAGNOSTICS #config)
   capture.odin       — Session recording
-  notcurses/
-    bindings.odin    — Raw C FFI to libnotcurses
-    lib.odin         — Idiomatic wrappers
-  tdlib/
-    bindings.odin    — Raw C FFI to libtdjson
-    client.odin      — Client struct (create/send/receive/destroy)
-    types.odin       — JSON helpers, enums for auth/connection/update types
-    request.odin     — Request builders (setTdlibParameters, getChats, etc.)
-    dispatch.odin    — (future) Generated @type dispatchers
-    gen/             — (future) Generated type structs + unmarshalers
+  notcurses/         — Raw C FFI + idiomatic libnotcurses wrappers
+  tdlib/             — Raw FFI bindings, client, request builders, JSON helpers
   tui_layout/
-    types.odin       — Core types: UI_ID, Rect, Pane_Size, Render_Command, UI_Node, Context
-    id.odin          — FNV-1a hash-based stable ID generation
-    builder.odin     — Immediate-mode tree: begin_frame, begin_box, end_box, leaf, floating, emit_*
-    solver.odin      — 2-pass recursive layout solver with fill distribution
-    wrap.odin        — Text wrapping: wrap_lines (Word/Edit), rows as byte ranges
-    scissor.odin     — Scissor stack & render command clipping
-    notcurses/
-      render.odin    — Rasterize clipped Render_Commands to ncplane
+    types.odin       — UI_ID, Rect, Pane_Size, Render_Command, UI_Node, Context
+    id.odin          — FNV-1a stable ID generation (strings + integer ids)
+    builder.odin     — immediate tree builder, dynamic stack/commands/scissor/graphic caches
+    solver.odin      — recursive width/height/scroll/position solver + command tree emit
+    wrap.odin        — Word/Edit word wrapping, byte-range rows
+    scissor.odin     — scissor clipping
+    scroll.odin      — scroll_ensure_visible pure helper
+    render.odin      — rasterize clipped Render_Commands to ncplane
 ```
 
 ## Build
@@ -259,40 +254,30 @@ unmarshal_authorization_state :: proc(raw: json.Object) -> (AuthorizationState, 
 - Removed unconditional `setTdlibParameters` from startup
 - `updateMessageContent` handler now uses `parse_message_content` instead of catch-all
 - Memory management: `destroy_message`/`destroy_chat` procs, cloned all string fields (`content`, `file_local_path`, `caption`, `forward_from_name`) in `add_message_from_json`, free-before-overwrite in `updateMessageContent` and file download handler, `destroy_message` before every `ordered_remove`
-- **Viewport model** (replaced greedy accumulation): `ci.messages` is a capped sliding window (`MAX_VIEWPORT_SIZE=500`). Messages are evicted from the opposite end when scrolling. `top_loaded`/`bot_loaded` flags track history boundaries. Boundary indicators ("load newer/older messages") rendered at viewport edges. Scroll-triggered loading fires `.Older`/`.Newer` requests when cursor reaches viewport boundaries.
+- **Viewport model**: `ci.messages` is a bounded ring window (`MAX_VIEWPORT_SIZE=300`), evicted from the opposite end as history loads. `top_loaded`/`bot_loaded` flags track history boundaries. `src/message_view.odin` owns the per-chat measured timeline: display blocks (oldest→newest), derived sender/time groups, per-message revision counters, and a dependency-scoped height cache (a changed block invalidates itself plus immediate neighbours when group flags change; async edits/media arrival bump `MessageInfo.revision`). `build_message_content` materializes only visible blocks between leading/trailing spacer leaves with the measured total height, so the solver's scroll container remains exact. Scroll anchors/cursor state (`msg_scroll`, `view_anchor_id/rel`, `view_cursor_id`) are per-chat; no previous-frame rect reads and no post-solve re-solve.
+- **Scroll resolution**: `message_view_resolve_scroll` uses measured block offsets: autoscroll pins bottom, `recentre` centers the cursor block, cursor changes ensure visibility, and structural/height changes preserve the previously visible top block by message id + row offset with fallback to cursor ensure. `sync_msg_scroll` and the old global `App` scroll anchors were removed.
 - **Layout system refactor**: replaced `FrameLayout` (4 hardcoded fields + string-keyed map) with enum-indexed `LayoutBuilder` (`Pane_ID` enum, `Fixed`/`Fill`/`Measured` size kinds, `Floating_Node` for overlays). Messages pane split into 3 sub-panes (`Msg_Header`, `Msg_Content`, `Msg_Input`). ChatInfo split into 2 sub-panes (`Chat_Info_Top`, `Chat_Info_Bottom`). Modal uses centered floating node. `draw_messages` takes 3 rects instead of 1. `input_box_measure` callback for dynamic sizing. Builder persists on `app.layout` — no alloc/free per frame.
 - **Structured theme-based color system**: `style.odin` defines `UI_Color` (r,g,b,a,mode), `UI_Style` (fg,bg,text_style), `UI_Theme` (40+ semantic color slots). `stoogram_theme` constant maps all slots to current RGB values. Helper procs `apply_fg`/`apply_bg` take `^nc.Plane, UI_Color`. All draw procs migrated from old `CYAN`/`GRAY_DIM` constants to `app.theme.accent`/`app.theme.text_dim` etc. `input_box_draw` signature changed to `(app, box, r, avail_w)`.
-- **Clay-like immediate-mode TUI layout system**: standalone `tui_layout` package with 3-phase pipeline. `types.odin` defines `UI_ID` (hash-based), `Rect`, `Pane_Size`, `Render_Command` (Text/Fill_Rect/Border), `UI_Node`, `Context` (fixed arrays, no heap alloc). `id.odin` generates stable FNV-1a IDs from seed strings. `builder.odin` provides immediate-mode API: `begin_frame`/`begin_box`/`end_box`/`leaf`/`floating`/`emit_text`/`emit_fill`/`emit_border`. `solver.odin` does 2-pass recursive layout with fill distribution. `scissor.odin` provides scissor stack & command clipping. `notcurses/render.odin` rasterizes clipped commands to ncplane. Hybrid integration: simple components emit render commands, complex ones (messages, input) draw directly with resolved rects.
+- **Layout system**: standalone `tui_layout` package. `types.odin` defines `UI_ID`, `Rect`, `Pane_Size`, `Render_Command`, `UI_Node`, `Context` (dynamic node array). `id.odin` generates stable FNV-1a IDs from seed strings and `ui_id_i64` directly from integer ids. `builder.odin` provides `begin_frame`/`begin_box`/`begin_box_with_id`/`end_box`/`leaf`/`floating`/`emit_*`, dynamic stack/command/scissor/graphic caches, O(1) sibling append via `UI_Node.last_child`, and debug duplicate-sibling-ID warnings. `solver.odin` does width/bottom-up-height/top-down-height/scroll/position/floating passes and emits the command tree. `scissor.odin` clips; `render.odin` rasterizes clipped commands to ncplane. Components emit layout tree nodes; no custom render procs.
 - **History loading reworked to rely on TDLib's own DB caching** (Telegram X pattern — no hand-rolled pagination): `getChatHistory` gains `only_local` param; `preview_chat` loads local-first (50), retries network from 0 on empty, marks `bot_loaded` on empty network page, chains `.Older` fill on short initial pages; scroll-triggered `.Older`/`.Newer` at viewport edges. Key insight: `GetChatHistoryRequest` uses `set_tries(4)` and TDLib asynchronously loads DB history ("Receive N history messages from database"), so repeated same-`from_message_id` requests drain the preload into results.
 - **Critical gotcha — `from_message_id` must be a real loaded message ID**: telegram message IDs are non-consecutive, so `oldest - 1` / `newest + 1` are invalid IDs → 400 "Invalid value of parameter from_message_id specified". All `.Older`/`.Newer`/`.Initial`-fill calls pass the actual oldest/newest loaded message ID (`.Newer` also keeps `-30,31` offset/limit per Telegram X: `GetChatHistory(bottomMsgId=newestLoadedId, offset=-30, limit=31)`).
-- **Scroll position preservation across message loads**: `msg_scroll` is a `disp_rows` index, but the display window (300 msgs around the cursor) shifts rows whenever older history loads, and `scroll_ensure_visible` yanked the viewport to keep the cursor visible — losing the user's scroll position. `msg_content_render` now records per-frame scroll state on `ChatInfo` (`scroll_at_bottom`, `scroll_anchor_id`/`scroll_anchor_dy`/`scroll_anchor_valid`, `prev_cursor_id`) and re-anchors each frame: stick to bottom when at newest (incoming messages follow), else re-anchor the previously visible top row by message id so newly loaded history pushes content away instead of yanking the viewport. `scroll_ensure_visible` only runs when the cursor actually moved or there's no valid anchor. Note: an earlier "stick to top" variant was wrong — it kept the top at row 0, burying the cursor under newly loaded rows, and the next keypress yanked the view down to it.
+- **Scroll position preservation across message loads**: superseded by the measured `Message_View` model (`view_anchor_id`/`view_anchor_rel`, per-chat). Structural/height changes re-anchor the previous top block by id+row offset; cursor movement ensures visibility; missing anchors fall back to cursor ensure; per-chat state avoids cross-chat anchor/cache collisions on chat switch.
+- **Testing/CI**: `nix build` runs flake checks: `odin test src` (87 tests, including message view model/fixture layout, invalidation, keymap, merge/new-message, diagnostics) and `odin test src/tui_layout` (36 tests including dynamic depth/command/scissor tests and the reproducible 300-message solve benchmark `solve_benchmark_300_messages_120_columns`). Current benchmark baseline: debug best ~2.06 ms, `-o:speed` best ~0.32 ms (fixture: 300 messages ~342 bytes @ 120 cols; record numbers when optimizing).
+- **TDLib log path fix**: `set_log_file_path` clones to a NUL-terminated cstring and frees it after the FFI call.
 - Header title format `username@stogram:Chat Name`: `get_me` on auth Ready → `cache_my_user` parses `username` (fallback: display name) into `app.my_username`; header fills width with `username@stogram:Chat Name`.
 - **Dynamic node arena + scroll containers**: `Context.nodes` is now `[dynamic]UI_Node` (was `[MAX_NODES]` + `node_count`); `begin_frame` clears + appends root; `destroy(ctx)` frees nodes. Scroll containers are first-class: `Scroll_Config{vertical, align}` on `UI_Node` (`Scroll_Align.Top`/`.Bottom`). `solver.solve()` pipeline is widths → heights-bottom-up → heights-top-down → `resolve_scroll` → positions → floating. `resolve_scroll` clamps `scroll_offset` to `[0, max(content_h - resolved_h, 0)]` and computes `scroll_base` for Bottom-align (rows pushed to viewport bottom when content < viewport — chat message behavior). `resolve_positions` translates children by `scroll_base - scroll_offset`. `content_h` is computed for ALL groups before size-kind resolution; size kinds: Fixed (h>0→h, h==0→0 so top-down fills avail), Content→content_h, Fit_Text→min(content_h, size.h) (min 1) — the input box uses `fit_text(3)`, Fill→0.
-- **Re-entry builder (two-pass draw)**: `builder.odin` adds `begin_scroll(ctx, path) -> UI_ID` (requires group + `scroll.vertical`), `end_scroll` (= `end_box`), `set_scroll(ctx, id, offset)`, `get_scroll(ctx, id)`, `path_to_id`, `find_node`. `main.draw()` is now two-pass: Pass A builds the static shell (header/body/chats/msg_content/msg_input, scroll containers flagged) → `tui.solve` → cache `cached_input_width` → Pass B re-enters containers with `begin_scroll` and appends one fixed-height leaf per row (`chat_list_content`, `msg_content_content`) → `tui.solve` → `clip_all` → `emit_tree` → overlays (`msg_content_overlays` status marks/stickers, `input_box_overlay` cursor, `chat_list_overlay` separator, `chat_info_emit`, `auth_emit`) → `emit_floating` → `render_commands`. App scroll state persists on `app.chat_scroll`/`ci.msg_scroll`; overlays recompute row y as `rect.y + ri - offset`.
+- **Single-pass build / phased draw**: `main.draw()` composes `build_frame` (build tree, overlays, scroll containers), `solve_frame` (`tui.solve`), `footer_status` (before clipping), `emit_frame` (clip/emit tree/footer/floating), and `raster_frame` (`render_commands`). `msg_content`/chat list content are emitted in the build pass (no re-entry pass); `builder.odin` retains `begin_scroll` for other containers and scroll helpers (`set_scroll`, `get_scroll`, `path_to_id`, `find_node`). Dynamic arrays back builder stack, scissor stack, render commands, and graphic-plane cache; temp arena is per-loop-iteration scratch, persistent caches are heap-owned and freed on destroy.
+- **Builder performance/safety**: `UI_Node.last_child` makes sibling append O(1); `ui_id_i64` hashes message ids directly; fixed depth/scissor/command/graphic caps were removed (deep nesting, >4096 commands, >16 scissor levels covered by tests). Debug builds (unless `TUI_DUP_ID_CHECK=false`) warn on duplicate sibling UI IDs. `DIAGNOSTICS :: #config(DIAGNOSTICS, true)` gates the busy screen and instrumentation no-op behavior.
 - **ScrollView helpers folded**: `src/scroll.odin` deleted; `ScrollView`/`ensure_visible` replaced by pure `tui_layout/scroll.odin: scroll_ensure_visible(offset, item_y, item_h, avail_h, margin) -> int`. Chat list / message / input scroll logic all drives native container offsets. Message content is `align: .Bottom`; chat list and input box are `.Top`.
 - **Overlays emitted after the tree** (not as render procs): status marks (edited ✎ / seen ◆✓) and stickers via `msg_content_overlays`, input cursor grapheme/block via `input_box_overlay` (recomputes wrapped lines from the resolved rect), chat-list separator via `chat_list_overlay`. Removed `measure_text_proc`/`measure_tui_text`/`text_lines`/`rune_count`/`input_box_width` dead code. Sticker frames use `ctx.graphic_planes` (destroyed at frame start, re-created during render).
 - **Partial graphic rendering (crop-and-blit)**: stickers now render even when only partially scrolled into view instead of vanishing. `Render_Command` gains a `clip: Rect` (graphics only; w/h≤0 = no clip); `emit_graphic(ctx, rect, clip, path)`. `render_graphic` intersects the rect with the clip and, when partial, extracts the visible rows from the source pixel data (via the newly bound `Ncvisual.data` field + `ncvisual_from_rgba`), creates a cropped ncvisual, and blits it with `Ncscale.Scale` to the visible plane — this produces a faithful "window" into the full render without aspect distortion. The `ncvisual_options` subregion fields (`begy/begx/leny/lenx`) are not usable for viewport clipping because `scale_visual` resizes the whole image to the plane before the blitter runs. `msg_content_overlays` passes the pane rect as clip (with a 1-row bottom margin to avoid input-box overlap); fully-visible fast path (whole visual) is unchanged.
 - Save media to disk: `s` on a media message opens a `SaveAs` modal pre-filled with the original filename (from a new `MessageInfo.file_name`, extracted in `content_parse.odin` for document/video/audio/voice/video-note/animation); not-yet-downloaded files open the existing Download modal first. The name prompt is a text-entry modal (`Modal.name_buffer`/`name_cursor`, Edit/Move keys, caret `▎` shown in `build_modal`). Enter copies the file from TDLib's cache into the current working directory via `os.copy_file` (`save_message_file` in `subprocess.odin`), with `default_save_name`/`save_ext_for_media` generating `download_<chat>_<msg>.<ext>` fallbacks.
 - **Modal/mode-aware key system** (replaced the one big `handle_key` switch): every keypress is normalized in `keys.odin` into a canonical `KeyChord{key, mods}` (`canonicalize_key`: strips NUMLOCK/CAPSLOCK; uppercase ASCII implies SHIFT unless Ctrl held; legacy control chars 0x01..0x1a fold into Ctrl+letter, but BS(8)/Tab(9)/LF(10)/CR(13) keep plain identity). `keymap.odin` defines `Mode` (Normal/Insert/Search/ChatSearch/Modal/SaveAs/ProcsPanel/AuthPrompt), per-`FocusPane` Normal tables plus overlay tables, and `active_mode(app)` resolves the active table by overlay precedence: Modal → Search → ChatSearch → ProcsPanel → AuthPrompt (only during Enter* auth steps) → Insert (focus==Messages && is_typing) → Normal. `keybinds` live on `App` (`default_keybinds()`); bindings are exact-match chords → `Action` enum values (pure data, no modifier wildcarding — `i`, `S-i`, `C-i` are three different keys). New `handle_key` (keymap.odin) filters `.Release`, canonicalizes, looks up, and either dispatches to `dispatch_action` (actions.odin, a `#partial switch` over the ~70-action catalog) or routes printable text via `handle_unbound` into the focused field (input box / modal name / search / chat-search query). `insertable()` blocks Ctrl/Super/Hyper/Meta from ever inserting text. All old per-pane key handlers (`update_auth`, `update_chat_list`, `update_messages`, `handle_modal_key`, `handle_search_key`, `handle_chat_search_key`, `handle_procs_panel_key`, `input_box_process_key`, old `handle_key`) deleted; their bodies live on as `Action` cases. User-config basket: remapping = swapping `[]Binding` tables, no dispatch changes needed.
-- **Busy diagnostics screen (`src/busy.odin`)**: press `b` from Chats/Messages/Auth-normal (or launch with `--busy` / `--busy-screen` / `-b`) to open a live overlay showing what StoGram is doing and what has been slow. Instrumentation is always-on and bounded (fixed arrays / top-K; labels cloned only for retained entries): `App.busy` holds per-phase last/avg/max/count (`wait`, `prepare`, `handle`, `draw.build/solve/emit/raster`, `present`, `busy total`), a 120-entry iteration ring (`Iter_Sample`), top-24 slowest ops, 192 per-op aggregate stats (TDLib update types / `reply history` etc., plus `act <Action>` and input/poll ops), last-op readout, and live state counters (chats, pending requests, notifications, subprocesses, flags, poll cadence). `main.app_loop` times each message and `draw()` returns per-phase timings; the panel refreshes at 100ms only while open/unpaused (`next_poll_ms`), with refresh-only timer ticks skipped from iteration stats and folded into the next idle wait. Keys: `j/k`/arrows scroll, `PgUp/PgDn` or `C-b/C-f` page, `g/G`/Home/End top/bottom, `Space/p` pause (freezes stats and stops refresh), `r` reset stats, `b`/`q`/`Esc` close. Modal/slow spans ≥16ms are highlighted.
+- **Busy diagnostics screen (`src/busy.odin`)**: compile-time gated by `DIAGNOSTICS :: #config(DIAGNOSTICS, true)` (build with `-define:DIAGNOSTICS=false` to no-op instrumentation/panel; busy tests are skipped under that config). With it enabled, press `b` from Chats/Messages/Auth-normal (or launch with `--busy` / `--busy-screen` / `-b`) to open a live overlay showing what StoGram is doing and what has been slow. Instrumentation is bounded (fixed arrays / top-K; labels cloned only for retained entries): `App.busy` holds per-phase last/avg/max/count (`wait`, `prepare`, `handle`, `draw.build/solve/emit/raster`, `present`, `busy total`), a 120-entry iteration ring (`Iter_Sample`), top-24 slowest ops, 192 per-op aggregate stats, last-op readout, and live state counters. `main.app_loop` times each message and `draw()` returns per-phase timings; the panel refreshes at 100ms only while open/unpaused (`next_poll_ms`), keys `j/k`/arrows, `PgUp/PgDn`/`C-b/C-f`, `g/G`/Home/End, `Space/p`, `r`, `b`/`q`/`Esc`. Modal/slow spans ≥16ms highlighted.
 
 ### In Progress
-- **Approach C — threaded readers feeding a unified channel** (idle CPU / memory fix):
-  `src/event_loop.odin` (new) runs 3 background threads each blocking in its own
-  primitive and pushing into ONE buffered `chan.Chan(RawEvent)` (cap 256):
-  TDLib reader thread (`receive_owned(0.25)` → `chan.send` blocking = backpressure
-  → bounded memory, fixes Approach A's leak), key reader thread (`get_nblock` +
-  `sleep(2ms)` → ≤2ms key latency while sleeping ≈0% CPU, avoiding `get_blocking`
-  shutdown-hang), timer thread (reads `poll_ms` atomic, `try_send(TickEvent)` at
-  idle-cadence 200ms or 50ms under work). Main loop: drain via `chan.try_recv`,
-  collapse bracketed paste, free each `TDLibEvent.owned` with `json.destroy_value`
-  (heap allocator via `receive_owned`), render if events/notifications, then set
-  `poll_ms` from `next_poll_ms` (50ms if editor/attach/subprocesses, else
-  time-to-notification-expiry, else idle) and **block on `chan.recv`** (true idle).
-  Verified: `nix build` + 42 tests pass; idle = **0 CPU ticks**, **RSS flat ~4.2MB**
-  (no leak) — vs Approach A's 300-600MB/s leak + 100% spin. Notes: `core:sync/atomic`
-  procs live in the `sync` package (import `core:sync`, call `sync.atomic_store`),
-  not an `atomic` subpackage. Not-a-separate-file gotcha resolved.
+- **Approach C — threaded readers feeding a unified channel** (idle CPU / memory fix): done in `src/event_loop.odin` — three background readers (TDLib, keys, timer) feed one channel; main loop blocks on `chan.recv` with `free_all(context.temp_allocator)` at prepare. Verified idle = 0 CPU ticks, flat RSS (~4.2MB); tests/CI now run via flake checks (87 main + 36 layout tests).
+- **Lua groundwork**: intentionally deferred to a separate PR (keymap data/config/theme/Lua integration).
 
 ### Blocked
 - (none)

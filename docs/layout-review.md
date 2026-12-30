@@ -56,6 +56,13 @@ Solve time for 300 messages of ~330 bytes at 120 columns, best of 30:
 |---|---|---|
 | `cf630b8` | 0.97 ms | 6.0 ms |
 | this branch, with a hint box on every message | 0.41 ms | 1.8 ms |
+| remediation branch, reproducible harness (300 one-block messages, 120 cols) | 0.32 ms | 2.06 ms |
+
+The remediation baseline is produced by the committed test
+`solve_benchmark_300_messages_120_columns` in `src/tui_layout/solver_test.odin`
+(run with `-define:ODIN_TEST_NAMES=tui_layout.solve_benchmark_300_messages_120_columns`);
+it measures solve only, best of 30. Record both debug and speed numbers when
+changing the solver or builder.
 
 ## How to add the next line-count dependent thing
 

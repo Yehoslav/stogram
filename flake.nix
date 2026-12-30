@@ -32,6 +32,16 @@
               -extra-linker-flags:"-L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,\$ORIGIN $(pkg-config --libs notcurses notcurses-ffi)"
           '';
 
+          doCheck = true;
+          checkPhase = ''
+            runHook preCheck
+            odin test src -ignore-unknown-attributes \
+              -extra-linker-flags:"-L$PWD/vendor/tdlib/lib -ltdjson -Wl,-rpath,$PWD/vendor/tdlib/lib $(pkg-config --libs notcurses notcurses-ffi)"
+            odin test src/tui_layout -ignore-unknown-attributes \
+              -extra-linker-flags:"$(pkg-config --libs notcurses notcurses-ffi)"
+            runHook postCheck
+          '';
+
           installPhase = ''
             install -Dm755 stogram $out/bin/stogram
             cp vendor/tdlib/lib/libtdjson.so.1.8.65 $out/bin/

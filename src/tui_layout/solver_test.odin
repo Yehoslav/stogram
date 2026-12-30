@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import "core:time"
 import "core:unicode/utf8"
 
 // The builder stack and the command list are package globals, and the test
@@ -19,7 +20,7 @@ paint :: proc(ctx: ^Context, w, h: int) -> []string {
 	emit_tree(ctx)
 	grid := make([]rune, w * h, context.temp_allocator)
 	for &cell in grid {cell = ' '}
-	for i in 0 ..< _ctx_command_count {
+	for i in 0 ..< len(_ctx_commands) {
 		cmd := _ctx_commands[i]
 		if cmd.kind != .PutStr {continue}
 		y := cmd.rect.y
@@ -468,4 +469,103 @@ floating_auto_fit_uses_final_width_and_clamped_state :: proc(t: ^testing.T) {
 	testing.expect(t, body_node.clamped_h, "text wraps past max_h at float width 10")
 	testing.expect(t, !node_of(&ctx, more).hidden, "hint shown in floating panel")
 	testing.expect_value(t, node_of(&ctx, panel).calculated_rect.h, 5)
+}
+
+@(test)
+deep_nesting_beyond_old_depth_limit_is_supported :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 30})
+	ids: [20]UI_ID
+	for i in 0 ..< len(ids) {
+		ok := begin_box(&ctx, "nest", .Vertical, content())
+		testing.expect(t, ok, "nested box can be opened beyond the old depth cap")
+		if !ok {break}
+		ids[i] = current_id(&ctx)
+	}
+	text(&ctx, "leaf", fixed_w(5), "hello")
+	end_frame(&ctx)
+
+	solve(&ctx)
+	testing.expect(t, node_of(&ctx, ids[len(ids) - 1]).calculated_rect.w > 0, "deepest node was laid out")
+	clip_all(&ctx)
+	testing.expect(t, node_of(&ctx, ids[len(ids) - 1]).calculated_rect.w > 0, "deep node survives scissor clipping")
+}
+
+@(test)
+command_buffer_beyond_old_limit_is_not_dropped :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 10, 10})
+	for i in 0 ..< 5000 {
+		emit_putstr(&ctx, {0, 0, 1, 1}, "x", UI_Color{}, UI_Color{})
+	}
+	testing.expect_value(t, len(_ctx_commands), 5000)
+	end_frame(&ctx)
+}
+
+@(test)
+many_scissor_levels_are_supported :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 100, 100})
+	for i in 0 ..< 24 {
+		if !begin_box(&ctx, "s", .Vertical, fixed_w(90 - i), opts = {}) {break}
+	}
+	end_frame(&ctx)
+	solve(&ctx)
+	clip_all(&ctx)
+	testing.expect(t, true, "clip_all completed with more than the old scissor depth cap")
+}
+
+
+// Reproducible solve benchmark matching docs/layout-review.md: 300 messages
+// of ~330 bytes at 120 columns, best of 30. Run explicitly with
+//   odin test src/tui_layout -define:ODIN_TEST_NAMES=tui_layout.solve_benchmark_300_messages_120_columns
+// It prints timings and never asserts a machine-dependent threshold.
+@(test)
+solve_benchmark_300_messages_120_columns :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	body_text := strings.repeat("message body word ", 18) // ~342 bytes
+	defer delete(body_text)
+
+	begin_frame(&ctx, {0, 0, 120, 40})
+	body_id: UI_ID
+	if begin_box(&ctx, "body", .Vertical, fill()) {
+		body_id = current_id(&ctx)
+		for i in 0 ..< 300 {
+			msg_id := ui_id_i64("box", i64(i), body_id)
+			if begin_box_with_id(&ctx, msg_id, .Vertical, content()) {
+				if begin_box(&ctx, "row", .Horizontal, content()) {
+					text(&ctx, "content", elastic_max(max_h = 5, clamp_h = 4), body_text)
+				}
+			}
+		}
+	}
+	end_frame(&ctx)
+
+	best := f64(1e9)
+	total := f64(0)
+	for i in 0 ..< 30 {
+		start := time.tick_now()
+		solve(&ctx)
+		ms := time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
+		if ms < best do best = ms
+		total += ms
+	}
+	fmt.printfln(
+		"solve benchmark: 300 messages @ 120 cols, best %.3f ms, avg %.3f ms",
+		best,
+		total / 30.0,
+	)
+	testing.expect(t, true, "benchmark completed")
 }

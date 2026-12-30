@@ -1,5 +1,7 @@
 package tui_layout
 
+import "core:fmt"
+import "core:strings"
 import "core:unicode/utf8"
 
 solve :: proc(ctx: ^Context) {
@@ -47,6 +49,31 @@ update_layout_cache :: proc(ctx: ^Context) {
 visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)
 	return w
+}
+
+@(private)
+input_line_number_prefix :: proc(line_no, width: int) -> string {
+	digits := fmt.tprintf("%d", line_no)
+	if width <= 1 {
+		return digits
+	}
+	max_digits := width - 1
+	if len(digits) > max_digits {
+		digits = digits[len(digits) - max_digits:]
+	}
+	spaces := max(max_digits - len(digits), 0)
+	pad := strings.repeat(" ", spaces, context.temp_allocator)
+	return fmt.tprintf("%s%s ", pad, digits)
+}
+
+@(private)
+input_cont_prefix_padded :: proc(prefix: string, width: int) -> string {
+	pw := visual_width(prefix)
+	if pw >= width {
+		return prefix
+	}
+	pad := strings.repeat(" ", width - pw, context.temp_allocator)
+	return fmt.tprintf("%s%s", pad, prefix)
 }
 
 // elastic_height_limit is the height an Elastic node may occupy. Once its
@@ -202,9 +229,11 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 	}
 
 	if !node.is_group {
-		// Input nodes: wrap text at resolved_w - prefix_w, compute cursor position.
+		// Input nodes: wrap text by words at resolved_w - prefix_w, compute
+		// cursor position, and record logical-line starts for line numbers.
 		if node.kind == .Input && node.resolved_w > 0 && !node.is_floating {
-			prefix_w := visual_width(node.prefix)
+			prefix_w :=
+				node.line_number_width if node.numbered_lines && node.line_number_width > 0 else visual_width(node.prefix)
 			text_w := node.resolved_w - prefix_w
 			if text_w < 1 {text_w = 1}
 
@@ -214,6 +243,18 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 			lines := wrap_input_lines(text, text_w)
 			wrap_node_text(node, lines[:])
 			node.resolved_h = len(lines)
+			if node.numbered_lines {
+				node.row_line_no = make([dynamic]int, 0, len(lines), context.temp_allocator)
+				line_no := 0
+				for i in 0 ..< len(lines) {
+					if wrap_row_starts_logical_line(text, lines[:], i) {
+						line_no += 1
+						append(&node.row_line_no, line_no)
+					} else {
+						append(&node.row_line_no, 0)
+					}
+				}
+			}
 
 			cur := clamp(node.cursor_pos, 0, len(text))
 			node.cursor_line = wrap_locate(lines[:], cur)
@@ -635,10 +676,13 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 			emit_border(ctx, r, s.fg, s.bg)
 		}
 
-		// Input nodes: render lines with prefix + cursor.
+		// Input nodes: render lines with per-row prefix / line number + cursor.
 		if node.kind == .Input && len(node.wrapped_text) > 0 {
 			pw := visual_width(node.prefix)
 			cpw := visual_width(node.cont_prefix)
+			if node.numbered_lines && node.line_number_width > 0 {
+				pw = node.line_number_width
+			}
 			line_count := len(node.wrapped_text)
 			co := node.clip_top
 			for i in 0 ..< r.h {
@@ -646,12 +690,25 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 				if line_idx >= line_count {line_idx = line_count - 1}
 				line := node.wrapped_text[line_idx]
 
-				// Choose prefix: first line of text gets prefix, rest get cont_prefix.
 				p: string
 				p_w: int
-				if line_idx == 0 {
+				use_prefix_fg := false
+				if node.numbered_lines {
+					p_w = pw
+					line_no := 0
+					if line_idx < len(node.row_line_no) {
+						line_no = node.row_line_no[line_idx]
+					}
+					if line_no > 0 {
+						p = input_line_number_prefix(line_no, p_w)
+						use_prefix_fg = true
+					} else {
+						p = input_cont_prefix_padded(node.cont_prefix, p_w)
+					}
+				} else if line_idx == 0 {
 					p = node.prefix
 					p_w = pw
+					use_prefix_fg = true
 				} else {
 					p = node.cont_prefix
 					p_w = cpw
@@ -660,7 +717,7 @@ emit_subtree :: proc(ctx: ^Context, node_idx: int) {
 				// Emit prefix.
 				if p_w > 0 && len(p) > 0 {
 					prefix_fg := node.cursor_fg
-					if line_idx == 0 {
+					if use_prefix_fg {
 						if node.prefix_fg.channels.a > 0 {
 							prefix_fg = node.prefix_fg
 						}

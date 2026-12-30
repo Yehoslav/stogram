@@ -1,5 +1,6 @@
 package main
 
+import "core:strings"
 import "core:unicode/utf8"
 
 import tui "tui_layout"
@@ -33,8 +34,8 @@ input_box_active :: proc(app: ^App) -> bool {
 	return app.input_box.is_typing && app.input_box.chat_id == app.active_chat
 }
 
-MAX_INPUT_VISIBLE_LINES :: 3
-INPUT_PREFIX_WIDTH :: 3 // " > " or " · "
+MAX_INPUT_VISIBLE_LINES :: 6
+INPUT_PREFIX_WIDTH :: 5 // right-aligned line number + space, or "   · "
 INPUT_RAIL_WIDTH :: 1 // left accent rail
 INPUT_CHROME_WIDTH :: INPUT_PREFIX_WIDTH + INPUT_RAIL_WIDTH
 
@@ -229,7 +230,7 @@ input_wrap :: proc(text: []rune, max_w: int) -> (lines: [dynamic]InputLine) {
 	for row, i in rows {
 		start := rune_at(str, &byte_pos, &rune_pos, row.start)
 		end := rune_at(str, &byte_pos, &rune_pos, row.end)
-		soft := i > 0 && rows[i - 1].next == rows[i - 1].end && row.end > row.start
+		soft := !tui.wrap_row_starts_logical_line(str, rows[:], i)
 		append(&lines, InputLine{start, end, soft, row.width})
 	}
 	return lines

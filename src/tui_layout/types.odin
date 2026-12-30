@@ -163,6 +163,8 @@ Input_Options :: struct {
 	cont_prefix_fg:  UI_Color,
 	prefix:          string, // first-line prefix, e.g. "> "
 	cont_prefix:     string, // continuation prefix, e.g. "· "
+	numbered_lines:  bool, // show logical line numbers; wraps get cont_prefix
+	line_number_width: int, // fixed gutter width for numbered lines
 	placeholder:     string,
 	placeholder_fg:  UI_Color,
 }
@@ -220,6 +222,9 @@ UI_Node :: struct {
 	cursor_bg:          UI_Color, // cursor background (inverted)
 	prefix_fg:          UI_Color,
 	cont_prefix_fg:     UI_Color,
+	numbered_lines:     bool,
+	line_number_width:  int,
+	row_line_no:        [dynamic]int, // per wrapped row: >0 logical line start, 0 continuation
 	placeholder:        string,
 	placeholder_fg:     UI_Color,
 }

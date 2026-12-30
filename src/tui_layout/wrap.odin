@@ -218,6 +218,19 @@ wrap_input_lines :: proc(
 	return lines
 }
 
+// wrap_row_starts_logical_line reports whether wrapped row i begins a new
+// hard newline-delimited line (as opposed to continuing the previous row after
+// a soft wrap).
+wrap_row_starts_logical_line :: proc(text: string, lines: []Wrap_Line, i: int) -> bool {
+	if i <= 0 do return true
+	prev := lines[i - 1]
+	row := lines[i]
+	if row.start > prev.end {
+		return strings.index_byte(text[prev.end:row.start], '\n') >= 0
+	}
+	return false
+}
+
 // wrap_locate returns the index of the row that holds byte offset pos.
 // An offset on a soft break belongs to the row that starts there.
 wrap_locate :: proc(lines: []Wrap_Line, pos: int) -> int {

@@ -287,6 +287,8 @@ input :: proc(
 	node.cursor_bg = opts.cursor_bg
 	node.prefix_fg = opts.prefix_fg
 	node.cont_prefix_fg = opts.cont_prefix_fg
+	node.numbered_lines = opts.numbered_lines
+	node.line_number_width = opts.line_number_width
 	node.placeholder = opts.placeholder
 	node.placeholder_fg = opts.placeholder_fg
 	return id

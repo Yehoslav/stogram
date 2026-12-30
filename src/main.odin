@@ -232,14 +232,20 @@ main :: proc() {
 	// terminal still shows the "Quitting…" frame on a slow shutdown.
 	defer tdlib.destroy(td)
 	unblock_resize_signal()
-	// notcurses enables the kitty keyboard protocol (including "report
-	// associated text"). Some terminals then report composed/IME text as a
-	// pure `CSI 0;;<codepoint>u` text event with an empty modifier field,
-	// which notcurses 3.0.17's input parser rejects. Reset the protocol flags
-	// so the terminal's Compose/dead-key output arrives as plain UTF-8 text.
-	// Use set-flags(0) rather than pop so notcurses' own pop on shutdown still
-	// restores the terminal's previous flags from its stack.
-	_, _ = os.write(os.stdout, []u8{0x1b, '[', '=', '0', 'u'})
+	// notcurses enables kitty keyboard protocol flags 27 (disambiguate +
+	// event types + all keys as escape codes + report associated text).
+	// Flag 16 ("report associated text") makes some terminals report
+	// composed/IME text as a pure `CSI 0;;<codepoint>u` event with an empty
+	// modifier field, which notcurses 3.0.17's input parser rejects.
+	// Use only flag 1 ("disambiguate escape codes"): it reports modified
+	// Enter/Tab/Backspace/Esc/Ctrl/Alt as CSI u (so Shift+Enter works) while
+	// printable text still arrives as legacy UTF-8 with Shift/layout already
+	// applied (so Shift+/ still inserts `?`). Flag 8 ("all keys as escape
+	// codes") would send plain keys as unshifted CSI u codes without the
+	// shifted text when associated-text reporting is off. Keep set-flags
+	// rather than pop so notcurses' own pop on shutdown still restores the
+	// terminal's previous flags from its stack.
+	_, _ = os.write(os.stdout, []u8{0x1b, '[', '=', '1', 'u'})
 	_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'h'})
 	defer {
 		_, _ = os.write(os.stdout, []u8{0x1b, '[', '?', '2', '0', '0', '4', 'l'})

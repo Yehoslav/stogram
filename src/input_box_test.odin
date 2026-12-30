@@ -173,6 +173,28 @@ wrap_width_one :: proc(t: ^testing.T) {
 	testing.expect(t, lines[3].start == lines[3].end, "trailing line is empty")
 }
 
+@(test)
+wrap_prefers_word_boundaries :: proc(t: ^testing.T) {
+	text := str_runes("hello world")
+	lines := input_wrap(text, 8)
+	testing.expect_value(t, len(lines), 2)
+	testing.expect(t, str_eq(line_text(text, lines[0]), "hello "), "first line keeps whole word and space")
+	testing.expect(t, str_eq(line_text(text, lines[1]), "world"), "second line keeps whole word")
+	testing.expect(t, !lines[0].continuation)
+	testing.expect(t, lines[1].continuation, "soft wrap is a continuation")
+}
+
+@(test)
+wrap_new_logical_line_is_not_continuation :: proc(t: ^testing.T) {
+	text := str_runes("hello world\nnext")
+	lines := input_wrap(text, 8)
+	testing.expect_value(t, len(lines), 3)
+	testing.expect(t, str_eq(line_text(text, lines[0]), "hello "))
+	testing.expect(t, lines[1].continuation, "wrapped word is continuation")
+	testing.expect(t, str_eq(line_text(text, lines[2]), "next"))
+	testing.expect(t, !lines[2].continuation, "hard newline starts a new logical line")
+}
+
 // ── input_cursor_to_display tests ──
 
 @(test)
@@ -353,11 +375,23 @@ ensure_visible_cursor_above_viewport :: proc(t: ^testing.T) {
 @(test)
 ensure_visible_cursor_below_viewport :: proc(t: ^testing.T) {
 	box: InputBox
-	fill_text(&box, "abcdefghijklmnopqrstuvw")
-	box.scroll_offset = 0 // viewport shows lines 0-2
-	box.cursor_pos = 18 // line 3, col 3
+	fill_text(&box, "abcdefghijklmnopqrstuvwxyz0123456789ABCD")
+	// width 5 → 8 rows; viewport now shows rows 0-5.
+	box.scroll_offset = 0
+	box.cursor_pos = 38 // last row (row 7)
 	input_box_ensure_cursor_visible(&box, 5)
-	testing.expect(t, box.scroll_offset >= 1, "scroll down to show cursor on line 3")
+	testing.expect_value(t, box.scroll_offset, 2)
+}
+
+@(test)
+ensure_visible_uses_six_visible_lines :: proc(t: ^testing.T) {
+	box: InputBox
+	fill_text(&box, "abcdefghijklmnopqrstuvwxyz01234")
+	// width 5 → 6 rows exactly (5 full rows + 4 chars): cursor on row 5 fits.
+	box.cursor_pos = 25
+	box.scroll_offset = 0
+	input_box_ensure_cursor_visible(&box, 5)
+	testing.expect_value(t, box.scroll_offset, 0)
 }
 
 @(test)

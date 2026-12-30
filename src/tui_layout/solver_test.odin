@@ -569,3 +569,61 @@ solve_benchmark_300_messages_120_columns :: proc(t: ^testing.T) {
 	)
 	testing.expect(t, true, "benchmark completed")
 }
+
+@(test)
+input_numbered_lines_mark_wraps_with_dots :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 8})
+	id := input(
+		&ctx,
+		"editor",
+		fixed_w(20),
+		"hello world again\nsecond",
+		0,
+		{
+			numbered_lines = true,
+			line_number_width = 5,
+			prefix_fg = UI_Color{{255, 255, 0, 255}, .Opaque, 0},
+			cont_prefix = "· ",
+		},
+	)
+	end_frame(&ctx)
+	solve(&ctx)
+
+	n := node_of(&ctx, id)
+	testing.expect_value(t, len(n.row_line_no), 3)
+	testing.expect_value(t, n.row_line_no[0], 1)
+	testing.expect_value(t, n.row_line_no[1], 0)
+	testing.expect_value(t, n.row_line_no[2], 2)
+
+	screen := paint(&ctx, 20, 4)
+	testing.expect_value(t, screen[0], "   1 hello world")
+	testing.expect_value(t, screen[1], "   · again")
+	testing.expect_value(t, screen[2], "   2 second")
+}
+
+@(test)
+input_number_prefix_grows_into_double_digits :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 12})
+	id := input(
+		&ctx,
+		"editor",
+		fixed_w(20),
+		"a\nb\nc\nd\ne\nf\ng\nh\ni\nj",
+		0,
+		{numbered_lines = true, line_number_width = 5, cont_prefix = "· "},
+	)
+	end_frame(&ctx)
+	solve(&ctx)
+	testing.expect_value(t, node_of(&ctx, id).row_line_no[9], 10)
+	screen := paint(&ctx, 20, 11)
+	testing.expect_value(t, screen[0], "   1 a")
+	testing.expect_value(t, screen[9], "  10 j")
+}

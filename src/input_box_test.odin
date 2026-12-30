@@ -290,6 +290,18 @@ display_cursor_past_last_line :: proc(t: ^testing.T) {
 	testing.expect(t, cursor == 2, "line 99 on 1-line text → cursor at end")
 }
 
+// A wide grapheme that does not fit leaves its row one cell short. A column
+// past that row's text must not fall through to the start of the next row.
+@(test)
+display_cursor_past_soft_row_stays_on_it :: proc(t: ^testing.T) {
+	text := str_runes("ab日cd")
+	// max_w=3 → rows: "ab", "日c", "d"
+	cursor := input_display_to_cursor(text, 0, 2, 3)
+	testing.expect_value(t, cursor, 1)
+	line, _ := input_cursor_to_display(text, cursor, 3)
+	testing.expect_value(t, line, 0)
+}
+
 // ── input_box_ensure_cursor_visible tests ──
 
 @(test)

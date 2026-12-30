@@ -475,6 +475,11 @@ build_message :: proc(
 	is_first := msg.forwarded || midx + 1 >= n || !same_group(msg, get(&ci.messages, midx + 1))
 	is_last := midx <= 0 || !same_group(msg, get(&ci.messages, midx - 1))
 	is_reply := msg.reply_to_msg_id != 0
+	is_topic_start := false
+	if ci.is_forum && ci.active_topic_id == 0 {
+		is_topic_start =
+			midx + 1 >= n || msg.topic_id != get(&ci.messages, midx + 1).topic_id
+	}
 
 	is_cursor_row := !ci.autoscroll && is_cursor
 	bg: UI_Color
@@ -484,6 +489,36 @@ build_message :: proc(
 		bg = app.theme.selection_bg
 	}
 	row_lig_fg := pick_row_fg(is_cursor_row, app.theme.ligature, app.theme.cursor_fg)
+
+	// ── Topic separator row (All topics view) ──
+	if is_topic_start {
+		topic_fg := app.theme.accent_dim
+		if !is_cursor && app.focus != .Messages {topic_fg = app.theme.text_dim}
+		topic_fg = pick_row_fg(is_cursor_row, topic_fg, app.theme.cursor_fg)
+
+		line_w := max(sticker_clip.w, 1)
+		topic_label := fmt.tprintf("── %s ", message_topic_name(app, msg.topic_id))
+		used := string_visual_width(topic_label)
+		topic_row := topic_label
+		if used >= line_w {
+			topic_row = grapheme_truncate(topic_label, line_w)
+		} else {
+			topic_row = fmt.tprintf(
+				"%s%s",
+				topic_label,
+				strings.repeat("─", line_w - used, context.temp_allocator),
+			)
+		}
+		if tui.begin_box(
+			&app.ui,
+			"topic_hdr",
+			.Horizontal,
+			tui.fixed_h(1),
+			opts = {bg = bg},
+		) {
+			tui.text(&app.ui, "topic", tui.fill(), topic_row, topic_fg, bg)
+		}
+	}
 
 	// ── Header row ──
 	if is_first {

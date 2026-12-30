@@ -522,7 +522,12 @@ handle_attach_done :: proc(app: ^App) {
 	}
 
 	if app.attach.direct {
-		topic_id := active_topic_id(app)
+		attach_ci := find_chat_by_id(app.chats, app.attach.chat_id)
+		if chat_in_all_topics(attach_ci) {
+			push_notification(app, "Select a topic before sending messages")
+			return
+		}
+		topic_id := attach_ci != nil ? attach_ci.active_topic_id : active_topic_id(app)
 		for f in paths {
 			send_file_to_chat(app, app.attach.chat_id, f, "", 0, topic_id)
 		}

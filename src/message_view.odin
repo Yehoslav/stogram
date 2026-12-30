@@ -26,6 +26,7 @@ Message_Block :: struct {
 	measured_width:    int,
 	is_first:          bool,
 	is_last:           bool,
+	topic_start:       bool,
 	group_index:       int,
 }
 
@@ -172,9 +173,13 @@ measure_message_block :: proc(
 	width: int,
 	is_first: bool,
 	is_last: bool,
+	topic_start: bool = false,
 ) -> int {
 	inner_w := max(width - 5, 1)
 	height := 0
+	if topic_start {
+		height += 1
+	}
 	if is_first {
 		height += 1
 	}
@@ -252,19 +257,25 @@ message_view_update :: proc(ci: ^ChatInfo, width: int) -> Message_View_Update {
 	}
 
 	group_flags_changed := structure_changed
+	show_topic_headers := ci.is_forum && ci.active_topic_id == 0
 	for d in 0 ..< n {
 		msg := message_at_display_index(ci, d)
 		older := message_at_display_index(ci, d - 1) if d > 0 else nil
 		newer := message_at_display_index(ci, d + 1) if d + 1 < n else nil
 		is_first := msg.forwarded || d == 0 || !same_group(msg, older)
 		is_last := d == n - 1 || !same_group(msg, newer)
+		topic_start := show_topic_headers && (d == 0 || msg.topic_id != older.topic_id)
 
 		block := &view.blocks[d]
-		flags_changed := block.is_first != is_first || block.is_last != is_last
+		flags_changed :=
+			block.is_first != is_first ||
+			block.is_last != is_last ||
+			block.topic_start != topic_start
 		if flags_changed do group_flags_changed = true
 		block.msg_id = msg.id
 		block.is_first = is_first
 		block.is_last = is_last
+		block.topic_start = topic_start
 
 		dirty :=
 			!block.measured ||
@@ -274,7 +285,7 @@ message_view_update :: proc(ci: ^ChatInfo, width: int) -> Message_View_Update {
 		if dirty {
 			old_height := block.height
 			was_measured := block.measured
-			block.height = measure_message_block(msg, w, is_first, is_last)
+			block.height = measure_message_block(msg, w, is_first, is_last, topic_start)
 			block.measured = true
 			block.measured_width = w
 			block.measured_revision = msg.revision

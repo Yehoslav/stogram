@@ -34,6 +34,7 @@ Action :: enum {
 	OpenChat,
 	FocusChats,
 	JumpToReply,
+	JumpToMessageTopic,
 	JumpToFirstNew,
 	OpenMedia,
 	ClearSelection,
@@ -409,6 +410,7 @@ dispatch_navigation_action :: proc(
 	case .StartInsert:
 		if app.editor.waiting {return true}
 		if app.active_idx < 0 {return true}
+		if !require_topic_for_send(app) {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
@@ -419,6 +421,7 @@ dispatch_navigation_action :: proc(
 	case .StartInsertEditor:
 		if app.editor.waiting {return true}
 		if app.active_idx < 0 {return true}
+		if !require_topic_for_send(app) {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		app.input_box.editing_msg_id = 0
@@ -427,6 +430,7 @@ dispatch_navigation_action :: proc(
 	case .Reply:
 		if app.editor.waiting {return true}
 		if app.active_idx < 0 {return true}
+		if !require_topic_for_send(app) {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		reply_target_setup(app)
@@ -436,6 +440,7 @@ dispatch_navigation_action :: proc(
 	case .ReplyEditor:
 		if app.editor.waiting {return true}
 		if app.active_idx < 0 {return true}
+		if !require_topic_for_send(app) {return true}
 		input_box_clear(&app.input_box)
 		input_box_clear_reply_target(&app.input_box)
 		reply_target_setup(app)
@@ -656,6 +661,7 @@ dispatch_message_action :: proc(
 			push_notification(app, "Nothing yanked")
 			return true
 		}
+		if !require_topic_for_send(app) {return true}
 		slice.sort(app.yank_msg_ids[:])
 		tdlib.send(
 			app.td,
@@ -710,6 +716,31 @@ dispatch_message_action :: proc(
 				}
 			}
 		}
+
+	case .JumpToMessageTopic:
+		if app.active_idx < 0 {return true}
+		ci := &app.chats[app.active_idx]
+		if !ci.is_forum {
+			push_notification(app, "This chat has no topics")
+			return true
+		}
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= count(&ci.messages) {return true}
+		msg := get(&ci.messages, cursor_idx)
+		topic_id := msg.topic_id
+		msg_id := msg.id
+		if topic_id == 0 {
+			push_notification(app, "Message is not in a topic")
+			return true
+		}
+		topic_name := ""
+		for item in app.topics.items {
+			if item.id == topic_id {
+				topic_name = item.name
+				break
+			}
+		}
+		select_topic(app, topic_id, topic_name, around_msg_id = msg_id)
 
 	case .JumpToFirstNew:
 		if app.active_idx < 0 {return true}
@@ -777,6 +808,7 @@ dispatch_message_action :: proc(
 			}
 		} else if focus == .Messages && app.active_idx >= 0 {
 			if app.editor.waiting {return true}
+			if !require_topic_for_send(app) {return true}
 			launch_file_picker(app, true)
 		}
 
@@ -787,6 +819,7 @@ dispatch_message_action :: proc(
 			push_notification(app, "Cannot attach while editing")
 			return true
 		}
+		if !require_topic_for_send(app) {return true}
 		path, ok := clipboard_read_image()
 		if !ok {
 			push_notification(app, "No image in clipboard")
@@ -1106,8 +1139,12 @@ input_submit :: proc(app: ^App, mode: Mode) {
 	}
 	text := input_box_text(&app.input_box)
 	defer delete(text)
-	topic_id := active_topic_id(app)
 	n_attach := len(app.attach.files)
+	is_editing := app.input_box.editing_msg_id != 0
+	if !is_editing && (len(text) > 0 || n_attach > 0) && !require_topic_for_send(app) {
+		return
+	}
+	topic_id := active_topic_id(app)
 	if n_attach > 0 {
 		reply_id := app.input_box.reply_target.msg_id
 		send_attachments(app, app.active_chat, text, reply_id)

@@ -181,6 +181,7 @@ msg_normal_bindings := []Binding{
 	{chord = {{key = '['}}, action = .FolderPrev},
 	{chord = {{key = ']'}}, action = .FolderNext},
 	{chord = {{key = 't'}}, action = .ToggleTopics},
+	{chord = {{key = 't', mods = M_SHIFT}}, action = .JumpToMessageTopic},
 	{chord = {{key = 'm', mods = M_SHIFT}}, action = .OpenMarksPanel},
 	{chord = {{key = 'b'}}, action = .OpenBusyPanel},
 	{chord = {{key = '?'}}, action = .OpenHelpPanel},

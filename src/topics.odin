@@ -198,7 +198,12 @@ open_topics_panel :: proc(app: ^App) {
 	}
 }
 
-select_topic :: proc(app: ^App, topic_id: i32, topic_name: string) {
+select_topic :: proc(
+	app: ^App,
+	topic_id: i32,
+	topic_name: string,
+	around_msg_id: i64 = 0,
+) {
 	if app.active_idx < 0 {return}
 	ci := &app.chats[app.active_idx]
 	if ci.active_topic_id == topic_id {
@@ -212,10 +217,23 @@ select_topic :: proc(app: ^App, topic_id: i32, topic_name: string) {
 	} else {
 		ci.active_topic_title = ""
 	}
-	ci.msg_cursor_id = 0
+	ci.msg_cursor_id = around_msg_id
 	clear_chat_messages(ci)
 	app.topics.open = false
-	send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
+	if around_msg_id != 0 {
+		ci.recentre = true
+		send_history_request(
+			app,
+			ci.id,
+			50,
+			around_msg_id,
+			-25,
+			.AroundReply,
+			target_id = around_msg_id,
+		)
+	} else {
+		send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
+	}
 }
 
 topics_select_current :: proc(app: ^App) {
@@ -232,6 +250,32 @@ topics_select_current :: proc(app: ^App) {
 active_topic_id :: proc(app: ^App) -> i32 {
 	if app.active_idx < 0 || app.active_idx >= len(app.chats) do return 0
 	return app.chats[app.active_idx].active_topic_id
+}
+
+message_topic_name :: proc(app: ^App, topic_id: i32) -> string {
+	for item in app.topics.items {
+		if item.id == topic_id do return item.name
+	}
+	if topic_id == 0 do return "Topic"
+	return fmt.tprintf("Topic %d", topic_id)
+}
+
+chat_in_all_topics :: proc(ci: ^ChatInfo) -> bool {
+	return ci != nil && ci.is_forum && ci.active_topic_id == 0
+}
+
+active_chat_in_all_topics :: proc(app: ^App) -> bool {
+	if app.active_idx < 0 || app.active_idx >= len(app.chats) do return false
+	return chat_in_all_topics(&app.chats[app.active_idx])
+}
+
+// require_topic_for_send rejects sending from a forum's aggregate "All topics"
+// view, where new messages would be posted into the wrong context, and opens
+// the topic selector so the user can pick a concrete topic.
+require_topic_for_send :: proc(app: ^App) -> bool {
+	if !active_chat_in_all_topics(app) do return true
+	open_topics_panel(app)
+	return false
 }
 
 build_topics_panel :: proc(app: ^App) {

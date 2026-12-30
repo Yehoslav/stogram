@@ -356,6 +356,9 @@ lua_send_message :: proc "c" (L: ^lua.State) -> c.int {
 	}
 	topic_id: i32 = 0
 	if ci := find_chat_by_id(app.chats, chat_id); ci != nil {
+		if chat_in_all_topics(ci) {
+			return lua_raise(L, "send_message: select a topic before sending")
+		}
 		topic_id = ci.active_topic_id
 	}
 	tdlib.send(app.td, tdlib.send_message(chat_id, text, topic_id))

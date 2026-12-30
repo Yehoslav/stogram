@@ -130,6 +130,74 @@ message_view_invalidation_is_revision_and_neighbour_bounded :: proc(t: ^testing.
 }
 
 @(test)
+message_view_all_topics_groups_by_topic_and_adds_separator :: proc(t: ^testing.T) {
+	sync.guard(&mv_test_lock)
+	ci: ChatInfo
+	defer destroy_chat(&ci)
+	ci.is_forum = true
+	ci.active_topic_id = 0
+
+	msgs := []MessageInfo {
+		mv_msg(1, "topic one a", 1, 100),
+		mv_msg(2, "topic one b", 1, 100),
+		mv_msg(3, "topic two a", 1, 100),
+		mv_msg(4, "topic two b", 1, 100),
+	}
+	msgs[0].topic_id = 1
+	msgs[1].topic_id = 1
+	msgs[2].topic_id = 2
+	msgs[3].topic_id = 2
+	mv_window_set_display(&ci, msgs)
+
+	message_view_update(&ci, 40)
+	testing.expect_value(t, len(ci.view.groups), 2)
+	testing.expect(t, ci.view.blocks[0].topic_start, "first topic has separator")
+	testing.expect(t, !ci.view.blocks[1].topic_start, "same topic is not split")
+	testing.expect(t, ci.view.blocks[1].is_last, "topic change ends group")
+	testing.expect(t, ci.view.blocks[2].topic_start, "different topic gets separator")
+	testing.expect(t, ci.view.blocks[2].is_first, "topic change starts group")
+	testing.expect(t, !ci.view.blocks[3].topic_start, "same topic stays together")
+	testing.expect_value(t, ci.view.blocks[2].height, ci.view.blocks[1].height + 2)
+
+	// A concrete topic view keeps normal grouping without topic separators.
+	ci.active_topic_id = 1
+	message_view_update(&ci, 40)
+	for block in ci.view.blocks {
+		testing.expect(t, !block.topic_start, "no topic separator outside All topics")
+	}
+}
+
+@(test)
+message_view_topic_separator_matches_layout :: proc(t: ^testing.T) {
+	sync.guard(&mv_test_lock)
+	app: App
+	defer tui.destroy(&app.ui)
+	ci: ChatInfo
+	defer destroy_chat(&ci)
+	ci.is_forum = true
+	ci.active_topic_id = 0
+
+	msg := mv_msg(1, "hello", 1, 100)
+	msg.topic_id = 7
+	mv_window_set_display(&ci, []MessageInfo{msg})
+	width := 40
+	message_view_update(&ci, width)
+	measured_h := ci.view.blocks[0].height
+	testing.expect_value(t, measured_h, 3) // topic row + sender header + content
+
+	tui.begin_frame(&app.ui, {0, 0, width, 500})
+	box_id: tui.UI_ID
+	if tui.begin_box(&app.ui, "box", .Vertical, tui.content()) {
+		box_id = tui.current_id(&app.ui)
+		build_message(&app, &ci, 0, false, tui.Rect{0, 0, width, 300})
+	}
+	tui.end_frame(&app.ui)
+	tui.solve(&app.ui)
+	actual_h := tui.get_node_rect(&app.ui, box_id).h
+	testing.expect_value(t, measured_h, actual_h)
+}
+
+@(test)
 message_view_async_media_arrival_updates_height :: proc(t: ^testing.T) {
 	sync.guard(&mv_test_lock)
 	ci: ChatInfo

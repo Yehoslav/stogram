@@ -195,3 +195,42 @@ st.keymap.set("normal", "messages", "<M-g>", "check_username")
 	testing.expect(t, have_username, "st.username returned chat user's @handle and empty for none")
 	testing.expect(t, have_display, "st.display_name fell back to the user's display name")
 }
+
+@(test)
+lua_send_message_rejects_forum_all_topics :: proc(t: ^testing.T) {
+	app: App
+	app.config = config_defaults()
+	app.theme = stoogram_theme
+	app.keybinds = default_keybinds()
+	app.chats = make([dynamic]ChatInfo)
+	defer {
+		delete(app.chats)
+		lua_test_cleanup(&app)
+	}
+	append(&app.chats, ChatInfo{id = 100, is_forum = true, active_topic_id = 0})
+	app.active_chat = 100
+	app.active_idx = 0
+
+	testing.expect(t, lua_config_init(&app), "lua initialized")
+	path := lua_write_temp_config(
+		&app,
+		`local st = require("stogram")
+st.action.create("try_send", function(ctx)
+    local ok, err = pcall(st.send_message, "GM", ctx.chat_id)
+    st.notify("send:" .. tostring(ok) .. ":" .. tostring(err))
+end)
+st.keymap.set("normal", "messages", "<M-g>", "try_send")
+`,
+	)
+	defer _ = os.remove(path)
+	testing.expect(t, config_load_file(&app, path), "config loaded")
+
+	ref, ok := action_ref_from_name(&app, "try_send")
+	testing.expect(t, ok)
+	dispatch_action_ref(&app, ref, .Normal, .Messages, KeyStroke{}, nc.NcInput{})
+	have_error := false
+	for n in app.notifications {
+		if strings.contains(n.text, "select a topic before sending") do have_error = true
+	}
+	testing.expect(t, have_error, "Lua send_message rejected in all topics")
+}

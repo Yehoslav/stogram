@@ -23,6 +23,7 @@ builtin_action_table := []Builtin_Action_Info{
 	{action = .OpenChat, name = "open_chat", description = "open chat"},
 	{action = .FocusChats, name = "focus_chats", description = "focus chat list"},
 	{action = .JumpToReply, name = "jump_to_reply", description = "jump to replied-to message"},
+	{action = .JumpToMessageTopic, name = "jump_to_message_topic", description = "jump to message's topic"},
 	{action = .JumpToFirstNew, name = "jump_to_first_new", description = "jump before first new message"},
 	{action = .OpenMedia, name = "open_media", description = "open media"},
 	{action = .ClearSelection, name = "clear_selection", description = "clear selection"},

@@ -61,6 +61,7 @@ App :: struct {
 	td:                     tdlib.Client,
 	ui:                     tui.Context,
 	theme:                  UI_Theme,
+	config:                 Config,
 	auth:                   Auth,
 	modal:                  Modal,
 	help_open:              bool,
@@ -108,6 +109,7 @@ App :: struct {
 	ev:                     EventCenter,
 	msg_content_id:         tui.UI_ID,
 	keybinds:               Keybinds,
+	actions:                Action_Registry,
 	key_state:              KeyState,
 	mark_prefix:            Mark_Prefix,
 	marks:                  [26]Message_Mark,
@@ -177,6 +179,8 @@ clean_app :: proc(app: ^App) {
 	delete(app.modal.editor_reply.snippet)
 	delete(app.modal.editor_reply.full_text)
 	busy_destroy(app)
+	action_registry_destroy(app)
+	keybinds_destroy(&app.keybinds)
 }
 
 main :: proc() {
@@ -265,6 +269,7 @@ main :: proc() {
 		pl = plane,
 		td = td,
 		theme = terminal_theme(ncs, terminal_colors),
+		config = config_defaults(),
 		auth = {step = .WaitTdlibParams},
 		focus = .Auth,
 		chats = make([dynamic]ChatInfo),
@@ -278,6 +283,9 @@ main :: proc() {
 				chat_id:          i64,
 				referring_msg_id: i64,
 			}),
+	}
+	if terminal_colors {
+		app.config.theme_mode = .Terminal
 	}
 	input_box_init(&app.input_box)
 	busy_init(&app)

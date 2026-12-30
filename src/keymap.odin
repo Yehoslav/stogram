@@ -39,7 +39,7 @@ Mode :: enum {
 // view-specific bindings win when both define the same chord.
 Binding :: struct {
 	chord:  KeyChord,
-	action: Action,
+	action: Action_Ref,
 }
 
 Precedence :: enum {
@@ -49,9 +49,15 @@ Precedence :: enum {
 }
 
 Keymap :: struct {
-	bindings:  []Binding,
-	shared:    []Binding, // generic bindings shared across multiple views
-	fallback:  Precedence,
+	bindings:        []Binding, // effective bindings (defaults + user layer)
+	shared:          []Binding, // generic bindings shared across multiple views
+	fallback:        Precedence,
+	bindings_owned:  bool,
+	shared_owned:    bool,
+	base_bindings:   []Binding, // immutable default layer
+	base_shared:     []Binding,
+	user_bindings:   [dynamic]Binding, // owned user overrides/additions
+	user_removed:    [dynamic]KeyChord, // owned tombstones for default chords
 }
 
 // KeyState tracks an in-progress multi-stroke chord (prefix of a longer chord).
@@ -83,6 +89,7 @@ Keybinds :: struct {
 	busy:        Keymap,
 	help:        Keymap,
 	quit_wait:   Keymap,
+	owned_chords: [dynamic]KeyChord, // user chords owned until keybinds_destroy
 }
 
 // ── Default tables ──
@@ -387,24 +394,234 @@ quit_wait_bindings := []Binding{
 default_keybinds :: proc() -> Keybinds {
 	return {
 		normal = {
-			.Auth     = {bindings = auth_normal_bindings,     fallback = .None},
-			.Chats    = {bindings = chats_normal_bindings,    shared = scroll_bindings, fallback = .None},
-			.Messages = {bindings = msg_normal_bindings,      shared = scroll_bindings, fallback = .None},
+			.Auth     = {bindings = auth_normal_bindings, base_bindings = auth_normal_bindings,     fallback = .None},
+			.Chats    = {bindings = chats_normal_bindings, base_bindings = chats_normal_bindings,    shared = scroll_bindings, base_shared = scroll_bindings, fallback = .None},
+			.Messages = {bindings = msg_normal_bindings, base_bindings = msg_normal_bindings,      shared = scroll_bindings, base_shared = scroll_bindings, fallback = .None},
 		},
-		insert =      {bindings = insert_bindings,            fallback = .InsertChar},
-		search =      {bindings = search_bindings,            fallback = .InsertChar},
-		chat_search = {bindings = chat_search_bindings,       fallback = .InsertChar},
-		modal =       {bindings = modal_bindings,             fallback = .Swallow},
-		delete_modal = {bindings = delete_modal_bindings,    fallback = .Swallow},
-		save_as =     {bindings = save_as_bindings,           fallback = .InsertChar},
-		procs =       {bindings = procs_bindings,             shared = scroll_bindings, fallback = .Swallow},
-		topics =      {bindings = topics_bindings,            shared = scroll_bindings, fallback = .Swallow},
-		marks =       {bindings = marks_bindings,             shared = scroll_bindings, fallback = .Swallow},
-		auth =        {bindings = auth_bindings,              fallback = .InsertChar},
-		busy =        {bindings = busy_bindings,              shared = scroll_bindings, fallback = .Swallow},
-		help =        {bindings = help_bindings,              shared = scroll_bindings, fallback = .Swallow},
-		quit_wait =   {bindings = quit_wait_bindings,         fallback = .Swallow},
+		insert =      {bindings = insert_bindings, base_bindings = insert_bindings,            fallback = .InsertChar},
+		search =      {bindings = search_bindings, base_bindings = search_bindings,            fallback = .InsertChar},
+		chat_search = {bindings = chat_search_bindings, base_bindings = chat_search_bindings,       fallback = .InsertChar},
+		modal =       {bindings = modal_bindings, base_bindings = modal_bindings,             fallback = .Swallow},
+		delete_modal = {bindings = delete_modal_bindings, base_bindings = delete_modal_bindings,    fallback = .Swallow},
+		save_as =     {bindings = save_as_bindings, base_bindings = save_as_bindings,           fallback = .InsertChar},
+		procs =       {bindings = procs_bindings, base_bindings = procs_bindings,             shared = scroll_bindings, base_shared = scroll_bindings, fallback = .Swallow},
+		topics =      {bindings = topics_bindings, base_bindings = topics_bindings,            shared = scroll_bindings, base_shared = scroll_bindings, fallback = .Swallow},
+		marks =       {bindings = marks_bindings, base_bindings = marks_bindings,             shared = scroll_bindings, base_shared = scroll_bindings, fallback = .Swallow},
+		auth =        {bindings = auth_bindings, base_bindings = auth_bindings,              fallback = .InsertChar},
+		busy =        {bindings = busy_bindings, base_bindings = busy_bindings,              shared = scroll_bindings, base_shared = scroll_bindings, fallback = .Swallow},
+		help =        {bindings = help_bindings, base_bindings = help_bindings,              shared = scroll_bindings, base_shared = scroll_bindings, fallback = .Swallow},
+		quit_wait =   {bindings = quit_wait_bindings, base_bindings = quit_wait_bindings,         fallback = .Swallow},
 	}
+}
+
+// keymap_for_ptr returns a pointer to the live keymap table for a mode/focus
+// pair, for runtime keymap editing.
+keymap_for_ptr :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane) -> ^Keymap {
+	switch mode {
+	case .Normal:
+		return &kb.normal[focus]
+	case .Insert:
+		return &kb.insert
+	case .Search:
+		return &kb.search
+	case .ChatSearch:
+		return &kb.chat_search
+	case .Modal:
+		return &kb.modal
+	case .DeleteModal:
+		return &kb.delete_modal
+	case .SaveAs:
+		return &kb.save_as
+	case .ProcsPanel:
+		return &kb.procs
+	case .TopicsPanel:
+		return &kb.topics
+	case .MarksPanel:
+		return &kb.marks
+	case .AuthPrompt:
+		return &kb.auth
+	case .BusyPanel:
+		return &kb.busy
+	case .HelpPanel:
+		return &kb.help
+	case .QuitWait:
+		return &kb.quit_wait
+	}
+	return &kb.normal[focus]
+}
+
+chord_equal :: proc(a, b: KeyChord) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private)
+keymap_has_chord_in :: proc(bindings: []Binding, chord: KeyChord) -> bool {
+	for b in bindings {
+		if chord_equal(b.chord, chord) do return true
+	}
+	return false
+}
+
+@(private)
+keymap_has_chord_list :: proc(chords: []KeyChord, chord: KeyChord) -> bool {
+	for c in chords {
+		if chord_equal(c, chord) do return true
+	}
+	return false
+}
+
+@(private)
+keymap_rebuild_effective :: proc(kb: ^Keybinds, km: ^Keymap) {
+	if km.base_bindings == nil && len(km.bindings) > 0 {
+		km.base_bindings = km.bindings
+	}
+	// Base defaults minus user overrides/tombstones, then user bindings.
+	effective_count := 0
+	for b in km.base_bindings {
+		if keymap_has_chord_in(km.user_bindings[:], b.chord) ||
+		   keymap_has_chord_list(km.user_removed[:], b.chord) {
+			continue
+		}
+		effective_count += 1
+	}
+	new_bindings := make([]Binding, effective_count + len(km.user_bindings))
+	out_idx := 0
+	for b in km.base_bindings {
+		if keymap_has_chord_in(km.user_bindings[:], b.chord) ||
+		   keymap_has_chord_list(km.user_removed[:], b.chord) {
+			continue
+		}
+		new_bindings[out_idx] = b
+		out_idx += 1
+	}
+	for b in km.user_bindings {
+		new_bindings[out_idx] = b
+		out_idx += 1
+	}
+	if km.bindings_owned do delete(km.bindings)
+	km.bindings = new_bindings
+	km.bindings_owned = len(new_bindings) > 0
+	_ = kb
+}
+
+// keymap_set installs or replaces a user binding in the selected table.
+// Defaults stay immutable: changes live in the user layer and are compiled
+// into the effective bindings slice, so deleting an override restores the
+// default automatically.
+keymap_set :: proc(
+	kb: ^Keybinds,
+	mode: Mode,
+	focus: FocusPane,
+	chord: KeyChord,
+	action: Action_Ref,
+) -> bool {
+	if len(chord) == 0 || len(chord) > MAX_CHORD_STROKES || action == nil do return false
+	km := keymap_for_ptr(kb, mode, focus)
+	for &b in km.user_bindings {
+		if chord_equal(b.chord, chord) {
+			b.action = action
+			keymap_rebuild_effective(kb, km)
+			return true
+		}
+	}
+	owned := make([]KeyStroke, len(chord))
+	copy(owned, chord)
+	append(&kb.owned_chords, owned)
+	append(&km.user_bindings, Binding{chord = owned, action = action})
+	// Setting a chord explicitly clears any tombstone for it.
+	for i := len(km.user_removed) - 1; i >= 0; i -= 1 {
+		if chord_equal(km.user_removed[i], chord) {
+			ordered_remove(&km.user_removed, i)
+		}
+	}
+	keymap_rebuild_effective(kb, km)
+	return true
+}
+
+// keymap_del removes a user override first (falling back to the default), or
+// tombstones a default chord if no user override exists. Returns true when
+// something changed.
+keymap_del :: proc(kb: ^Keybinds, mode: Mode, focus: FocusPane, chord: KeyChord) -> bool {
+	km := keymap_for_ptr(kb, mode, focus)
+	for i in 0 ..< len(km.user_bindings) {
+		if chord_equal(km.user_bindings[i].chord, chord) {
+			ordered_remove(&km.user_bindings, i)
+			keymap_rebuild_effective(kb, km)
+			return true
+		}
+	}
+	if keymap_has_chord_in(km.base_bindings, chord) && !keymap_has_chord_list(km.user_removed[:], chord) {
+		owned := make([]KeyStroke, len(chord))
+		copy(owned, chord)
+		append(&kb.owned_chords, owned)
+		append(&km.user_removed, owned)
+		keymap_rebuild_effective(kb, km)
+		return true
+	}
+	return false
+}
+
+// keymap_set_string parses a chord notation string ("<C-r>", "g r", "G") and
+// resolves an action name, then installs the binding. This is the entry point
+// shared by config loading and future Lua st.keymap.set.
+keymap_set_string :: proc(
+	app: ^App,
+	mode: Mode,
+	focus: FocusPane,
+	chord_str: string,
+	action_name_str: string,
+) -> bool {
+	chord, ok := parse_chord_string(chord_str, context.temp_allocator)
+	if !ok do return false
+	ref, ref_ok := action_ref_from_name(app, action_name_str)
+	if !ref_ok do return false
+	ok = keymap_set(&app.keybinds, mode, focus, chord, ref)
+	if ok do app.key_state.len = 0
+	return ok
+}
+
+keymap_del_string :: proc(
+	app: ^App,
+	mode: Mode,
+	focus: FocusPane,
+	chord_str: string,
+) -> bool {
+	chord, ok := parse_chord_string(chord_str, context.temp_allocator)
+	if !ok do return false
+	ok = keymap_del(&app.keybinds, mode, focus, chord)
+	if ok do app.key_state.len = 0
+	return ok
+}
+
+keybinds_destroy :: proc(kb: ^Keybinds) {
+	destroy_map :: proc(km: ^Keymap) {
+		if km.bindings_owned do delete(km.bindings)
+		if km.shared_owned do delete(km.shared)
+		delete(km.user_bindings)
+		delete(km.user_removed)
+		km^ = {}
+	}
+	for i in 0 ..< len(kb.normal) do destroy_map(&kb.normal[FocusPane(i)])
+	destroy_map(&kb.insert)
+	destroy_map(&kb.search)
+	destroy_map(&kb.chat_search)
+	destroy_map(&kb.modal)
+	destroy_map(&kb.delete_modal)
+	destroy_map(&kb.save_as)
+	destroy_map(&kb.procs)
+	destroy_map(&kb.topics)
+	destroy_map(&kb.marks)
+	destroy_map(&kb.auth)
+	destroy_map(&kb.busy)
+	destroy_map(&kb.help)
+	destroy_map(&kb.quit_wait)
+	for chord in kb.owned_chords do delete(chord)
+	delete(kb.owned_chords)
+	kb.owned_chords = nil
 }
 
 // active_mode resolves which table should see a keypress this frame. Overlays
@@ -482,7 +699,7 @@ Match_Kind :: enum {
 }
 
 @(private)
-match_bindings :: proc(bindings: []Binding, seq: []KeyStroke) -> (action: Action, kind: Match_Kind) {
+match_bindings :: proc(bindings: []Binding, seq: []KeyStroke) -> (action: Action_Ref, kind: Match_Kind) {
 	has_prefix := false
 	for b in bindings {
 		if len(b.chord) < len(seq) {continue}
@@ -499,20 +716,20 @@ match_bindings :: proc(bindings: []Binding, seq: []KeyStroke) -> (action: Action
 		}
 		has_prefix = true
 	}
-	if has_prefix {return .None, .Prefix}
-	return .None, .None
+	if has_prefix {return nil, .Prefix}
+	return nil, .None
 }
 
 // match_chord resolves a stroke sequence against a Keymap's view-specific
 // bindings first, then its shared bindings. Exact matches win over prefixes;
 // otherwise a matching prefix means the caller should wait for more strokes.
-match_chord :: proc(kb: Keymap, seq: []KeyStroke) -> (action: Action, kind: Match_Kind) {
+match_chord :: proc(kb: Keymap, seq: []KeyStroke) -> (action: Action_Ref, kind: Match_Kind) {
 	action, kind = match_bindings(kb.bindings, seq)
 	if kind == .Exact {return}
 	shared_action, shared_kind := match_bindings(kb.shared, seq)
 	if shared_kind == .Exact {return shared_action, .Exact}
-	if kind == .Prefix || shared_kind == .Prefix {return .None, .Prefix}
-	return .None, .None
+	if kind == .Prefix || shared_kind == .Prefix {return nil, .Prefix}
+	return nil, .None
 }
 
 // handle_key is the single input entry point. Release events are ignored so
@@ -535,9 +752,9 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 			action := app.mark_prefix == .Set ? Action.SetMark : Action.JumpMark
 			app.mark_prefix = .None
 			app.key_state.len = 0
-			dispatch_action(app, action, mode, focus, stroke, ni)
+			dispatch_action_ref(app, action, mode, focus, stroke, ni)
 			when DIAGNOSTICS {
-				diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+				diag_record_op(app, fmt.tprintf("act %s", action_ref_name(app, action)), diag_ms_since(start))
 			}
 			return
 		}
@@ -584,27 +801,29 @@ handle_key :: proc(app: ^App, ni: nc.NcInput) {
 		return
 	case .Exact:
 		app.key_state.len = 0
-		dispatch_action(app, action, mode, focus, stroke, ni)
+		dispatch_action_ref(app, action, mode, focus, stroke, ni)
 		record := true
-		#partial switch action {
-		case .OpenBusyPanel,
-		     .BusyClose,
-		     .BusyPause,
-		     .BusyReset:
-			// The diagnostics panel's own controls should not pollute its
-			// operation tables (and reset would immediately record itself).
-			record = false
-		case .ScrollDown,
-		     .ScrollUp,
-		     .ScrollPageDown,
-		     .ScrollPageUp,
-		     .ScrollFirst,
-		     .ScrollLast:
-			if mode == .BusyPanel {record = false}
+		if builtin, ok := action.(Action); ok {
+			#partial switch builtin {
+			case .OpenBusyPanel,
+			     .BusyClose,
+			     .BusyPause,
+			     .BusyReset:
+				// The diagnostics panel's own controls should not pollute its
+				// operation tables (and reset would immediately record itself).
+				record = false
+			case .ScrollDown,
+			     .ScrollUp,
+			     .ScrollPageDown,
+			     .ScrollPageUp,
+			     .ScrollFirst,
+			     .ScrollLast:
+				if mode == .BusyPanel {record = false}
+			}
 		}
 		when DIAGNOSTICS {
 			if record {
-				diag_record_op(app, fmt.tprintf("act %v", action), diag_ms_since(start))
+				diag_record_op(app, fmt.tprintf("act %s", action_ref_name(app, action)), diag_ms_since(start))
 			}
 		}
 		return

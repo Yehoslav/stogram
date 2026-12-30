@@ -173,27 +173,23 @@ scroll_target_for_modes_and_focus :: proc(t: ^testing.T) {
 
 @(test)
 chord_continuations_and_formatting :: proc(t: ^testing.T) {
-	kbs := default_keybinds()
+	app: App
+	app.keybinds = default_keybinds()
+	kbs := app.keybinds
 	msg := keymap_for(&kbs, .Normal, .Messages)
 
 	conts := make([dynamic]Chord_Continuation, 0, 8, context.temp_allocator)
 	defer delete(conts)
-	collect_chord_continuations(msg, []KeyStroke{{key = 'g'}}, &conts)
+	collect_chord_continuations(msg, []KeyStroke{{key = 'g'}}, &app, &conts)
 	testing.expect_value(t, len(conts), 3)
 
 	have_reply := false
 	have_info := false
 	have_first := false
 	for c in conts {
-		#partial switch c.action {
-		case .JumpToReply:
-			have_reply = true
-		case .ToggleChatInfo:
-			have_info = true
-		case .ScrollFirst:
-			have_first = true
-		case:
-		}
+		if c.action == .JumpToReply do have_reply = true
+		if c.action == .ToggleChatInfo do have_info = true
+		if c.action == .ScrollFirst do have_first = true
 		testing.expect(t, len(c.description) > 0, "continuation has description")
 	}
 	testing.expect(t, have_reply && have_info && have_first, "all g-prefix actions listed")

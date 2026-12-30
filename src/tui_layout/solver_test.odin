@@ -280,3 +280,159 @@ show_if_clamped_hides_box_when_target_is_missing :: proc(t: ^testing.T) {
 	screen := paint(&ctx, 20, 4)
 	testing.expect_value(t, screen[0], "next")
 }
+
+@(test)
+elastic_max_clamp_holds_under_fixed_height_and_tall_sibling :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+
+	// Fixed-height parent used to overwrite the leaf with inner_h, ignoring
+	// both max_h and clamp_h.
+	{
+		ctx: Context
+		defer destroy(&ctx)
+
+		begin_frame(&ctx, {0, 0, 20, 10})
+		id: UI_ID
+		if begin_box(&ctx, "row", .Horizontal, fixed_h(10)) {
+			id = text(&ctx, "body", elastic_max(max_h = 5, clamp_h = 4), numbered_lines(6))
+		}
+		end_frame(&ctx)
+		solve(&ctx)
+
+		n := node_of(&ctx, id)
+		testing.expect_value(t, n.resolved_h, 4)
+		testing.expect(t, n.clamped_h, "fixed-height parent must keep clamp_h")
+	}
+
+	// A taller sibling makes the top-down horizontal pass hand the leaf more
+	// height than max_h; it must still clamp to clamp_h.
+	{
+		ctx: Context
+		defer destroy(&ctx)
+
+		begin_frame(&ctx, {0, 0, 20, 10})
+		id: UI_ID
+		if begin_box(&ctx, "row", .Horizontal, content()) {
+			id = text(&ctx, "body", elastic_max(max_h = 5, clamp_h = 4), numbered_lines(6))
+			text(&ctx, "tall", Pane_Size{kind = .Fixed, w = 4, h = 10}, "tall")
+		}
+		end_frame(&ctx)
+		solve(&ctx)
+
+		n := node_of(&ctx, id)
+		testing.expect_value(t, n.resolved_h, 4)
+		testing.expect(t, n.clamped_h, "tall sibling must keep clamp_h")
+	}
+}
+
+@(test)
+spare_parent_height_does_not_mark_text_clamped :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 20, 12})
+	body, more: UI_ID
+	if begin_box(&ctx, "msg", .Vertical, content()) {
+		if begin_box(&ctx, "cnt", .Horizontal, content()) {
+			body = text(&ctx, "body", elastic_max(max_h = 5, clamp_h = 4), numbered_lines(3))
+			text(&ctx, "tall", Pane_Size{kind = .Fixed, w = 4, h = 10}, "tall")
+		}
+		if begin_box(&ctx, "more", .Horizontal, fixed_h(1), opts = {show_if_clamped = body}) {
+			more = current_id(&ctx)
+			text(&ctx, "hint", fill(), "...")
+		}
+	}
+	end_frame(&ctx)
+	solve(&ctx)
+
+	body_node := node_of(&ctx, body)
+	testing.expect_value(t, body_node.resolved_h, 5)
+	testing.expect(t, !body_node.clamped_h, "spare parent height is not content clamping")
+	testing.expect(t, node_of(&ctx, more).hidden, "hint stays hidden when content fits max_h")
+}
+
+// Same tree solved at three widths: clamp state and show_if visibility must be
+// recomputed per solve, not carried over from the previous pass.
+@(test)
+solve_resets_clamp_and_visibility_when_width_changes :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 100, 10})
+	body, more: UI_ID
+	if begin_box(&ctx, "list", .Vertical, fill()) {
+		if begin_box(&ctx, "msg", .Vertical, content()) {
+			body = text(
+				&ctx,
+				"body",
+				elastic_max(max_h = 5, clamp_h = 4),
+				"aaaa bbbb cccc dddd eeee ffff",
+			)
+			if begin_box(
+				&ctx,
+				"more",
+				.Horizontal,
+				fixed_h(1),
+				opts = {show_if_clamped = body},
+			) {
+				more = current_id(&ctx)
+				text(&ctx, "hint", fill(), "...")
+			}
+		}
+	}
+	end_frame(&ctx)
+
+	solve(&ctx)
+	testing.expect(t, !node_of(&ctx, body).clamped_h, "one line at width 100 is not clamped")
+	testing.expect(t, node_of(&ctx, more).hidden, "no hint at width 100")
+
+	_ctx_root_rect.w = 4
+	solve(&ctx)
+	testing.expect(t, node_of(&ctx, body).clamped_h, "six wrapped rows at width 4 clamp")
+	testing.expect(t, !node_of(&ctx, more).hidden, "hint appears at width 4")
+
+	_ctx_root_rect.w = 100
+	solve(&ctx)
+	testing.expect(t, !node_of(&ctx, body).clamped_h, "unclamped again at width 100")
+	testing.expect(t, node_of(&ctx, more).hidden, "hint hides again at width 100")
+}
+
+@(private = "file")
+build_floating_clamp_fixture :: proc(ctx: ^Context, body, more: ^UI_ID) -> UI_ID {
+	begin_floating(ctx, "float_panel", .Top_Left, 10, 0)
+	panel := current_id(ctx)
+	body^ = text(
+		ctx,
+		"body",
+		elastic_max(max_h = 5, clamp_h = 4),
+		"one two three four five six seven eight nine ten eleven twelve",
+	)
+	if begin_box(ctx, "more", .Horizontal, fixed_h(1), opts = {show_if_clamped = body^}) {
+		more^ = current_id(ctx)
+		text(ctx, "hint", fill(), "...")
+	}
+	return panel
+}
+
+// Auto-fit floating panels resolve once at their final width, so wrapped text
+// contributes the right height and show_if_clamped sees that width's clamp.
+@(test)
+floating_auto_fit_uses_final_width_and_clamped_state :: proc(t: ^testing.T) {
+	sync.guard(&frame_lock)
+	ctx: Context
+	defer destroy(&ctx)
+
+	begin_frame(&ctx, {0, 0, 100, 20})
+	body, more: UI_ID
+	panel := build_floating_clamp_fixture(&ctx, &body, &more)
+	end_frame(&ctx)
+	solve(&ctx)
+
+	body_node := node_of(&ctx, body)
+	testing.expect_value(t, body_node.resolved_h, 4)
+	testing.expect(t, body_node.clamped_h, "text wraps past max_h at float width 10")
+	testing.expect(t, !node_of(&ctx, more).hidden, "hint shown in floating panel")
+	testing.expect_value(t, node_of(&ctx, panel).calculated_rect.h, 5)
+}

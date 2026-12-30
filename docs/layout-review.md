@@ -1,8 +1,9 @@
 # Layout review: text wrap and line-count dependent UI
 
 Review of `src/tui_layout` and its use in `src/messages.odin`, at `cf630b8`.
-Every finding below was reproduced with a failing test on that commit before
-it was fixed; the tests live in `src/tui_layout/*_test.odin`.
+Every finding below is covered by a failing-first regression test when it was
+fixed; the tests live in `src/tui_layout/*_test.odin` and
+`src/input_box_test.odin`.
 
 ## The chicken-and-egg problem
 
@@ -41,6 +42,8 @@ frame late" means "wrong until the next key press or update".
 | 4 | Input text was drawn word-wrapped, while `input_box.odin` moved the cursor and scrolled by its own character wrap. | One wrapper: the solver uses `wrap_input_lines`, and `input_wrap` converts those same rows. |
 | 5 | The solver found the input cursor row by wrapping the text before the cursor a second time; `input_cursor_to_display` reported a cursor right before a newline on the last row. | Both look the cursor up in the rows that are drawn. |
 | 6 | `clip_offsets` was `[4096]int` indexed by node, read without a bounds guard; a visible text node past 4096 panicked. | The offset is a field of the node. |
+| 7 | `clamp_h` and `show_if_clamped` could disagree under top-down sizing: fixed-height parents ignored `max_h`, and top-down passes set `clamped_h` after visibility had been decided in bottom-up. | One `max_h`/`clamp_h` limit; `clamped_h` means content exceeded `max_h`, set only in bottom-up; top-down only caps the allocated height. |
+| 8 | `hidden` and `clamped_h` were sticky across repeated `solve()` passes, and floating auto-fit resolved at root width before resolving again at `float_w`. | `solve()` resets derived state per pass; floating auto-fit resolves once at its own width. |
 
 `wrap_lines` returns rows as byte ranges into the source string. Each row has
 `start`/`end` (what is drawn) and `next` (where the following row starts), and

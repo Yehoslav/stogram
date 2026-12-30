@@ -5,6 +5,7 @@ import "core:unicode/utf8"
 solve :: proc(ctx: ^Context) {
 	if len(ctx.nodes) == 0 {return}
 
+	reset_derived_state(ctx)
 	resolve_widths(ctx, 0, _ctx_root_rect.w)
 	resolve_heights_bottom_up(ctx, 0)
 	resolve_heights_top_down(ctx, 0, _ctx_root_rect.h)
@@ -12,6 +13,24 @@ solve :: proc(ctx: ^Context) {
 	resolve_positions(ctx, 0, _ctx_root_rect)
 	resolve_floating(ctx)
 	update_layout_cache(ctx)
+}
+
+// reset_derived_state clears everything the passes below compute from the tree
+// so solving the same nodes again (for example after a scroll adjustment or a
+// width change) starts from the same clean state as the first solve.
+@(private)
+reset_derived_state :: proc(ctx: ^Context) {
+	for i in 0 ..< len(ctx.nodes) {
+		node := &ctx.nodes[i]
+		node.resolved_w = 0
+		node.resolved_h = 0
+		node.content_h = 0
+		node.scroll_base = 0
+		node.clamped_h = false
+		node.hidden = false
+		node.cursor_line = 0
+		node.cursor_col = 0
+	}
 }
 
 update_layout_cache :: proc(ctx: ^Context) {
@@ -28,6 +47,43 @@ update_layout_cache :: proc(ctx: ^Context) {
 visual_width :: proc(s: string) -> int {
 	_, _, w := utf8.grapheme_count(s)
 	return w
+}
+
+// elastic_height_limit is the height an Elastic node may occupy. Once its
+// content has been cut by max_h, a smaller clamp_h reserves room for UI
+// revealed by show_if_clamped.
+@(private)
+elastic_height_limit :: proc(node: ^UI_Node) -> int {
+	limit := node.size.max_h
+	if limit > 0 && node.clamped_h && node.size.clamp_h > 0 {
+		limit = min(node.size.clamp_h, limit)
+	}
+	return limit
+}
+
+// clamp_elastic_content cuts node.resolved_h after content is wrapped. This is
+// the only place clamped_h is set: it means content exceeded max_h, not that a
+// parent had spare height.
+@(private)
+clamp_elastic_content :: proc(node: ^UI_Node) {
+	if node.size.kind != .Elastic || node.size.max_h <= 0 do return
+	if node.resolved_h <= node.size.max_h do return
+	node.clamped_h = true
+	limit := node.size.max_h
+	if node.size.clamp_h > 0 {
+		limit = min(node.size.clamp_h, limit)
+	}
+	node.resolved_h = limit
+}
+
+// cap_elastic_height applies the same limit to a height allocated top-down,
+// without changing clamped_h.
+@(private)
+cap_elastic_height :: proc(node: ^UI_Node, h: int) -> int {
+	if node.size.kind != .Elastic do return h
+	limit := elastic_height_limit(node)
+	if limit > 0 && h > limit do return limit
+	return h
 }
 
 // wrap_node_text fills node.wrapped_text with the rows of its text at the
@@ -173,15 +229,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 				lines := wrap_lines(node.style.text, node.resolved_w)
 				wrap_node_text(node, lines[:])
 				node.resolved_h = len(lines)
-				if node.size.kind == .Elastic &&
-				   node.size.max_h > 0 &&
-				   node.resolved_h > node.size.max_h {
-					node.resolved_h = node.size.max_h
-					if node.size.clamp_h > 0 {
-						node.resolved_h = min(node.size.clamp_h, node.size.max_h)
-					}
-					node.clamped_h = true
-				}
+				clamp_elastic_content(node)
 			case .Fit_Text:
 				lines := wrap_lines(node.style.text, node.resolved_w)
 				wrap_node_text(node, lines[:])
@@ -258,10 +306,7 @@ resolve_heights_bottom_up :: proc(ctx: ^Context, node_idx: int) {
 		node.resolved_h = node.content_h
 	case .Elastic:
 		node.resolved_h = node.content_h
-		if node.size.max_h > 0 && node.resolved_h > node.size.max_h {
-			node.resolved_h = node.size.max_h
-			node.clamped_h = true
-		}
+		clamp_elastic_content(node)
 	case .Fit_Text:
 		// Content height capped at size.h (max_height). A scroll container
 		// sized this way shows at most max_height rows.
@@ -299,8 +344,12 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 		child := node.first_child
 		for child != -1 {
 			c := &ctx.nodes[child]
+			if c.hidden {
+				child = ctx.nodes[child].next_sibling
+				continue
+			}
 			if !c.is_group && c.size.kind != .Fill {
-				c.resolved_h = inner_h
+				c.resolved_h = cap_elastic_height(c, inner_h)
 			}
 			resolve_heights_top_down(ctx, child, inner_h)
 			child = ctx.nodes[child].next_sibling
@@ -350,10 +399,7 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 						h += 1
 						extra -= 1
 					}
-					if c.size.kind == .Elastic && c.size.max_h > 0 && h > c.size.max_h {
-						h = c.size.max_h
-						c.clamped_h = true
-					}
+					h = cap_elastic_height(c, h)
 					c.resolved_h = h
 					resolve_heights_top_down(ctx, child, h)
 				} else {
@@ -372,14 +418,14 @@ resolve_heights_top_down :: proc(ctx: ^Context, node_idx: int, avail_h: int) {
 		child := node.first_child
 		for child != -1 {
 			c := &ctx.nodes[child]
+			if c.hidden {
+				child = c.next_sibling
+				continue
+			}
 			// In horizontal groups, non-Fill leaves inherit the group's height
 			// so that tall cells (e.g. sticker ligature) span the full row.
 			if !c.is_group && c.size.kind != .Fill {
-				c.resolved_h = avail_h
-				if c.size.kind == .Elastic && c.size.max_h > 0 && c.resolved_h > c.size.max_h {
-					c.resolved_h = c.size.max_h
-					c.clamped_h = true
-				}
+				c.resolved_h = cap_elastic_height(c, avail_h)
 			}
 			resolve_heights_top_down(ctx, child, avail_h)
 			child = c.next_sibling
@@ -476,7 +522,9 @@ resolve_floating :: proc(ctx: ^Context) {
 		auto_fit_v := node.is_group && node.first_child != -1 && node.float_h == 0
 
 		if auto_fit_v {
-			resolve_widths(ctx, i, _ctx_root_rect.w)
+			// Resolve at the width the box will actually occupy so wrapped
+			// text contributes its real height to the auto-fit height.
+			resolve_widths(ctx, i, node.float_w)
 			resolve_heights_bottom_up(ctx, i)
 
 			total := 0
@@ -532,8 +580,10 @@ resolve_floating :: proc(ctx: ^Context) {
 		node.resolved_h = r.h
 
 		if node.is_group && node.first_child != -1 {
-			resolve_widths(ctx, i, r.w)
-			resolve_heights_bottom_up(ctx, i)
+			if !auto_fit_v {
+				resolve_widths(ctx, i, r.w)
+				resolve_heights_bottom_up(ctx, i)
+			}
 			resolve_heights_top_down(ctx, i, r.h)
 			resolve_positions(ctx, i, r)
 		}

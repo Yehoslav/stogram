@@ -366,6 +366,11 @@ dispatch_action :: proc(
 			if app.active_idx != app.chat_sel {
 				preview_chat(app, app.chat_sel)
 			}
+			// Opening a chat with unseen messages should continue at the last
+			// seen/own message rather than the newest received one.
+			if sel.loaded {
+				_ = position_cursor_at_last_seen(sel)
+			}
 			tdlib.send(app.td, tdlib.open_chat(sel.id))
 			app.focus = .Messages
 		}

@@ -4,6 +4,66 @@ import "core:fmt"
 
 import tui "tui_layout"
 
+// chat_has_new_messages reports whether a chat has unseen incoming messages
+// (used for the chat-list '+' indicator and initial cursor placement).
+chat_has_new_messages :: proc(ci: ^ChatInfo) -> bool {
+	if ci.unread_count > 0 || len(ci.new_msg_ids) > 0 {
+		return true
+	}
+	if ci.last_read_inbox_msg_id > 0 {
+		for i in 0 ..< count(&ci.messages) {
+			m := get(&ci.messages, i)
+			if !m.outgoing && m.id > ci.last_read_inbox_msg_id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// last_seen_or_own_message_idx finds the newest loaded message that the user
+// has already seen (incoming at/before last_read_inbox) or authored themselves.
+last_seen_or_own_message_idx :: proc(ci: ^ChatInfo) -> int {
+	for i in 0 ..< count(&ci.messages) {
+		m := get(&ci.messages, i)
+		if m.outgoing {
+			return i
+		}
+		if ci.last_read_inbox_msg_id > 0 && m.id <= ci.last_read_inbox_msg_id {
+			return i
+		}
+	}
+	return -1
+}
+
+// position_cursor_at_last_seen moves a default (newest-positioned) cursor to
+// the last seen/own message when the chat has unseen messages, and marks the
+// newer incoming messages as new. Returns false if no reposition was needed.
+position_cursor_at_last_seen :: proc(ci: ^ChatInfo) -> bool {
+	if count(&ci.messages) == 0 || !chat_has_new_messages(ci) {
+		return false
+	}
+	// Only reposition when the cursor is still in its default newest position;
+	// respect any remembered/explicit position the user navigated to.
+	if get_cursor_idx(ci) != 0 {
+		return false
+	}
+	idx := last_seen_or_own_message_idx(ci)
+	if idx <= 0 {
+		return false
+	}
+	ci.msg_cursor_id = get(&ci.messages, idx).id
+	ci.recentre = true
+	for i in 0 ..< idx {
+		m := get(&ci.messages, i)
+		if !m.outgoing &&
+		   (ci.last_read_inbox_msg_id == 0 || m.id > ci.last_read_inbox_msg_id) {
+			ci.new_msg_ids[m.id] = true
+		}
+	}
+	return true
+}
+
 // new_message_state scans the loaded window (index 0 = newest) and returns the
 // number of messages marked as live-new plus the index of the oldest
 // (visually topmost) new message, or -1 when none are loaded.

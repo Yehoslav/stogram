@@ -210,12 +210,18 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 
 	positions, has_position_data := parse_chat_positions(chat)
 	is_forum, has_forum_flag := chat_is_forum_from_json(chat)
+	last_read_inbox, has_read_inbox := tdlib.get_int(chat, "last_read_inbox_message_id")
+	last_read_outbox, has_read_outbox := tdlib.get_int(chat, "last_read_outbox_message_id")
+	unread, has_unread := tdlib.get_int(chat, "unread_count")
 
 	if existing := find_chat_anywhere(app, id); existing != nil {
 		delete(existing.title)
 		existing.title = strings.clone(title)
 		existing.user_id = user_id
 		if has_forum_flag do existing.is_forum = is_forum
+		if has_read_inbox do existing.last_read_inbox_msg_id = last_read_inbox
+		if has_read_outbox do existing.last_read_outbox_msg_id = last_read_outbox
+		if has_unread do existing.unread_count = unread
 		if has_position_data {
 			delete(existing.positions)
 			existing.positions = positions
@@ -244,13 +250,16 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		pinned = pos.pinned
 	}
 	info := ChatInfo {
-		id         = id,
-		title      = strings.clone(title),
-		order      = order,
-		pinned     = pinned,
-		user_id    = user_id,
-		is_forum   = is_forum,
-		positions  = positions,
+		id                      = id,
+		title                   = strings.clone(title),
+		order                   = order,
+		pinned                  = pinned,
+		user_id                 = user_id,
+		is_forum                = is_forum,
+		positions               = positions,
+		last_read_inbox_msg_id  = last_read_inbox,
+		last_read_outbox_msg_id = last_read_outbox,
+		unread_count            = unread,
 	}
 	if app.active_folder_id in positions {
 		append(&app.chats, info)
@@ -898,6 +907,9 @@ load_messages :: proc(app: ^App, obj: json.Object, request := HistoryRequest{}) 
 			// A from-the-end result includes the chat's latest message, so new
 			// messages can stream in via updateNewMessage from here on.
 			ci.bot_loaded = true
+			// If the chat has unseen messages, continue at the last seen/own
+			// message instead of starting on the newest received one.
+			_ = position_cursor_at_last_seen(ci)
 			// If the page is short, fill the window. Requesting from
 			// (oldest - 1) creates a cache gap that TDLib resolves from its
 			// own message database and/or the server.

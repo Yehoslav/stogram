@@ -77,7 +77,7 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 		tui.set_scroll(&app.ui, id, app.chat_scroll)
 
 		now := time.to_unix_seconds(time.now())
-		max_w := 25 - 4
+		max_w := 25 - 5
 		for i in 0 ..< count {
 			ti := chats[i].title
 			ti = grapheme_truncate(ti, max_w)
@@ -111,6 +111,8 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 				row_fg = app.theme.cursor_fg
 				dot_fg = app.theme.cursor_fg
 			}
+			plus := chat_has_new_messages(&chats[i]) ? "+" : " "
+			plus_fg := selected ? app.theme.cursor_fg : app.theme.unread_dot
 			if tui.begin_box(
 				&app.ui,
 				row_seed,
@@ -119,6 +121,8 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 				opts = {bg = row_bg},
 			) {
 				tui.text(&app.ui, "dot", tui.fixed_w(2), dot, dot_fg, row_bg)
+				tui.text(&app.ui, "new", tui.fixed_w(1), plus, plus_fg, row_bg)
+				tui.text(&app.ui, "new_gap", tui.fixed_w(1), " ", row_fg, row_bg)
 				tui.text(&app.ui, "title", tui.fixed_w(max_w), ti, row_fg, row_bg)
 			}
 		}

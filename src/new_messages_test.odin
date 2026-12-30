@@ -73,6 +73,57 @@ new_messages_reconcile_with_cursor :: proc(t: ^testing.T) {
 }
 
 @(test)
+unseen_chat_positions_cursor_at_last_seen_or_own :: proc(t: ^testing.T) {
+	ci: ChatInfo
+	window_ensure(&ci.messages, MAX_VIEWPORT_SIZE)
+	defer destroy_chat(&ci)
+
+	m120 := nm_mkmsg(120)
+	m110 := nm_mkmsg(110)
+	m105 := nm_mkmsg(105)
+	m100 := nm_mkmsg(100)
+	m100.outgoing = true
+	// Newest -> oldest: 120 unseen, 110 unseen, 105 last seen, 100 own.
+	viewport_replace(&ci, {m120, m110, m105, m100})
+	ci.last_read_inbox_msg_id = 105
+	ci.unread_count = 2
+
+	testing.expect(t, chat_has_new_messages(&ci), "unread chat is marked new")
+	testing.expect(t, position_cursor_at_last_seen(&ci), "repositions default cursor")
+	testing.expect_value(t, ci.msg_cursor_id, i64(105))
+	testing.expect(t, ci.recentre, "recentre requested")
+	testing.expect(t, 120 in ci.new_msg_ids, "newest unseen marked new")
+	testing.expect(t, 110 in ci.new_msg_ids, "older unseen marked new")
+	testing.expect(t, !(105 in ci.new_msg_ids), "last seen not marked new")
+
+	// An outgoing message newer than last_read_inbox also counts as "last own".
+	ci2: ChatInfo
+	window_ensure(&ci2.messages, MAX_VIEWPORT_SIZE)
+	defer destroy_chat(&ci2)
+	o120 := nm_mkmsg(120) // unseen incoming
+	o110 := nm_mkmsg(110)
+	o110.outgoing = true // newest own
+	o100 := nm_mkmsg(100)
+	viewport_replace(&ci2, {o120, o110, o100})
+	ci2.last_read_inbox_msg_id = 100
+	ci2.unread_count = 1
+	testing.expect(t, position_cursor_at_last_seen(&ci2), "moves to own message")
+	testing.expect_value(t, ci2.msg_cursor_id, i64(110))
+	testing.expect(t, 120 in ci2.new_msg_ids, "newer unseen marked new")
+
+	// An explicitly older cursor is respected and not moved.
+	ci3: ChatInfo
+	window_ensure(&ci3.messages, MAX_VIEWPORT_SIZE)
+	defer destroy_chat(&ci3)
+	viewport_replace(&ci3, {nm_mkmsg(120), nm_mkmsg(110), nm_mkmsg(100)})
+	ci3.last_read_inbox_msg_id = 110
+	ci3.unread_count = 1
+	ci3.msg_cursor_id = 100
+	testing.expect(t, !position_cursor_at_last_seen(&ci3), "user cursor preserved")
+	testing.expect_value(t, ci3.msg_cursor_id, i64(100))
+}
+
+@(test)
 new_messages_eviction_cleanup :: proc(t: ^testing.T) {
 	ci: ChatInfo
 	window_ensure(&ci.messages, MAX_VIEWPORT_SIZE)

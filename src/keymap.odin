@@ -131,6 +131,9 @@ chats_normal_bindings := []Binding{
 	{chord = {{key = 13}}, action = .OpenChat},
 	{chord = {{key = nc.NCKEY_ENTER}}, action = .OpenChat},
 	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
+	{chord = {{key = '^', mods = M_CTRL}}, action = .PreviousChat},
+	{chord = {{key = '6', mods = M_CTRL}}, action = .PreviousChat},
+	{chord = {{key = '6', mods = {.CTRL, .SHIFT}}}, action = .PreviousChat},
 	{chord = {{key = '/'}}, action = .StartChatSearch},
 	{chord = {{key = 'n'}}, action = .ChatNavNext},
 	{chord = {{key = 'n', mods = M_SHIFT}}, action = .ChatNavPrev},
@@ -147,6 +150,9 @@ chats_normal_bindings := []Binding{
 @(private)
 msg_normal_bindings := []Binding{
 	{chord = {{key = nc.NCKEY_TAB}}, action = .SwitchFocus},
+	{chord = {{key = '^', mods = M_CTRL}}, action = .PreviousChat},
+	{chord = {{key = '6', mods = M_CTRL}}, action = .PreviousChat},
+	{chord = {{key = '6', mods = {.CTRL, .SHIFT}}}, action = .PreviousChat},
 	{chord = {{key = 'h'}}, action = .FocusChats},
 	{chord = {{key = nc.NCKEY_LEFT}}, action = .FocusChats},
 	{chord = {{key = 'r'}}, action = .Reply},
@@ -164,6 +170,7 @@ msg_normal_bindings := []Binding{
 	{chord = {{key = 'p'}, {key = 'y'}}, action = .ForwardYank},
 	{chord = {{key = 'o'}}, action = .ExpandMessage},
 	{chord = {{key = 'g'}, {key = 'r'}}, action = .JumpToReply},
+	{chord = {{key = 'g'}, {key = 'f'}}, action = .JumpToForwardSource},
 	{chord = {{key = KEY_JUMP_FIRST_NEW}}, action = .JumpToFirstNew},
 	{chord = {{key = 10}}, action = .OpenMedia},
 	{chord = {{key = 13}}, action = .OpenMedia},

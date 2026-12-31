@@ -90,6 +90,7 @@ GetForumTopicHistory :: struct {
 
 GetChat :: struct {
 	type_:   string `json:"@type"`,
+	extra:   string `json:"@extra"`,
 	chat_id: i64 `json:"chat_id"`,
 }
 
@@ -288,8 +289,8 @@ message_topic_value :: proc(topic_id: i32) -> json.Value {
 	return json.Value(obj)
 }
 
-get_chat :: proc(chat_id: i64) -> GetChat {
-	return GetChat{type_ = "getChat", chat_id = chat_id}
+get_chat :: proc(chat_id: i64, extra: string = "") -> GetChat {
+	return GetChat{type_ = "getChat", extra = extra, chat_id = chat_id}
 }
 
 get_supergroup :: proc(supergroup_id: i64, extra: string = "") -> GetSupergroup {

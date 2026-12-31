@@ -66,6 +66,9 @@ ChatInfo :: struct {
 	retained_folder_id:      i32,
 	retained_order:          i64,
 	retained_pinned:         bool,
+	// Temporary chat-list placement used by `g f`: while this chat is visible,
+	// sort it directly beneath the chat it was opened from.
+	temporary_after_id:      i64,
 	// Message viewport model/state (see message_view.odin). Per-chat so
 	// switching chats never reuses another chat's anchor or layout.
 	view:                    Message_View,
@@ -111,14 +114,20 @@ MessageInfo :: struct {
 	file_name:                string,
 	caption:                  string,
 	pending:                  bool,
-	edited:            bool,
-	forwarded:         bool,
-	forward_from_name: string,
-	reply_to_content:  string,
-	reply_to_sender:   string,
-	expanded:          bool,
-	topic_id:          i32,
-	revision:          u64, // bumped on every height-affecting mutation
+	edited:                 bool,
+	forwarded:              bool,
+	forward_from_name:      string,
+	forward_from_chat_id:   i64,
+	forward_from_user_id:   i64,
+	forward_from_message_id: i64,
+	forward_author:         string,
+	reactions:              string,
+	reaction_chosen:        bool,
+	reply_to_content:       string,
+	reply_to_sender:        string,
+	expanded:               bool,
+	topic_id:               i32,
+	revision:               u64, // bumped on every height-affecting mutation
 }
 
 destroy_message :: proc(msg: ^MessageInfo) {
@@ -128,6 +137,8 @@ destroy_message :: proc(msg: ^MessageInfo) {
 	delete(msg.file_name)
 	delete(msg.caption)
 	delete(msg.forward_from_name)
+	delete(msg.forward_author)
+	delete(msg.reactions)
 	delete(msg.reply_to_content)
 	delete(msg.reply_to_sender)
 }
@@ -459,6 +470,41 @@ sync_chat_active_position :: proc(app: ^App, ci: ^ChatInfo) {
 	}
 }
 
+// replace_chat_positions swaps a chat's positions with a fresh snapshot from a
+// TDLib chat object. If the currently active chat has no position in the active
+// folder, retain it there (like set_chat_list_position does) so a metadata
+// refresh such as a getChat response doesn't hide the open chat.
+replace_chat_positions :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	positions: map[i32]Chat_Position,
+	has_position_data: bool,
+) {
+	if !has_position_data {
+		delete(positions)
+		return
+	}
+	old_order := ci.order
+	old_pinned := ci.pinned
+	if old_pos, ok := ci.positions[app.active_folder_id]; ok {
+		old_order = old_pos.order
+		old_pinned = old_pos.pinned
+	}
+	active_here := app.active_idx >= 0 && ci.id == app.active_chat
+	delete(ci.positions)
+	ci.positions = positions
+	if !active_here && app.active_folder_id in ci.positions {
+		ci.temporary_after_id = 0
+	}
+	if active_here && !(app.active_folder_id in ci.positions) {
+		ci.folder_retained = true
+		ci.retained_folder_id = app.active_folder_id
+		ci.retained_order = old_order
+		ci.retained_pinned = old_pinned
+	}
+	sync_chat_active_position(app, ci)
+}
+
 // chat_in_active_folder reports whether a chat should currently be visible in
 // the active folder: either TDLib has a position for it there, or it is the
 // active chat retained after losing its folder position.
@@ -523,13 +569,10 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		if has_unread do existing.unread_count = unread
 		if has_unread_mentions do existing.unread_mention_count = unread_mentions
 		if has_unread_reactions do existing.unread_reaction_count = unread_reactions
-		if has_position_data {
-			delete(existing.positions)
-			existing.positions = positions
-		} else {
-			delete(positions)
+		replace_chat_positions(app, existing, positions, has_position_data)
+		if existing.id != app.active_chat && app.active_folder_id in existing.positions {
+			existing.temporary_after_id = 0
 		}
-		sync_chat_active_position(app, existing)
 		in_active := chat_in_active_folder(app, existing)
 		in_visible := find_chat_by_id(app.chats, id) != nil
 		if in_active {
@@ -821,6 +864,9 @@ set_chat_list_position :: proc(
 				pin = old.pinned
 			}
 		}
+		if chat_id != app.active_chat && list_key == app.active_folder_id {
+			ci.temporary_after_id = 0
+		}
 		ci.positions[list_key] = Chat_Position{order = order, pinned = pin}
 		if ci.folder_retained && ci.retained_folder_id == list_key && list_key == app.active_folder_id {
 			ci.folder_retained = false
@@ -1035,6 +1081,114 @@ history_request_pending :: proc(app: ^App, chat_id: i64, mode: HistoryMode) -> b
 	return false
 }
 
+@(private = "file")
+reaction_type_emoji :: proc(type_obj: json.Object) -> string {
+	reaction_type, _ := tdlib.get_type(type_obj)
+	switch reaction_type {
+	case "reactionTypeEmoji":
+		if emoji, ok := tdlib.get_string(type_obj, "emoji"); ok && emoji != "" {
+			return emoji
+		}
+	case "reactionTypeCustomEmoji":
+		return "◈"
+	case "reactionTypePaid":
+		return "⭐"
+	}
+	return "·"
+}
+
+// parse_message_reactions formats the reactions stored in a message's
+// interaction_info object. Returns a temp-allocated string and whether the
+// current user has chosen any of the reactions.
+parse_message_reactions :: proc(interaction_obj: json.Object) -> (text: string, chosen: bool) {
+	reactions_obj, ok := tdlib.get_object(interaction_obj, "reactions")
+	if !ok do return
+	arr, arr_ok := tdlib.get_array(reactions_obj, "reactions")
+	if !arr_ok do return
+
+	parts := make([dynamic]string, 0, len(arr), context.temp_allocator)
+	for val in arr {
+		reaction_obj, obj_ok := val.(json.Object)
+		if !obj_ok do continue
+		count, _ := tdlib.get_int(reaction_obj, "total_count")
+		if count <= 0 do continue
+		is_chosen, _ := tdlib.get_bool(reaction_obj, "is_chosen")
+		if is_chosen do chosen = true
+		emoji := "·"
+		if type_obj, type_ok := tdlib.get_object(reaction_obj, "type"); type_ok {
+			emoji = reaction_type_emoji(type_obj)
+		}
+		append(&parts, fmt.tprintf("%s %d", emoji, count))
+	}
+	if len(parts) > 0 {
+		text = strings.join(parts[:], "  ", context.temp_allocator)
+	}
+	return
+}
+
+update_message_reactions_from_interaction :: proc(
+	msg: ^MessageInfo,
+	interaction_obj: json.Object,
+) {
+	text, chosen := parse_message_reactions(interaction_obj)
+	delete(msg.reactions)
+	msg.reactions = strings.clone(text)
+	msg.reaction_chosen = chosen
+}
+
+parse_message_forward_origin :: proc(
+	app: ^App,
+	origin: json.Object,
+) -> (
+	name: string,
+	chat_id: i64,
+	user_id: i64,
+	message_id: i64,
+	author_signature: string,
+) {
+	origin_type, _ := tdlib.get_type(origin)
+	switch origin_type {
+	case "messageOriginUser", "messageForwardOriginUser":
+		user_id, _ = tdlib.get_int(origin, "sender_user_id")
+		if user_id == 0 do return
+		if user, ok := app.users[user_id]; ok && user.display_name != "" {
+			name = user.display_name
+		} else {
+			name = fmt.tprintf("User%d", user_id)
+			tdlib.send(app.td, tdlib.get_user(user_id))
+		}
+	case "messageOriginChat", "messageForwardOriginChat":
+		chat_id, _ = tdlib.get_int(origin, "sender_chat_id")
+		if chat_id == 0 do chat_id, _ = tdlib.get_int(origin, "chat_id")
+		author_signature, _ = tdlib.get_string(origin, "author_signature")
+		if chat_id == 0 do return
+		if c := find_chat_anywhere(app, chat_id); c != nil && c.title != "" {
+			name = c.title
+		} else {
+			name = fmt.tprintf("Chat%d", chat_id)
+			tdlib.send(app.td, tdlib.get_chat(chat_id))
+		}
+	case "messageOriginChannel", "messageForwardOriginChannel":
+		chat_id, _ = tdlib.get_int(origin, "chat_id")
+		message_id, _ = tdlib.get_int(origin, "message_id")
+		author_signature, _ = tdlib.get_string(origin, "author_signature")
+		if chat_id == 0 do return
+		if c := find_chat_anywhere(app, chat_id); c != nil && c.title != "" {
+			name = c.title
+		} else {
+			name = fmt.tprintf("Chat%d", chat_id)
+			tdlib.send(app.td, tdlib.get_chat(chat_id))
+		}
+	case "messageOriginHiddenUser", "messageForwardOriginHiddenUser":
+		name, _ = tdlib.get_string(origin, "sender_name")
+		if name == "" do name = "Unknown"
+	case "messageForwardOriginMessageImport":
+		name, _ = tdlib.get_string(origin, "sender_name")
+		if name == "" do name = "Unknown"
+	}
+	return
+}
+
 // parse_message_info extracts all fields from a TDLib message JSON object
 // and returns a MessageInfo. It does NOT insert into any ChatInfo.
 // Side effects: may trigger file downloads or user lookups via app.td.
@@ -1091,36 +1245,50 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 
 	forwarded := false
 	forward_from_name := ""
-	if fwd_obj, ok := tdlib.get_object(msg_obj, "forward_origin"); ok {
-		fwd_type, _ := tdlib.get_type(fwd_obj)
-		switch fwd_type {
-		case "messageForwardOriginUser":
-			fwd_uid, _ := tdlib.get_int(fwd_obj, "sender_user_id")
-			if fwd_uid > 0 {
+	forward_from_chat_id: i64 = 0
+	forward_from_user_id: i64 = 0
+	forward_from_message_id: i64 = 0
+	forward_author := ""
+	if fwd_info, ok := tdlib.get_object(msg_obj, "forward_info"); ok {
+		if origin, origin_ok := tdlib.get_object(fwd_info, "origin"); origin_ok {
+			name, chat_id, user_id, message_id, author := parse_message_forward_origin(
+				app,
+				origin,
+			)
+			if name != "" || chat_id != 0 || user_id != 0 {
 				forwarded = true
-				if fwd_uid in app.users {
-					forward_from_name = app.users[fwd_uid].display_name
-				} else {
-					forward_from_name = fmt.tprintf("User%d", fwd_uid)
-					tdlib.send(app.td, tdlib.get_user(fwd_uid))
-				}
-			}
-		case "messageForwardOriginChannel":
-			fwd_chat_id, _ := tdlib.get_int(fwd_obj, "chat_id")
-			chat_name := ""
-			if c := find_chat_anywhere(app, fwd_chat_id); c != nil {
-				chat_name = c.title
-			}
-			if chat_name == "" {chat_name = fmt.tprintf("Chat%d", fwd_chat_id)}
-			forwarded = true
-			forward_from_name = chat_name
-		case "messageForwardOriginHiddenUser":
-			fwd_name, _ := tdlib.get_string(fwd_obj, "sender_name")
-			if fwd_name != "" {
-				forwarded = true
-				forward_from_name = fwd_name
+				forward_from_name = name
+				forward_from_chat_id = chat_id
+				forward_from_user_id = user_id
+				forward_from_message_id = message_id
+				forward_author = author
 			}
 		}
+		if forward_from_chat_id == 0 && forward_from_message_id == 0 {
+			if source, source_ok := tdlib.get_object(fwd_info, "source"); source_ok {
+				forward_from_chat_id, _ = tdlib.get_int(source, "chat_id")
+				forward_from_message_id, _ = tdlib.get_int(source, "message_id")
+			}
+		}
+	} else if fwd_origin, origin_ok := tdlib.get_object(msg_obj, "forward_origin"); origin_ok {
+		name, chat_id, user_id, message_id, author := parse_message_forward_origin(
+			app,
+			fwd_origin,
+		)
+		if name != "" || chat_id != 0 || user_id != 0 {
+			forwarded = true
+			forward_from_name = name
+			forward_from_chat_id = chat_id
+			forward_from_user_id = user_id
+			forward_from_message_id = message_id
+			forward_author = author
+		}
+	}
+
+	reactions := ""
+	reaction_chosen := false
+	if interaction_obj, ok := tdlib.get_object(msg_obj, "interaction_info"); ok {
+		reactions, reaction_chosen = parse_message_reactions(interaction_obj)
 	}
 
 	info := MessageInfo {
@@ -1144,6 +1312,12 @@ parse_message_info :: proc(app: ^App, msg_obj: json.Object) -> (msg: MessageInfo
 		edited            = edited,
 		forwarded         = forwarded,
 		forward_from_name = strings.clone(forward_from_name),
+		forward_from_chat_id = forward_from_chat_id,
+		forward_from_user_id = forward_from_user_id,
+		forward_from_message_id = forward_from_message_id,
+		forward_author    = strings.clone(forward_author),
+		reactions         = strings.clone(reactions),
+		reaction_chosen   = reaction_chosen,
 		topic_id          = topic_id,
 		revision          = 1,
 	}

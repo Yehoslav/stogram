@@ -46,8 +46,29 @@ preview_chat :: proc(app: ^App, idx: int) {
 	}
 	if target_idx < 0 || target_idx >= len(app.chats) do return
 
+	if old_id != 0 && old_id != target_id {
+		app.previous_chat_id = old_id
+	}
 	app.active_idx = target_idx
 	app.active_chat = app.chats[target_idx].id
+
+	// If the departed chat stays visible in the list, restore its normal
+	// position by dropping any temporary forward-source anchor.
+	if old_id != 0 && old_id != target_id {
+		if old_visible := find_chat_by_id(app.chats, old_id);
+		   old_visible != nil && old_visible.temporary_after_id != 0 {
+			old_visible.temporary_after_id = 0
+			resort_chats(app)
+			for c, i in app.chats {
+				if c.id == target_id {
+					target_idx = i
+					break
+				}
+			}
+			app.active_idx = target_idx
+			app.active_chat = target_id
+		}
+	}
 
 	ci := &app.chats[target_idx]
 	request_supergroup_info_if_needed(app, ci)
@@ -71,6 +92,99 @@ preview_chat :: proc(app: ^App, idx: int) {
 	} else {
 		send_history_request(app, ci.id, 50, 0, 0, .Initial, only_local = true)
 	}
+}
+
+// open_chat_at_message switches to chat_id (showing a hidden chat if needed)
+// and jumps to message_id, loading history around it when it isn't loaded.
+// after_chat_id, when nonzero, temporarily places chat_id directly beneath that
+// chat in the visible list.
+open_chat_at_message :: proc(
+	app: ^App,
+	chat_id: i64,
+	message_id: i64,
+	after_chat_id: i64 = 0,
+) -> bool {
+	target_idx := -1
+	for c, i in app.chats {
+		if c.id == chat_id {
+			target_idx = i
+			break
+		}
+	}
+	if target_idx < 0 && find_hidden_chat_by_id(app.hidden_chats, chat_id) != nil {
+		if show_chat(app, chat_id) {
+			for c, i in app.chats {
+				if c.id == chat_id {
+					target_idx = i
+					break
+				}
+			}
+		}
+	}
+	if target_idx < 0 do return false
+	if after_chat_id != 0 && after_chat_id != chat_id {
+		app.chats[target_idx].temporary_after_id = after_chat_id
+		resort_chats(app)
+		for c, i in app.chats {
+			if c.id == chat_id {
+				target_idx = i
+				break
+			}
+		}
+	}
+	if !(app.active_folder_id in app.chats[target_idx].positions) {
+		ci := &app.chats[target_idx]
+		if !ci.folder_retained {
+			ci.folder_retained = true
+			ci.retained_folder_id = app.active_folder_id
+			ci.retained_order = ci.order
+			ci.retained_pinned = ci.pinned
+		}
+	}
+	if message_id != 0 {
+		app.chats[target_idx].msg_cursor_id = message_id
+		app.chats[target_idx].recentre = true
+	}
+	if target_idx != app.active_idx {
+		preview_chat(app, target_idx)
+	}
+	if app.active_idx < 0 do return false
+	app.chat_sel = app.active_idx
+	app.focus = .Messages
+	if message_id != 0 {
+		ci := &app.chats[app.active_idx]
+		if find_msg_by_id(&ci.messages, message_id) != nil {
+			mark_cursor_seen(app, ci)
+		} else if !history_request_pending(app, ci.id, .AroundReply) &&
+		   !history_request_pending(app, ci.id, .Initial) {
+			send_history_request(
+				app,
+				ci.id,
+				50,
+				message_id,
+				-25,
+				.AroundReply,
+				target_id = message_id,
+			)
+		}
+	}
+	return true
+}
+
+// toggle_previous_chat implements a vim `C-^`-style alternate chat toggle:
+// repeatedly pressing it switches between the two most recently active chats.
+toggle_previous_chat :: proc(app: ^App) {
+	prev_id := app.previous_chat_id
+	if prev_id == 0 || prev_id == app.active_chat {
+		push_notification(app, "No previous chat")
+		return
+	}
+	focus := app.focus
+	if !open_chat_at_message(app, prev_id, 0) {
+		push_notification(app, "Previous chat is not available")
+		return
+	}
+	if focus == .Chats do app.focus = .Chats
 }
 
 // chat_list_content emits chat rows directly inside the chats scroll container

@@ -32,9 +32,11 @@ Action :: enum {
 	ScrollFirst,
 	ScrollLast,
 	OpenChat,
+	PreviousChat,
 	FocusChats,
 	JumpToReply,
 	JumpToMessageTopic,
+	JumpToForwardSource,
 	JumpToFirstNew,
 	OpenMedia,
 	ClearSelection,
@@ -396,6 +398,9 @@ dispatch_navigation_action :: proc(
 			app.focus = .Messages
 		}
 
+	case .PreviousChat:
+		toggle_previous_chat(app)
+
 	case .FocusChats:
 		if app.active_idx < 0 {return true}
 		app.focus = .Chats
@@ -747,6 +752,60 @@ dispatch_message_action :: proc(
 			}
 		}
 		select_topic(app, topic_id, topic_name, around_msg_id = msg_id)
+
+	case .JumpToForwardSource:
+		if app.active_idx < 0 {return true}
+		ci := &app.chats[app.active_idx]
+		cursor_idx := get_cursor_idx(ci)
+		if cursor_idx >= count(&ci.messages) {return true}
+		msg := get(&ci.messages, cursor_idx)
+		if !msg.forwarded {
+			push_notification(app, "Message is not forwarded")
+			return true
+		}
+		anchor_chat_id := ci.id
+		source_chat_id := msg.forward_from_chat_id
+		source_msg_id := msg.forward_from_message_id
+		if source_chat_id == 0 && msg.forward_from_user_id != 0 {
+			for c in app.chats {
+				if c.user_id == msg.forward_from_user_id {
+					source_chat_id = c.id
+					break
+				}
+			}
+			if source_chat_id == 0 {
+				for c in app.hidden_chats {
+					if c.user_id == msg.forward_from_user_id {
+						source_chat_id = c.id
+						break
+					}
+				}
+			}
+		}
+		if source_chat_id == 0 {
+			push_notification(app, "Forward source is not available")
+			return true
+		}
+		if !open_chat_at_message(
+			app,
+			source_chat_id,
+			source_msg_id,
+			after_chat_id = anchor_chat_id,
+		) {
+			tdlib.send(
+				app.td,
+				tdlib.get_chat(
+					source_chat_id,
+					fmt.tprintf(
+						"fwd_%d_%d_%d",
+						source_chat_id,
+						source_msg_id,
+						anchor_chat_id,
+					),
+				),
+			)
+			push_notification(app, "Opening forwarded source...")
+		}
 
 	case .JumpToFirstNew:
 		if app.active_idx < 0 {return true}

@@ -67,6 +67,11 @@ canonicalize_key :: proc(ni: nc.NcInput) -> KeyStroke {
 			key += 96 // 0x01 -> 'a', 0x12 -> 'r', ...
 		}
 	}
+	if mods == {} && key == 30 {
+		// Terminal Ctrl+^ / Ctrl+6 (Record Separator).
+		mods = mods + {.CTRL}
+		key = '^'
+	}
 
 	return {key = key, mods = mods}
 }

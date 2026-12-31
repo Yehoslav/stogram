@@ -40,6 +40,14 @@ canonicalize_legacy_alt_flag :: proc(t: ^testing.T) {
 }
 
 @(test)
+canonicalize_ctrl_caret_legacy_char :: proc(t: ^testing.T) {
+	// Legacy terminals send Ctrl+^ / Ctrl+6 as ASCII 0x1e.
+	stroke := canonicalize_key(nc.NcInput{id = 0x1e})
+	testing.expect_value(t, stroke.key, u32('^'))
+	testing.expect_value(t, stroke.mods, M_CTRL)
+}
+
+@(test)
 effect_runes_fallback_id :: proc(t: ^testing.T) {
 	ni := nc.NcInput{id = 'ę'}
 	out: [4]rune

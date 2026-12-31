@@ -83,7 +83,8 @@ grapheme_truncate :: proc(s: string, max_vis_w: int) -> string {
 }
 
 // sort_chats orders chats as specified by TDLib's chatPosition: by the pair
-// (order, chat id) in descending order. The sort is stable.
+// (order, chat id) in descending order. The sort is stable. Chats carrying a
+// temporary_after_id are then moved directly beneath that anchor chat.
 sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 	n := len(chats)
 	for i := 1; i < n; i += 1 {
@@ -96,6 +97,54 @@ sort_chats :: proc(chats: ^[dynamic]ChatInfo) {
 			chats[j], chats[j - 1] = chats[j - 1], chats[j]
 			j -= 1
 		}
+	}
+
+	for {
+		moved := false
+		for i in 0 ..< len(chats) {
+			anchor_id := chats[i].temporary_after_id
+			if anchor_id == 0 do continue
+			anchor_idx := -1
+			for j in 0 ..< len(chats) {
+				if j != i && chats[j].id == anchor_id {
+					anchor_idx = j
+					break
+				}
+			}
+			if anchor_idx < 0 do continue
+			// Guard against an anchor cycle (e.g. two chats temporarily
+			// anchored to each other) so placement always terminates.
+			cycle := false
+			cur := anchor_id
+			for _ in 0 ..< len(chats) {
+				if cur == chats[i].id {
+					cycle = true
+					break
+				}
+				if cur == 0 do break
+				next: i64 = 0
+				found := false
+				for chat in chats {
+					if chat.id == cur {
+						next = chat.temporary_after_id
+						found = true
+						break
+					}
+				}
+				if !found do break
+				cur = next
+			}
+			if cycle do continue
+			target := anchor_idx + 1
+			if i < anchor_idx do target -= 1
+			if i == target do continue
+			item := chats[i]
+			ordered_remove(chats, i)
+			inject_at(chats, target, item)
+			moved = true
+			break
+		}
+		if !moved do break
 	}
 }
 
@@ -184,6 +233,29 @@ get_sender_name :: proc(app: ^App, msg: ^MessageInfo) -> string {
 	}
 	if c := find_chat_anywhere(app, msg.sender_id); c != nil {return c.title}
 	return fmt.tprintf("Chat%d", msg.sender_id)
+}
+
+forward_source_label :: proc(app: ^App, msg: ^MessageInfo) -> string {
+	name := msg.forward_from_name
+	if msg.forward_from_chat_id != 0 {
+		if c := find_chat_anywhere(app, msg.forward_from_chat_id); c != nil && c.title != "" {
+			name = c.title
+		}
+	} else if msg.forward_from_user_id != 0 {
+		if user, ok := app.users[msg.forward_from_user_id]; ok && user.display_name != "" {
+			name = user.display_name
+		}
+	}
+	if name == "" do name = "Unknown"
+	if msg.forward_from_user_id != 0 {
+		if user, ok := app.users[msg.forward_from_user_id]; ok && user.username != "" {
+			return fmt.tprintf("%s (@%s)", name, user.username)
+		}
+	}
+	if msg.forward_author != "" {
+		return fmt.tprintf("%s · %s", name, msg.forward_author)
+	}
+	return name
 }
 
 get_cursor_idx :: proc(ci: ^ChatInfo) -> int {

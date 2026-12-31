@@ -18,6 +18,7 @@ destroy :: proc(cl: Client) {
 }
 
 send :: proc(cl: Client, req: any) {
+	if cl == nil do return
 	data, err := json.marshal(req)
 	if err != nil {
 		log.errorf("tdlib send marshal: %v", err)

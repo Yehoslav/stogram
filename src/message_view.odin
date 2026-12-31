@@ -183,6 +183,9 @@ measure_message_block :: proc(
 	if is_first {
 		height += 1
 	}
+	if msg.forwarded {
+		height += 1 // forward source row
+	}
 	is_reply := msg.reply_to_msg_id != 0
 	if is_reply {
 		height += 1
@@ -194,6 +197,9 @@ measure_message_block :: proc(
 			media_h += wrap_line_count(msg.caption, inner_w)
 		}
 		height += max(media_h, 1)
+		if msg.reactions != "" {
+			height += 1
+		}
 		return height
 	}
 
@@ -207,6 +213,9 @@ measure_message_block :: proc(
 	height += max(content_h, 1)
 	if clamped {
 		height += 1 // "..." row revealed by show_if_clamped
+	}
+	if msg.reactions != "" {
+		height += 1
 	}
 	return height
 }

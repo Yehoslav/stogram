@@ -65,6 +65,7 @@ UI_Theme :: struct {
 	unread_dot:       UI_Color,
 	status_read:      UI_Color,
 	pending_text:     UI_Color,
+	reaction_bg:      UI_Color,
 
 	// ── Input Box ──
 	input_bg:         UI_Color,
@@ -173,6 +174,7 @@ stoogram_theme :: UI_Theme {
 	unread_dot       = {{99, 250, 213, 255}, .Opaque, 0},
 	status_read      = {{119, 119, 119, 255}, .Opaque, 0},
 	pending_text     = {{119, 119, 119, 255}, .Opaque, 0},
+	reaction_bg      = {{51, 51, 51, 255}, .Opaque, 0},
 	input_bg         = {{39, 47, 45, 255}, .Opaque, 0},
 	input_fg         = {{238, 228, 217, 255}, .Opaque, 0},
 	input_cursor_bg  = {{99, 250, 213, 255}, .Opaque, 0},
@@ -232,6 +234,7 @@ stoogram_theme_ansi :: proc(colors: int) -> UI_Theme {
 		unread_dot       = accent,
 		status_read      = dim,
 		pending_text     = dim,
+		reaction_bg      = elevated,
 		input_bg         = elevated,
 		input_fg         = primary,
 		input_cursor_bg  = accent,
@@ -288,6 +291,7 @@ stoogram_theme_terminal :: proc(colors: int) -> UI_Theme {
 		unread_dot       = bright_cyan,
 		status_read      = dim,
 		pending_text     = dim,
+		reaction_bg      = color_palette(u8(hi ? 8 : 0)),
 		input_bg         = default_bg,
 		input_fg         = default_fg,
 		input_cursor_bg  = bright_cyan,

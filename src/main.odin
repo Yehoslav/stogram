@@ -116,6 +116,7 @@ App :: struct {
 	chat_scroll:            int,
 	active_idx:             int,
 	active_chat:            i64,
+	previous_chat_id:       i64,
 	users:                  map[i64]UserInfo,
 	supergroups:            map[i64]Supergroup_Info,
 	basic_groups:           map[i64]Basic_Group_Info,
@@ -1196,11 +1197,25 @@ build_chat_info :: proc(app: ^App) {
 							app.theme.text_secondary,
 						)
 					}
-					if msg.forwarded && msg.forward_from_name != "" {
+					if msg.forwarded {
 						chat_info_line(
 							app,
-							"ci_msg_fwd",
-							fmt.tprintf("Forwarded from %s", msg.forward_from_name),
+							"ci_msg_fwd_by",
+							fmt.tprintf("%s forwarded", get_sender_name(app, msg)),
+							app.theme.text_secondary,
+						)
+						chat_info_line(
+							app,
+							"ci_msg_fwd_src",
+							fmt.tprintf("from %s", forward_source_label(app, msg)),
+							app.theme.text_secondary,
+						)
+					}
+					if msg.reactions != "" {
+						chat_info_line(
+							app,
+							"ci_msg_react",
+							fmt.tprintf("Reactions: %s", msg.reactions),
 							app.theme.text_secondary,
 						)
 					}

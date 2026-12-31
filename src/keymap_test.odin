@@ -91,6 +91,19 @@ handle_key_pending_chord_state :: proc(t: ^testing.T) {
 }
 
 @(test)
+previous_chat_bound_to_ctrl_caret_in_chats_and_messages :: proc(t: ^testing.T) {
+	kbs := default_keybinds()
+	for focus in ([]FocusPane{.Chats, .Messages}) {
+		kb := keymap_for(&kbs, .Normal, focus)
+		for key in ([]u32{'^', '6'}) {
+			action, kind := match_chord(kb, []KeyStroke{{key = key, mods = M_CTRL}})
+			testing.expect_value(t, kind, Match_Kind.Exact)
+			testing.expect_value(t, action, Action.PreviousChat)
+		}
+	}
+}
+
+@(test)
 dangerous_actions_use_explicit_chords :: proc(t: ^testing.T) {
 	kbs := default_keybinds()
 	msg := keymap_for(&kbs, .Normal, .Messages)
@@ -181,18 +194,20 @@ chord_continuations_and_formatting :: proc(t: ^testing.T) {
 	conts := make([dynamic]Chord_Continuation, 0, 8, context.temp_allocator)
 	defer delete(conts)
 	collect_chord_continuations(msg, []KeyStroke{{key = 'g'}}, &app, &conts)
-	testing.expect_value(t, len(conts), 3)
+	testing.expect_value(t, len(conts), 4)
 
 	have_reply := false
 	have_info := false
+	have_forward := false
 	have_first := false
 	for c in conts {
 		if c.action == .JumpToReply do have_reply = true
 		if c.action == .ToggleChatInfo do have_info = true
+		if c.action == .JumpToForwardSource do have_forward = true
 		if c.action == .ScrollFirst do have_first = true
 		testing.expect(t, len(c.description) > 0, "continuation has description")
 	}
-	testing.expect(t, have_reply && have_info && have_first, "all g-prefix actions listed")
+	testing.expect(t, have_reply && have_info && have_forward && have_first, "all g-prefix actions listed")
 
 	testing.expect_value(t, format_chord([]KeyStroke{{key = 'g'}, {key = 'g'}}), "g g")
 	testing.expect_value(t, format_chord([]KeyStroke{{key = 'd'}, {key = 'm'}}), "d m")

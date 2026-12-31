@@ -164,6 +164,7 @@ Update :: enum {
 	MessageSendSucceeded,
 	MessageSendFailed,
 	MessageContent,
+	MessageInteractionInfo,
 	MessageMentionRead,
 	DeleteMessages,
 	ConnectionState,
@@ -214,6 +215,8 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .MessageSendFailed
 	case "updateMessageContent":
 		return .MessageContent
+	case "updateMessageInteractionInfo":
+		return .MessageInteractionInfo
 	case "updateMessageMentionRead":
 		return .MessageMentionRead
 	case "updateDeleteMessages":

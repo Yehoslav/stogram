@@ -12,6 +12,7 @@ import "tdlib"
 
 NCSTICKER_ROWS :: 5
 NCMEDIA_PREVIEW_ROWS :: 10
+FORWARD_SOURCE_GLYPH :: "↪"
 
 mark_chat_mentions_read :: proc(app: ^App, ci: ^ChatInfo) {
 	if ci.unread_mention_count == 0 do return
@@ -527,31 +528,66 @@ build_message :: proc(
 		}
 	}
 
-	// ── Header row ──
+	// ── Header row(s) ──
 	if is_first {
-		name_fg := app.theme.in_name
-		if msg.outgoing {name_fg = app.theme.out_name}
-		if msg.forwarded {name_fg = app.theme.forwarded_text}
-		if !is_cursor && app.focus != .Messages {name_fg = app.theme.text_dim}
-		name_fg = pick_row_fg(is_cursor_row, name_fg, app.theme.cursor_fg)
-
-		lig := msg.forwarded ? "↻  " : "○  "
-		name_text: string
 		if msg.forwarded {
-			name_text = msg.forward_from_name
+			fwd_fg := app.theme.forwarded_text
+			if !is_cursor && app.focus != .Messages {fwd_fg = app.theme.text_dim}
+			fwd_fg = pick_row_fg(is_cursor_row, fwd_fg, app.theme.cursor_fg)
+			forwarder := get_sender_name(app, msg)
+			fwd_text := fmt.tprintf(
+				"%s forwarded · %s",
+				forwarder,
+				format_time(msg.date),
+			)
+			if tui.begin_box(
+				&app.ui,
+				"hdr",
+				.Horizontal,
+				tui.fixed_h(1),
+				opts = {bg = bg},
+			) {
+				tui.text(&app.ui, "lig", tui.fixed_w(3), "↻  ", row_lig_fg, bg)
+				tui.text(&app.ui, "name", tui.fill(), fwd_text, fwd_fg, bg)
+			}
+
+			author_fg := msg.outgoing ? app.theme.out_reply : app.theme.in_reply
+			if !is_cursor && app.focus != .Messages {author_fg = app.theme.text_dim}
+			author_fg = pick_row_fg(is_cursor_row, author_fg, app.theme.cursor_fg)
+			author_text := fmt.tprintf(
+				"%s from %s",
+				FORWARD_SOURCE_GLYPH,
+				forward_source_label(app, msg),
+			)
+			author_lig := is_reply ? "├─ " : "╰─ "
+			if tui.begin_box(
+				&app.ui,
+				"fwd_src",
+				.Horizontal,
+				tui.fixed_h(1),
+				opts = {bg = bg},
+			) {
+				tui.text(&app.ui, "lig", tui.fixed_w(3), author_lig, row_lig_fg, bg)
+				tui.text(&app.ui, "name", tui.fill(), author_text, author_fg, bg)
+			}
 		} else {
+			name_fg := app.theme.in_name
+			if msg.outgoing {name_fg = app.theme.out_name}
+			if !is_cursor && app.focus != .Messages {name_fg = app.theme.text_dim}
+			name_fg = pick_row_fg(is_cursor_row, name_fg, app.theme.cursor_fg)
+
 			who := get_sender_name(app, msg)
-			name_text = fmt.tprintf("%s %s", format_time(msg.date), who)
-		}
-		if tui.begin_box(
-			&app.ui,
-			"hdr",
-			.Horizontal,
-			tui.fixed_h(1),
-			opts = {bg = bg},
-		) {
-			tui.text(&app.ui, "lig", tui.fixed_w(3), lig, row_lig_fg, bg)
-			tui.text(&app.ui, "name", tui.fill(), name_text, name_fg, bg)
+			name_text := fmt.tprintf("%s %s", format_time(msg.date), who)
+			if tui.begin_box(
+				&app.ui,
+				"hdr",
+				.Horizontal,
+				tui.fixed_h(1),
+				opts = {bg = bg},
+			) {
+				tui.text(&app.ui, "lig", tui.fixed_w(3), "○  ", row_lig_fg, bg)
+				tui.text(&app.ui, "name", tui.fill(), name_text, name_fg, bg)
+			}
 		}
 	}
 
@@ -641,7 +677,7 @@ build_message :: proc(
 	if tui.begin_box(&app.ui, "cnt", .Horizontal, tui.content(), opts = {bg = bg}) {
 		content_id = tui.child_id(tui.current_id(&app.ui), "content")
 		if tui.begin_box(&app.ui, "lig", .Vertical, tui.fixed_w(3)) {
-			if !is_reply {
+			if !is_reply && !msg.forwarded {
 				tui.text(
 					&app.ui,
 					"head",
@@ -693,6 +729,67 @@ build_message :: proc(
 		) {
 			tui.text(&app.ui, "l", tui.fixed_w(3), "~  ", row_lig_fg, bg)
 			tui.text(&app.ui, "s", tui.fill(), "...", more_fg, bg)
+		}
+	}
+	if msg.reactions != "" {
+		react_fg := msg.reaction_chosen ? app.theme.accent : app.theme.text_primary
+		if !is_cursor && app.focus != .Messages {
+			react_fg = app.theme.text_dim
+		}
+		react_fg = pick_row_fg(is_cursor_row, react_fg, app.theme.cursor_fg)
+		pill_bg := app.theme.reaction_bg
+		if tui.begin_box(
+			&app.ui,
+			"react",
+			.Horizontal,
+			tui.fixed_h(1),
+			opts = {bg = bg},
+		) {
+			react_lig := is_last ? "   " : "│  "
+			tui.text(&app.ui, "l", tui.fixed_w(3), react_lig, row_lig_fg, bg)
+
+			avail := max(sticker_clip.w - 3, 1)
+			used := 0
+			pills := strings.split(msg.reactions, "  ", context.temp_allocator)
+			for token, i in pills {
+				if len(token) == 0 do continue
+				pill_text := fmt.tprintf(" %s ", token)
+				pill_w := string_visual_width(pill_text)
+				if used > 0 {
+					if used + 1 + pill_w > avail do break
+					tui.text(
+						&app.ui,
+						fmt.tprintf("gap_%d", i),
+						tui.fixed_w(1),
+						" ",
+						react_fg,
+						bg,
+					)
+					used += 1
+				}
+				if used + pill_w > avail {
+					if used == 0 {
+						tui.text(
+							&app.ui,
+							"pill_0",
+							tui.fixed_w(avail),
+							grapheme_truncate(pill_text, avail),
+							react_fg,
+							pill_bg,
+						)
+					}
+					break
+				}
+				tui.text(
+					&app.ui,
+					fmt.tprintf("pill_%d", i),
+					tui.fixed_w(pill_w),
+					pill_text,
+					react_fg,
+					pill_bg,
+				)
+				used += pill_w
+			}
 		}
 	}
 }

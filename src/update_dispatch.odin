@@ -39,6 +39,30 @@ parse_prefixed_id :: proc(token, prefix: string) -> (i64, bool) {
 	return id, ok
 }
 
+@(private = "file")
+parse_forward_jump_token :: proc(
+	token: string,
+) -> (
+	chat_id, message_id, after_chat_id: i64,
+	ok: bool,
+) {
+	if !strings.has_prefix(token, "fwd_") do return 0, 0, 0, false
+	rest := token[len("fwd_"):]
+	first := strings.index_byte(rest, '_')
+	if first < 0 do return 0, 0, 0, false
+	cid, chat_ok := strconv.parse_i64(rest[:first])
+	remainder := rest[first + 1:]
+	mid_part := remainder
+	if second := strings.index_byte(remainder, '_'); second >= 0 {
+		mid_part = remainder[:second]
+		anchor, anchor_ok := strconv.parse_i64(remainder[second + 1:])
+		if !anchor_ok do return 0, 0, 0, false
+		after_chat_id = anchor
+	}
+	mid, msg_ok := strconv.parse_i64(mid_part)
+	return cid, mid, after_chat_id, chat_ok && msg_ok
+}
+
 handle_update :: proc(app: ^App, obj: json.Object) {
 	capture_frame(app, obj)
 	// History results are correlated through TDLib's application-defined @extra.
@@ -47,6 +71,24 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 	if token, ok := tdlib.get_string(obj, "@extra"); ok {
 		if token == "getMe" {
 			cache_my_user(app, obj)
+			return
+		}
+		if strings.has_prefix(token, "fwd_") {
+			if tdlib.is_error(obj) {
+				push_notification(app, "Could not open forwarded source")
+				return
+			}
+			chat_id, message_id, after_chat_id, ok := parse_forward_jump_token(token)
+			if !ok do return
+			add_chat_from_json(app, obj)
+			if !open_chat_at_message(
+				app,
+				chat_id,
+				message_id,
+				after_chat_id = after_chat_id,
+			) {
+				push_notification(app, "Could not open forwarded source")
+			}
 			return
 		}
 		if strings.has_prefix(token, "sgfull_") {
@@ -431,6 +473,26 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			}
 		}
 
+	case .MessageInteractionInfo:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		msg_id, _ := tdlib.get_int(obj, "message_id")
+		if chat_id != app.active_chat || app.active_idx < 0 {break}
+		ci := &app.chats[app.active_idx]
+		for i in 0 ..< count(&ci.messages) {
+			if get(&ci.messages, i).id == msg_id {
+				m := get(&ci.messages, i)
+				if interaction_obj, ok := tdlib.get_object(obj, "interaction_info"); ok {
+					update_message_reactions_from_interaction(m, interaction_obj)
+				} else {
+					delete(m.reactions)
+					m.reactions = ""
+					m.reaction_chosen = false
+				}
+				message_touch(m)
+				break
+			}
+		}
+
 	case .DeleteMessages:
 		chat_id, _ := tdlib.get_int(obj, "chat_id")
 		if chat_id != app.active_chat || app.active_idx < 0 {break}
@@ -563,9 +625,7 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 		positions, has_positions := parse_chat_positions(obj)
 		if has_positions {
 			if ci := find_chat_anywhere(app, id); ci != nil {
-				delete(ci.positions)
-				ci.positions = positions
-				sync_chat_active_position(app, ci)
+				replace_chat_positions(app, ci, positions, true)
 				if chat_in_active_folder(app, ci) {
 					if find_chat_by_id(app.chats, id) != nil {
 						resort_chats(app)

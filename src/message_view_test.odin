@@ -54,6 +54,8 @@ message_view_measurement_matches_layout :: proc(t: ^testing.T) {
 		{"expanded long text", MessageInfo{id = 4, content = strings.repeat("word ", 60), sender_id = 1, date = 100, expanded = true, revision = 1}},
 		{"graphic with caption", MessageInfo{id = 5, content = strings.clone(""), sender_id = 1, date = 100, media_type = .Photo, file_id = 1, file_local_path = strings.clone(graphic_path), caption = strings.repeat("cap ", 30), revision = 1}},
 		{"sticker fallback text", MessageInfo{id = 6, content = strings.clone("🙂"), sender_id = 1, date = 100, media_type = .Sticker, revision = 1}},
+		{"with reactions", MessageInfo{id = 7, content = strings.clone("hello"), sender_id = 1, date = 100, reactions = strings.clone("👍 2  ❤ 1"), revision = 1}},
+		{"forwarded", MessageInfo{id = 8, content = strings.clone("forwarded text"), sender_id = 1, date = 100, forwarded = true, forward_from_name = strings.clone("Alice"), forward_author = strings.clone("Editor"), revision = 1}},
 	}
 
 	for tc in cases {

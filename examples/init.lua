@@ -49,5 +49,17 @@ end, { description = "send GM <name> to the active chat" })
 -- Bind the custom action just like a built-in one:
 st.keymap.set("normal", "messages", "<M-g>", "send_gm")
 
+-- Reply with `/report` to the message under the cursor. The third argument to
+-- st.send_message is an optional reply_to_message_id.
+st.action.create("reply_report", function(ctx)
+    if ctx.message_id == 0 then
+        st.notify("No message under cursor")
+        return
+    end
+    st.send_message("/report", ctx.chat_id, ctx.message_id)
+end, { description = "reply /report to the message under cursor" })
+
+st.keymap.set("normal", "messages", "<M-r>", "reply_report")
+
 -- Start-up feedback (visible as a notification once the UI draws):
 st.notify("Loaded examples/init.lua")

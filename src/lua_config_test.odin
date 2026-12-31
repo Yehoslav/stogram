@@ -147,6 +147,57 @@ lua_example_config_is_valid :: proc(t: ^testing.T) {
 	user_ref, ok := action_ref_from_name(&app, "send_gm")
 	testing.expect(t, ok, "example action registered")
 	testing.expect_value(t, action_ref_description(&app, user_ref), "send GM <name> to the active chat")
+
+	report_ref, report_ok := action_ref_from_name(&app, "reply_report")
+	testing.expect(t, report_ok, "example reply action registered")
+	testing.expect_value(
+		t,
+		action_ref_description(&app, report_ref),
+		"reply /report to the message under cursor",
+	)
+	kb := keymap_for(&app.keybinds, .Normal, .Messages)
+	ref, kind := match_chord(kb, []KeyStroke{{key = 'r', mods = M_ALT}})
+	testing.expect_value(t, kind, Match_Kind.Exact)
+	testing.expect_value(t, action_ref_name(&app, ref), "reply_report")
+}
+
+@(test)
+lua_send_message_accepts_reply_argument :: proc(t: ^testing.T) {
+	app: App
+	app.config = config_defaults()
+	app.theme = stoogram_theme
+	app.keybinds = default_keybinds()
+	app.chats = make([dynamic]ChatInfo)
+	defer {
+		delete(app.chats)
+		lua_test_cleanup(&app)
+	}
+	append(&app.chats, ChatInfo{id = 100})
+	app.active_chat = 100
+	app.active_idx = 0
+
+	testing.expect(t, lua_config_init(&app), "lua initialized")
+	path := lua_write_temp_config(
+		&app,
+		`local st = require("stogram")
+st.action.create("try_reply", function(ctx)
+    local ok, err = pcall(st.send_message, "/report", ctx.chat_id, 55)
+    st.notify("reply:" .. tostring(ok) .. ":" .. tostring(err))
+end)
+st.keymap.set("normal", "messages", "<M-r>", "try_reply")
+`,
+	)
+	defer _ = os.remove(path)
+	testing.expect(t, config_load_file(&app, path), "config loaded")
+
+	ref, ok := action_ref_from_name(&app, "try_reply")
+	testing.expect(t, ok)
+	dispatch_action_ref(&app, ref, .Normal, .Messages, KeyStroke{}, nc.NcInput{})
+	have_ok := false
+	for n in app.notifications {
+		if strings.contains(n.text, "reply:true:") do have_ok = true
+	}
+	testing.expect(t, have_ok, "Lua send_message accepted reply_to_message_id")
 }
 
 @(test)

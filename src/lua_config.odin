@@ -344,12 +344,16 @@ lua_send_message :: proc "c" (L: ^lua.State) -> c.int {
 	context = app.lua.ctx
 	nargs := lua.gettop(L)
 	if nargs < 1 || lua.type(L, 1) != .STRING {
-		return lua_raise(L, "send_message expects (text, [chat_id])")
+		return lua_raise(L, "send_message expects (text, [chat_id], [reply_to_message_id])")
 	}
 	text := lua_to_string_copy(L, 1)
 	chat_id := app.active_chat
 	if nargs >= 2 && lua.type(L, 2) == .NUMBER {
 		chat_id = i64(lua.tointeger(L, 2))
+	}
+	reply_to_id: i64 = 0
+	if nargs >= 3 && lua.type(L, 3) == .NUMBER {
+		reply_to_id = i64(lua.tointeger(L, 3))
 	}
 	if chat_id == 0 {
 		return lua_raise(L, "send_message: no active chat")
@@ -361,7 +365,14 @@ lua_send_message :: proc "c" (L: ^lua.State) -> c.int {
 		}
 		topic_id = ci.active_topic_id
 	}
-	tdlib.send(app.td, tdlib.send_message(chat_id, text, topic_id))
+	if reply_to_id != 0 {
+		tdlib.send(
+			app.td,
+			tdlib.send_message_with_reply(chat_id, text, reply_to_id, topic_id),
+		)
+	} else {
+		tdlib.send(app.td, tdlib.send_message(chat_id, text, topic_id))
+	}
 	lua.pushboolean(L, true)
 	return 1
 }

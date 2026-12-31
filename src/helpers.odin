@@ -44,7 +44,7 @@ log_dir :: proc() -> string {
 
 NARROW_LAYOUT_WIDTH :: 80
 CHAT_LIST_WIDTH :: 25
-CHAT_INFO_WIDTH :: 30
+CHAT_INFO_WIDTH :: 34
 
 is_narrow_layout :: proc(app: ^App) -> bool {
 	return app.cached_root_width > 0 && app.cached_root_width < NARROW_LAYOUT_WIDTH
@@ -248,6 +248,19 @@ format_time :: proc(unix_ts: i64) -> string {
 	ts := libc.time_t(unix_ts)
 	tm := libc.localtime(&ts)
 	return fmt.tprintf("%02d:%02d", tm.tm_hour, tm.tm_min)
+}
+
+format_datetime_short :: proc(unix_ts: i64) -> string {
+	ts := libc.time_t(unix_ts)
+	tm := libc.localtime(&ts)
+	return fmt.tprintf(
+		"%04d-%02d-%02d %02d:%02d",
+		tm.tm_year + 1900,
+		tm.tm_mon + 1,
+		tm.tm_mday,
+		tm.tm_hour,
+		tm.tm_min,
+	)
 }
 
 print_message_infos :: proc(label: string, msgs: []MessageInfo) {

@@ -1,5 +1,6 @@
 package main
 
+import "core:encoding/json"
 import "core:strings"
 import "core:testing"
 
@@ -87,4 +88,43 @@ jump_to_message_topic_binding_and_validation :: proc(t: ^testing.T) {
 		if strings.contains(n.text, "no topics") do have_no_topics = true
 	}
 	testing.expect(t, have_no_topics, "non-forum chat reports no topics")
+}
+
+@(test)
+supergroup_is_forum_detected_for_forum_tabs :: proc(t: ^testing.T) {
+	app: App
+	app.active_idx = -1
+	app.chats = make([dynamic]ChatInfo)
+	app.hidden_chats = make([dynamic]ChatInfo)
+	app.supergroups = make(map[i64]Supergroup_Info)
+	defer {
+		for &c in app.chats do destroy_chat(&c)
+		delete(app.chats)
+		for &c in app.hidden_chats do destroy_chat(&c)
+		delete(app.hidden_chats)
+		delete(app.supergroups)
+	}
+
+	// Tabs-layout forums can arrive with view_as_topics = false.
+	chat_src := `{"@type":"chat","id":100,"title":"Forum","type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},"view_as_topics":false}`
+	chat_val, _ := json.parse(transmute([]byte)chat_src)
+	defer json.destroy_value(chat_val)
+	add_chat_from_json(&app, chat_val.(json.Object))
+	testing.expect_value(t, len(app.chats), 1)
+	testing.expect_value(t, app.chats[0].supergroup_id, i64(42))
+	testing.expect(t, !app.chats[0].is_forum, "fallback is not authoritative")
+
+	sg_src := `{"@type":"supergroup","id":42,"is_forum":true,"has_forum_tabs":true}`
+	sg_val, _ := json.parse(transmute([]byte)sg_src)
+	defer json.destroy_value(sg_val)
+	update_supergroup_from_json(&app, sg_val.(json.Object))
+	testing.expect(t, app.chats[0].is_forum, "forum detected from supergroup is_forum")
+	info := app.supergroups[42]
+	testing.expect(t, info.known && info.is_forum && info.has_forum_tabs)
+
+	forum_src := `{"is_forum":true,"view_as_topics":false}`
+	forum_val, _ := json.parse(transmute([]byte)forum_src)
+	defer json.destroy_value(forum_val)
+	is_forum, found := chat_is_forum_from_json(forum_val.(json.Object))
+	testing.expect(t, found && is_forum, "explicit is_forum takes precedence")
 }

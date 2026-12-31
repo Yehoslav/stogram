@@ -21,6 +21,18 @@ chat_has_new_messages :: proc(ci: ^ChatInfo) -> bool {
 	return false
 }
 
+chat_has_unread_mentions :: proc(ci: ^ChatInfo) -> bool {
+	return ci.unread_mention_count > 0
+}
+
+// chat_list_marker returns the chat-list activity marker: '@' for unread
+// mentions/replies to the current user, '+' for other unread messages.
+chat_list_marker :: proc(ci: ^ChatInfo) -> string {
+	if chat_has_unread_mentions(ci) do return "@"
+	if chat_has_new_messages(ci) do return "+"
+	return " "
+}
+
 // last_seen_or_own_message_idx finds the newest loaded message that the user
 // has already seen (incoming at/before last_read_inbox) or authored themselves.
 last_seen_or_own_message_idx :: proc(ci: ^ChatInfo) -> int {

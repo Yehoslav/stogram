@@ -390,6 +390,7 @@ dispatch_navigation_action :: proc(
 				if sel.loaded {
 					_ = position_cursor_at_last_seen(sel)
 				}
+				mark_chat_mentions_read(app, sel)
 				tdlib.send(app.td, tdlib.open_chat(sel.id))
 			}
 			app.focus = .Messages
@@ -512,6 +513,11 @@ dispatch_message_action :: proc(
 
 	case .ToggleChatInfo:
 		app.show_chat_info = !app.show_chat_info
+		if app.show_chat_info &&
+		   app.active_idx >= 0 &&
+		   app.active_idx < len(app.chats) {
+			request_chat_details_if_needed(app, &app.chats[app.active_idx])
+		}
 
 	case .ToggleAutoscroll:
 		if app.active_idx < 0 {return true}
@@ -797,6 +803,9 @@ dispatch_message_action :: proc(
 		if app.active_idx < 0 {return true}
 		push_notification(app, "Refreshing chat info...")
 		tdlib.send(app.td, tdlib.get_chat(app.active_chat))
+		if app.active_idx < len(app.chats) {
+			request_chat_details_if_needed(app, &app.chats[app.active_idx], force = true)
+		}
 
 	case .AttachFiles:
 		if app.attach.waiting {return true}

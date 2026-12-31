@@ -13,7 +13,14 @@ import "tdlib"
 NCSTICKER_ROWS :: 5
 NCMEDIA_PREVIEW_ROWS :: 10
 
+mark_chat_mentions_read :: proc(app: ^App, ci: ^ChatInfo) {
+	if ci.unread_mention_count == 0 do return
+	ci.unread_mention_count = 0
+	tdlib.send(app.td, tdlib.read_all_chat_mentions(ci.id))
+}
+
 mark_cursor_seen :: proc(app: ^App, ci: ^ChatInfo) {
+	mark_chat_mentions_read(app, ci)
 	if ci.msg_cursor_id == 0 {return}
 	if count(&ci.messages) == 0 {return}
 	msg_idx := -1

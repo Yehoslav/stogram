@@ -50,6 +50,8 @@ preview_chat :: proc(app: ^App, idx: int) {
 	app.active_chat = app.chats[target_idx].id
 
 	ci := &app.chats[target_idx]
+	request_supergroup_info_if_needed(app, ci)
+	if app.show_chat_info do request_chat_details_if_needed(app, ci)
 	topics_on_chat_changed(app, ci)
 	if ci.loaded do return
 
@@ -146,7 +148,7 @@ chat_list_content :: proc(app: ^App, chats_h: int) {
 				row_fg = app.theme.cursor_fg
 				dot_fg = app.theme.cursor_fg
 			}
-			plus := chat_has_new_messages(&chats[i]) ? "+" : " "
+			plus := chat_list_marker(&chats[i])
 			plus_fg := selected ? app.theme.cursor_fg : app.theme.unread_dot
 			if tui.begin_box(
 				&app.ui,

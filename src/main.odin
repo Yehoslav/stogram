@@ -49,6 +49,36 @@ UserInfo :: struct {
 	last_seen:    i64,
 }
 
+Supergroup_Info :: struct {
+	is_forum:            bool,
+	has_forum_tabs:      bool,
+	known:               bool,
+	requested:           bool,
+	username:            string, // owned
+	member_count:        i64,
+	date:                i64,
+	full_known:          bool,
+	full_requested:      bool,
+	description:         string, // owned
+	administrator_count: i64,
+	restricted_count:    i64,
+	banned_count:        i64,
+	slow_mode_delay:     i64,
+	linked_chat_id:      i64,
+	can_get_members:     bool,
+	has_hidden_members:  bool,
+}
+
+Basic_Group_Info :: struct {
+	known:           bool,
+	requested:       bool,
+	member_count:    i64,
+	full_known:      bool,
+	full_requested:  bool,
+	description:     string, // owned
+	creator_user_id: i64,
+}
+
 FocusPane :: enum {
 	Auth,
 	Chats,
@@ -87,6 +117,8 @@ App :: struct {
 	active_idx:             int,
 	active_chat:            i64,
 	users:                  map[i64]UserInfo,
+	supergroups:            map[i64]Supergroup_Info,
+	basic_groups:           map[i64]Basic_Group_Info,
 	my_user_id:             i64,
 	my_username:            string,
 	editor:                 Editor,
@@ -146,6 +178,13 @@ clean_app :: proc(app: ^App) {
 	tui.destroy(&app.ui)
 	for _, user in app.users do delete(user.display_name)
 	delete(app.users)
+	for _, sg in app.supergroups {
+		delete(sg.username)
+		delete(sg.description)
+	}
+	delete(app.supergroups)
+	for _, bg in app.basic_groups do delete(bg.description)
+	delete(app.basic_groups)
 	for token, _ in app.pending_history do delete(token)
 	delete(app.pending_history)
 	for token, _ in app.pending_single_replies do delete(token)
@@ -275,6 +314,8 @@ main :: proc() {
 		topics = TopicsState{items = make([dynamic]TopicInfo)},
 		active_idx = -1,
 		users = make(map[i64]UserInfo),
+		supergroups = make(map[i64]Supergroup_Info),
+		basic_groups = make(map[i64]Basic_Group_Info),
 		pending_history = make(map[string]HistoryRequest),
 		pending_single_replies = make(map[string]struct {
 				chat_id:          i64,
@@ -789,105 +830,421 @@ build_header :: proc(app: ^App) {
 	}
 }
 
+@(private)
+CHAT_INFO_LABEL_W :: 17
+
+@(private)
+CHAT_INFO_TEXT_MAX :: CHAT_INFO_WIDTH - 4
+
+@(private)
+CHAT_INFO_VALUE_MAX :: CHAT_INFO_WIDTH - 2 - CHAT_INFO_LABEL_W - 1
+
+@(private)
+chat_info_line :: proc(
+	app: ^App,
+	id: string,
+	text: string,
+	fg: UI_Color,
+	style: tui.Text_Style = {},
+) {
+	line := fmt.tprintf(" %s", grapheme_truncate(text, CHAT_INFO_TEXT_MAX))
+	tui.text(&app.ui, id, tui.fixed_h(1), line, fg, app.theme.input_bg, style)
+}
+
+@(private)
+chat_info_kv :: proc(
+	app: ^App,
+	id: string,
+	label: string,
+	value: string,
+	value_fg: UI_Color,
+	style: tui.Text_Style = {},
+) {
+	if tui.begin_box(
+		&app.ui,
+		id,
+		.Horizontal,
+		tui.fixed_h(1),
+		opts = {bg = app.theme.input_bg},
+	) {
+		tui.text(
+			&app.ui,
+			"k",
+			tui.fixed_w(CHAT_INFO_LABEL_W),
+			fmt.tprintf(" %s", label),
+			app.theme.text_dim,
+			app.theme.input_bg,
+		)
+		tui.text(
+			&app.ui,
+			"v",
+			tui.fill(),
+			grapheme_truncate(value, CHAT_INFO_VALUE_MAX),
+			value_fg,
+			app.theme.input_bg,
+			style,
+		)
+	}
+}
+
+@(private)
+chat_info_header :: proc(app: ^App, id: string, title: string) {
+	chat_info_line(app, id, fmt.tprintf("▸ %s", title), app.theme.accent, {.Bold})
+}
+
+@(private)
+chat_info_kind :: proc(app: ^App, ci: ^ChatInfo) -> string {
+	if ci.user_id > 0 do return "Private chat"
+	if ci.basic_group_id > 0 do return "Basic group"
+	if ci.supergroup_id > 0 {
+		if ci.is_channel do return "Channel"
+		if ci.is_forum {
+			if sg, ok := app.supergroups[ci.supergroup_id]; ok && sg.known {
+				return sg.has_forum_tabs ? "Forum · Tabs" : "Forum · List"
+			}
+			return "Forum"
+		}
+		return "Supergroup"
+	}
+	return "Chat"
+}
+
+@(private)
+chat_info_username :: proc(app: ^App, ci: ^ChatInfo) -> string {
+	if ci.user_id > 0 {
+		if user, ok := app.users[ci.user_id]; ok do return user.username
+	}
+	if ci.supergroup_id != 0 {
+		if sg, ok := app.supergroups[ci.supergroup_id]; ok do return sg.username
+	}
+	return ""
+}
+
+@(private)
+media_type_label :: proc(mt: MediaType) -> string {
+	#partial switch mt {
+	case .Text: return "Text"
+	case .Photo: return "Photo"
+	case .Video: return "Video"
+	case .VideoNote: return "Video note"
+	case .Audio: return "Audio"
+	case .VoiceNote: return "Voice note"
+	case .Document: return "Document"
+	case .Animation: return "Animation"
+	case .Location: return "Location"
+	case .Contact: return "Contact"
+	case .Poll: return "Poll"
+	case .Dice: return "Dice"
+	case .Game: return "Game"
+	case .Sticker: return "Sticker"
+	case .Other: return "Other"
+	}
+	return "Media"
+}
+
+@(private)
+chat_info_first_line :: proc(s: string) -> string {
+	if nl := strings.index_byte(s, '\n'); nl >= 0 do return s[:nl]
+	return s
+}
+
 build_chat_info :: proc(app: ^App) {
-	if app.active_idx < 0 do return
-	if tui.begin_box(&app.ui, "chat_info", .Horizontal, tui.fixed_w(30)) {
-		if tui.begin_box(&app.ui, "info_content", .Vertical, tui.fill()) {
+	if app.active_idx < 0 || app.active_idx >= len(app.chats) do return
+	if tui.begin_box(
+		&app.ui,
+		"chat_info",
+		.Vertical,
+		tui.fixed_w(CHAT_INFO_WIDTH),
+		opts = {draw_border = true, fg = app.theme.border, bg = app.theme.bg_surface},
+	) {
+		if tui.begin_box(
+			&app.ui,
+			"ci_content",
+			.Vertical,
+			tui.fill(),
+			opts = {scroll = {vertical = true}},
+		) {
 			ci := &app.chats[app.active_idx]
+			tui.leaf(&app.ui, "ci_top_gap", tui.fixed_h(1))
 
-			tui.text(&app.ui, "hdr1", tui.fixed_h(1), "Chat Info", app.theme.accent)
-			tui.text(
+			// ── Chat ──
+			if tui.begin_box(
 				&app.ui,
-				"id",
-				tui.fixed_h(1),
-				fmt.tprintf("ID: %d", ci.id),
-				app.theme.text_secondary,
-			)
-			tui.text(
-				&app.ui,
-				"ri",
-				tui.fixed_h(1),
-				fmt.tprintf("read_inbox:  %d", ci.last_read_inbox_msg_id),
-				app.theme.text_secondary,
-			)
-			tui.text(
-				&app.ui,
-				"ro",
-				tui.fixed_h(1),
-				fmt.tprintf("read_outbox: %d", ci.last_read_outbox_msg_id),
-				app.theme.text_secondary,
-			)
-			tui.text(
-				&app.ui,
-				"ur",
-				tui.fixed_h(1),
-				fmt.tprintf("unread:      %d", ci.unread_count),
-				app.theme.text_secondary,
-			)
+				"ci_card_chat",
+				.Vertical,
+				tui.content(),
+				opts = {bg = app.theme.input_bg},
+			) {
+				chat_info_header(app, "ci_chat_hdr", "Chat Info")
+				chat_info_line(app, "ci_title", ci.title, app.theme.text_primary, {.Bold})
 
-			tui.leaf(&app.ui, "spacer", tui.fill())
+				kind := chat_info_kind(app, ci)
+				username := chat_info_username(app, ci)
+				if username != "" {
+					kind = fmt.tprintf("%s · @%s", kind, username)
+				}
+				chat_info_line(app, "ci_kind", kind, app.theme.text_secondary)
 
-			tui.text(&app.ui, "hdr2", tui.fixed_h(1), "Cursor Message", app.theme.accent)
+				if ci.user_id > 0 {
+					if user, ok := app.users[ci.user_id]; ok {
+						status := "offline"
+						status_fg := app.theme.text_secondary
+						if user.online {
+							status = "● online"
+							status_fg = app.theme.online_green
+						} else if user.last_seen == -1 {
+							status = "● recently online"
+							status_fg = app.theme.online_yellow
+						} else if user.last_seen > 0 {
+							status = fmt.tprintf(
+								"last seen %s",
+								format_datetime_short(user.last_seen),
+							)
+						}
+						chat_info_line(app, "ci_status", status, status_fg)
+					}
+				}
+			}
+			tui.leaf(&app.ui, "ci_gap_chat", tui.fixed_h(1))
 
-			cursor_idx := get_cursor_idx(ci)
-			if cursor_idx < count(&ci.messages) {
-				msg := get(&ci.messages, cursor_idx)
-				tui.text(
-					&app.ui,
-					"mid",
-					tui.fixed_h(1),
-					fmt.tprintf("ID:      %d", msg.id),
-					app.theme.text_secondary,
+			// ── Activity ──
+			if tui.begin_box(
+				&app.ui,
+				"ci_card_activity",
+				.Vertical,
+				tui.content(),
+				opts = {bg = app.theme.input_bg},
+			) {
+				chat_info_header(app, "ci_act_hdr", "Activity")
+				chat_info_kv(
+					app,
+					"ci_unread",
+					"Unread",
+					fmt.tprintf("%d", ci.unread_count),
+					app.theme.text_primary,
 				)
-				tui.text(
-					&app.ui,
-					"mdate",
-					tui.fixed_h(1),
-					fmt.tprintf("date:    %d", msg.date),
-					app.theme.text_secondary,
+				mention_fg :=
+					ci.unread_mention_count > 0 ? app.theme.unread_dot : app.theme.text_primary
+				chat_info_kv(
+					app,
+					"ci_mentions",
+					"Mentions/replies",
+					fmt.tprintf("%d", ci.unread_mention_count),
+					mention_fg,
 				)
-				tui.text(
-					&app.ui,
-					"msend",
-					tui.fixed_h(1),
-					fmt.tprintf("sender:  %d", msg.sender_id),
-					app.theme.text_secondary,
+				chat_info_kv(
+					app,
+					"ci_reactions",
+					"Reactions",
+					fmt.tprintf("%d", ci.unread_reaction_count),
+					app.theme.text_primary,
 				)
-				tui.text(
+			}
+			tui.leaf(&app.ui, "ci_gap_activity", tui.fixed_h(1))
+
+			// ── Topic ──
+			if ci.is_forum {
+				if tui.begin_box(
 					&app.ui,
-					"mout",
-					tui.fixed_h(1),
-					fmt.tprintf("outgoing: %v", msg.outgoing),
-					app.theme.text_secondary,
-				)
-				tui.text(
+					"ci_card_topic",
+					.Vertical,
+					tui.content(),
+					opts = {bg = app.theme.input_bg},
+				) {
+					chat_info_header(app, "ci_topic_hdr", "Topic")
+					topic_text := "All topics"
+					if ci.active_topic_id != 0 {
+						if ci.active_topic_title != "" {
+							topic_text = ci.active_topic_title
+						} else {
+							topic_text = message_topic_name(app, ci.active_topic_id)
+						}
+					}
+					chat_info_line(app, "ci_topic", topic_text, app.theme.text_primary)
+				}
+				tui.leaf(&app.ui, "ci_gap_topic", tui.fixed_h(1))
+			}
+
+			// ── Details ──
+			if ci.supergroup_id != 0 || ci.basic_group_id != 0 {
+				if tui.begin_box(
 					&app.ui,
-					"medt",
-					tui.fixed_h(1),
-					fmt.tprintf("edited:   %v", msg.edited),
-					app.theme.text_secondary,
-				)
-				tui.text(
-					&app.ui,
-					"mfwd",
-					tui.fixed_h(1),
-					fmt.tprintf("forwarded:%v", msg.forwarded),
-					app.theme.text_secondary,
-				)
-				tui.text(
-					&app.ui,
-					"mrep",
-					tui.fixed_h(1),
-					fmt.tprintf("reply_to: %d", msg.reply_to_msg_id),
-					app.theme.text_secondary,
-				)
-				tui.text(
-					&app.ui,
-					"mpnd",
-					tui.fixed_h(1),
-					fmt.tprintf("pending:  %v", msg.pending),
-					app.theme.text_secondary,
-				)
+					"ci_card_details",
+					.Vertical,
+					tui.content(),
+					opts = {bg = app.theme.input_bg},
+				) {
+					chat_info_header(app, "ci_det_hdr", "Details")
+					description := ""
+					member_count: i64 = 0
+					admin_count: i64 = 0
+					slow_mode: i64 = 0
+					linked_chat_id: i64 = 0
+					loading_details := false
+					if ci.supergroup_id != 0 {
+						if sg, ok := app.supergroups[ci.supergroup_id]; ok {
+							description = sg.description
+							member_count = sg.member_count
+							admin_count = sg.administrator_count
+							slow_mode = sg.slow_mode_delay
+							linked_chat_id = sg.linked_chat_id
+							loading_details = sg.full_requested && !sg.full_known
+						}
+					} else if ci.basic_group_id != 0 {
+						if bg, ok := app.basic_groups[ci.basic_group_id]; ok {
+							description = bg.description
+							member_count = bg.member_count
+							loading_details = bg.full_requested && !bg.full_known
+						}
+					}
+					if description != "" {
+						chat_info_line(
+							app,
+							"ci_about",
+							fmt.tprintf("About: %s", chat_info_first_line(description)),
+							app.theme.text_secondary,
+						)
+					}
+					if member_count > 0 {
+						chat_info_kv(
+							app,
+							"ci_members",
+							"Members",
+							fmt.tprintf("%d", member_count),
+							app.theme.text_primary,
+						)
+					}
+					if admin_count > 0 {
+						chat_info_kv(
+							app,
+							"ci_admins",
+							"Admins",
+							fmt.tprintf("%d", admin_count),
+							app.theme.text_primary,
+						)
+					}
+					if slow_mode > 0 {
+						chat_info_kv(
+							app,
+							"ci_slow",
+							"Slow mode",
+							fmt.tprintf("%ds", slow_mode),
+							app.theme.text_primary,
+						)
+					}
+					if linked_chat_id != 0 {
+						linked := fmt.tprintf("%d", linked_chat_id)
+						if c := find_chat_anywhere(app, linked_chat_id); c != nil {
+							linked = c.title
+						}
+						chat_info_line(
+							app,
+							"ci_linked",
+							fmt.tprintf("Linked: %s", linked),
+							app.theme.text_secondary,
+						)
+					}
+					if loading_details {
+						chat_info_line(
+							app,
+							"ci_loading",
+							"Loading details...",
+							app.theme.text_dim,
+						)
+					}
+				}
+				tui.leaf(&app.ui, "ci_gap_details", tui.fixed_h(1))
+			}
+
+			// ── Current message ──
+			if tui.begin_box(
+				&app.ui,
+				"ci_card_message",
+				.Vertical,
+				tui.content(),
+				opts = {bg = app.theme.input_bg},
+			) {
+				chat_info_header(app, "ci_msg_hdr", "Current Message")
+				cursor_idx := get_cursor_idx(ci)
+				if cursor_idx < count(&ci.messages) {
+					msg := get(&ci.messages, cursor_idx)
+					who := get_sender_name(app, msg)
+					if msg.sender_is_user {
+						if user, ok := app.users[msg.sender_id];
+						   ok && user.username != "" {
+							who = fmt.tprintf("%s (@%s)", who, user.username)
+						}
+					}
+					sender_fg := msg.outgoing ? app.theme.out_name : app.theme.in_name
+					chat_info_line(app, "ci_msg_who", who, sender_fg, {.Bold})
+					state := msg.edited ? " · edited" : ""
+					if msg.pending do state = " · sending..."
+					chat_info_line(
+						app,
+						"ci_msg_when",
+						fmt.tprintf("%s%s", format_datetime_short(msg.date), state),
+						app.theme.text_secondary,
+					)
+					if ci.is_forum {
+						chat_info_line(
+							app,
+							"ci_msg_topic",
+							fmt.tprintf(
+								"Topic: %s",
+								message_topic_name(app, msg.topic_id),
+							),
+							app.theme.text_secondary,
+						)
+					}
+					if msg.forwarded && msg.forward_from_name != "" {
+						chat_info_line(
+							app,
+							"ci_msg_fwd",
+							fmt.tprintf("Forwarded from %s", msg.forward_from_name),
+							app.theme.text_secondary,
+						)
+					}
+					if msg.reply_to_msg_id != 0 {
+						target := fmt.tprintf("#%d", msg.reply_to_msg_id)
+						if msg.reply_to_content != "" {
+							target = fmt.tprintf(
+								"%s: %s",
+								msg.reply_to_sender,
+								chat_info_first_line(msg.reply_to_content),
+							)
+						} else if rmsg := find_msg_by_id(
+							&ci.messages,
+							msg.reply_to_msg_id,
+						); rmsg != nil {
+							target = fmt.tprintf(
+								"%s: %s",
+								get_sender_name(app, rmsg),
+								chat_info_first_line(rmsg.content),
+							)
+						}
+						chat_info_line(
+							app,
+							"ci_msg_reply",
+							fmt.tprintf("Reply: %s", target),
+							app.theme.text_secondary,
+						)
+					}
+					if msg.media_type != .Text {
+						chat_info_line(
+							app,
+							"ci_msg_media",
+							fmt.tprintf("Media: %s", media_type_label(msg.media_type)),
+							app.theme.text_secondary,
+						)
+					}
+				} else {
+					chat_info_line(
+						app,
+						"ci_msg_empty",
+						"No message loaded",
+						app.theme.text_dim,
+					)
+				}
 			}
 		}
 	}

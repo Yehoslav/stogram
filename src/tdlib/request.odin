@@ -93,6 +93,30 @@ GetChat :: struct {
 	chat_id: i64 `json:"chat_id"`,
 }
 
+GetSupergroup :: struct {
+	type_:         string `json:"@type"`,
+	extra:         string `json:"@extra"`,
+	supergroup_id: i64 `json:"supergroup_id"`,
+}
+
+GetSupergroupFullInfo :: struct {
+	type_:         string `json:"@type"`,
+	extra:         string `json:"@extra"`,
+	supergroup_id: i64 `json:"supergroup_id"`,
+}
+
+GetBasicGroup :: struct {
+	type_:          string `json:"@type"`,
+	extra:          string `json:"@extra"`,
+	basic_group_id: i64 `json:"basic_group_id"`,
+}
+
+GetBasicGroupFullInfo :: struct {
+	type_:          string `json:"@type"`,
+	extra:          string `json:"@extra"`,
+	basic_group_id: i64 `json:"basic_group_id"`,
+}
+
 GetUser :: struct {
 	type_:   string `json:"@type"`,
 	user_id: i64 `json:"user_id"`,
@@ -266,6 +290,44 @@ message_topic_value :: proc(topic_id: i32) -> json.Value {
 
 get_chat :: proc(chat_id: i64) -> GetChat {
 	return GetChat{type_ = "getChat", chat_id = chat_id}
+}
+
+get_supergroup :: proc(supergroup_id: i64, extra: string = "") -> GetSupergroup {
+	return GetSupergroup {
+		type_ = "getSupergroup",
+		extra = extra,
+		supergroup_id = supergroup_id,
+	}
+}
+
+get_supergroup_full_info :: proc(
+	supergroup_id: i64,
+	extra: string = "",
+) -> GetSupergroupFullInfo {
+	return GetSupergroupFullInfo {
+		type_ = "getSupergroupFullInfo",
+		extra = extra,
+		supergroup_id = supergroup_id,
+	}
+}
+
+get_basic_group :: proc(basic_group_id: i64, extra: string = "") -> GetBasicGroup {
+	return GetBasicGroup {
+		type_ = "getBasicGroup",
+		extra = extra,
+		basic_group_id = basic_group_id,
+	}
+}
+
+get_basic_group_full_info :: proc(
+	basic_group_id: i64,
+	extra: string = "",
+) -> GetBasicGroupFullInfo {
+	return GetBasicGroupFullInfo {
+		type_ = "getBasicGroupFullInfo",
+		extra = extra,
+		basic_group_id = basic_group_id,
+	}
 }
 
 get_user :: proc(user_id: i64) -> GetUser {
@@ -574,6 +636,15 @@ view_messages :: proc(chat_id: i64, message_ids: []i64, force_read: bool = false
 		message_ids = message_ids,
 		force_read = force_read,
 	}
+}
+
+ReadAllChatMentions :: struct {
+	type_:   string `json:"@type"`,
+	chat_id: i64 `json:"chat_id"`,
+}
+
+read_all_chat_mentions :: proc(chat_id: i64) -> ReadAllChatMentions {
+	return ReadAllChatMentions{type_ = "readAllChatMentions", chat_id = chat_id}
 }
 
 ForwardMessages :: struct {

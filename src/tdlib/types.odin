@@ -158,15 +158,22 @@ Update :: enum {
 	ChatRemovedFromList,
 	ChatReadInbox,
 	ChatReadOutbox,
+	ChatUnreadMentionCount,
+	ChatUnreadReactionCount,
 	ChatAction,
 	MessageSendSucceeded,
 	MessageSendFailed,
 	MessageContent,
+	MessageMentionRead,
 	DeleteMessages,
 	ConnectionState,
 	File,
 	User,
 	UserStatus,
+	Supergroup,
+	SupergroupFullInfo,
+	BasicGroup,
+	BasicGroupFullInfo,
 	UnreadMessageCount,
 	ChatFolders,
 	ForumTopicInfo,
@@ -197,12 +204,18 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .ChatReadInbox
 	case "updateChatReadOutbox":
 		return .ChatReadOutbox
+	case "updateChatUnreadMentionCount":
+		return .ChatUnreadMentionCount
+	case "updateChatUnreadReactionCount":
+		return .ChatUnreadReactionCount
 	case "updateMessageSendSucceeded":
 		return .MessageSendSucceeded
 	case "updateMessageSendFailed":
 		return .MessageSendFailed
 	case "updateMessageContent":
 		return .MessageContent
+	case "updateMessageMentionRead":
+		return .MessageMentionRead
 	case "updateDeleteMessages":
 		return .DeleteMessages
 	case "updateConnectionState":
@@ -213,6 +226,14 @@ parse_update_type :: proc(raw: json.Object) -> Update {
 		return .User
 	case "updateUserStatus":
 		return .UserStatus
+	case "updateSupergroup":
+		return .Supergroup
+	case "updateSupergroupFullInfo":
+		return .SupergroupFullInfo
+	case "updateBasicGroup":
+		return .BasicGroup
+	case "updateBasicGroupFullInfo":
+		return .BasicGroupFullInfo
 	case "updateUnreadMessageCount":
 		return .UnreadMessageCount
 	case "updateChatFolders":

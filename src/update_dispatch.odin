@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 
 import "tdlib"
@@ -31,6 +32,13 @@ cache_my_user :: proc(app: ^App, user_obj: json.Object) {
 	app.my_username = strings.clone(dn)
 }
 
+@(private = "file")
+parse_prefixed_id :: proc(token, prefix: string) -> (i64, bool) {
+	if !strings.has_prefix(token, prefix) do return 0, false
+	id, ok := strconv.parse_i64(token[len(prefix):])
+	return id, ok
+}
+
 handle_update :: proc(app: ^App, obj: json.Object) {
 	capture_frame(app, obj)
 	// History results are correlated through TDLib's application-defined @extra.
@@ -39,6 +47,44 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 	if token, ok := tdlib.get_string(obj, "@extra"); ok {
 		if token == "getMe" {
 			cache_my_user(app, obj)
+			return
+		}
+		if strings.has_prefix(token, "sgfull_") {
+			if id, ok := parse_prefixed_id(token, "sgfull_"); ok {
+				if tdlib.is_error(obj) {
+					if sg, exists := app.supergroups[id]; exists {
+						sg.full_requested = false
+						app.supergroups[id] = sg
+					}
+				} else {
+					update_supergroup_full_info_from_json(app, id, obj)
+				}
+			}
+			return
+		}
+		if strings.has_prefix(token, "sg_") {
+			if !tdlib.is_error(obj) {
+				update_supergroup_from_json(app, obj)
+			}
+			return
+		}
+		if strings.has_prefix(token, "bgfull_") {
+			if id, ok := parse_prefixed_id(token, "bgfull_"); ok {
+				if tdlib.is_error(obj) {
+					if bg, exists := app.basic_groups[id]; exists {
+						bg.full_requested = false
+						app.basic_groups[id] = bg
+					}
+				} else {
+					update_basic_group_full_info_from_json(app, id, obj)
+				}
+			}
+			return
+		}
+		if strings.has_prefix(token, "bg_") {
+			if !tdlib.is_error(obj) {
+				update_basic_group_from_json(app, obj)
+			}
 			return
 		}
 		if strings.has_prefix(token, "topics_") {
@@ -202,6 +248,28 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 	case .ChatFolders:
 		update_chat_folders_from_json(app, obj)
 
+	case .Supergroup:
+		sg_obj, ok := tdlib.get_object(obj, "supergroup")
+		if !ok do return
+		update_supergroup_from_json(app, sg_obj)
+
+	case .SupergroupFullInfo:
+		sg_id, id_ok := tdlib.get_int(obj, "supergroup_id")
+		info_obj, info_ok := tdlib.get_object(obj, "supergroup_full_info")
+		if !id_ok || !info_ok do return
+		update_supergroup_full_info_from_json(app, sg_id, info_obj)
+
+	case .BasicGroup:
+		bg_obj, ok := tdlib.get_object(obj, "basic_group")
+		if !ok do return
+		update_basic_group_from_json(app, bg_obj)
+
+	case .BasicGroupFullInfo:
+		bg_id, id_ok := tdlib.get_int(obj, "basic_group_id")
+		info_obj, info_ok := tdlib.get_object(obj, "basic_group_full_info")
+		if !id_ok || !info_ok do return
+		update_basic_group_full_info_from_json(app, bg_id, info_obj)
+
 	case .ForumTopicInfo:
 		handle_forum_topic_info_update(app, obj)
 
@@ -226,7 +294,28 @@ handle_update :: proc(app: ^App, obj: json.Object) {
 			if app.chats[i].id == chat_id {
 				app.chats[i].last_read_inbox_msg_id = last_read
 				app.chats[i].unread_count = unread
+				if chat_id == app.active_chat && unread == 0 {
+					mark_chat_mentions_read(app, &app.chats[i])
+				}
 				break
+			}
+		}
+
+	case .ChatUnreadMentionCount, .MessageMentionRead:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		mentions, has_mentions := tdlib.get_int(obj, "unread_mention_count")
+		if has_mentions {
+			if ci := find_chat_anywhere(app, chat_id); ci != nil {
+				ci.unread_mention_count = mentions
+			}
+		}
+
+	case .ChatUnreadReactionCount:
+		chat_id, _ := tdlib.get_int(obj, "chat_id")
+		reactions, has_reactions := tdlib.get_int(obj, "unread_reaction_count")
+		if has_reactions {
+			if ci := find_chat_anywhere(app, chat_id); ci != nil {
+				ci.unread_reaction_count = reactions
 			}
 		}
 

@@ -35,6 +35,9 @@ ChatInfo :: struct {
 	order:                   i64,
 	pinned:                  bool,
 	user_id:                 i64,
+	basic_group_id:          i64,
+	supergroup_id:           i64,
+	is_channel:              bool,
 	is_forum:                bool,
 	active_topic_id:         i32,
 	active_topic_title:      string,
@@ -49,6 +52,8 @@ ChatInfo :: struct {
 	last_read_outbox_msg_id: i64,
 	last_read_inbox_msg_id:  i64,
 	unread_count:            i64,
+	unread_mention_count:    i64,
+	unread_reaction_count:   i64,
 	top_loaded:              bool,
 	bot_loaded:              bool,
 	history_generation:      u64,
@@ -196,9 +201,243 @@ parse_chat_positions :: proc(
 }
 
 chat_is_forum_from_json :: proc(chat: json.Object) -> (is_forum: bool, found: bool) {
-	if v, ok := tdlib.get_bool(chat, "view_as_topics"); ok {return v, true}
 	if v, ok := tdlib.get_bool(chat, "is_forum"); ok {return v, true}
+	if v, ok := tdlib.get_bool(chat, "view_as_topics"); ok {return v, true}
 	return false, false
+}
+
+@(private = "file")
+parse_supergroup_username :: proc(sg: json.Object) -> string {
+	if username, ok := tdlib.get_string(sg, "username"); ok && username != "" {
+		return username
+	}
+	if usernames_obj, ok := tdlib.get_object(sg, "usernames"); ok {
+		if arr, ok := tdlib.get_array(usernames_obj, "active_usernames"); ok {
+			for val in arr {
+				if username, is_str := val.(json.String); is_str && username != "" {
+					return string(username)
+				}
+			}
+		}
+		if username, ok := tdlib.get_string(usernames_obj, "editable_username");
+		   ok && username != "" {
+			return username
+		}
+	}
+	return ""
+}
+
+// request_supergroup_info_if_needed fetches the supergroup object for chats
+// whose forum flag is not known yet. Chat.view_as_topics reflects the user's
+// "View as topics" preference, not whether the supergroup is a forum (forums
+// using the Tabs layout can have view_as_topics = false), so the authoritative
+// is_forum flag comes from supergroup.
+request_supergroup_info_if_needed :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	force: bool = false,
+) {
+	if ci.supergroup_id == 0 do return
+	if app.supergroups == nil do app.supergroups = make(map[i64]Supergroup_Info)
+	info := app.supergroups[ci.supergroup_id]
+	if !force && (info.known || info.requested) do return
+	info.requested = true
+	app.supergroups[ci.supergroup_id] = info
+	tdlib.send(
+		app.td,
+		tdlib.get_supergroup(
+			ci.supergroup_id,
+			fmt.tprintf("sg_%d", ci.supergroup_id),
+		),
+	)
+}
+
+request_supergroup_full_info_if_needed :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	force: bool = false,
+) {
+	if ci.supergroup_id == 0 do return
+	if app.supergroups == nil do app.supergroups = make(map[i64]Supergroup_Info)
+	info := app.supergroups[ci.supergroup_id]
+	if !force && (info.full_known || info.full_requested) do return
+	info.full_requested = true
+	app.supergroups[ci.supergroup_id] = info
+	tdlib.send(
+		app.td,
+		tdlib.get_supergroup_full_info(
+			ci.supergroup_id,
+			fmt.tprintf("sgfull_%d", ci.supergroup_id),
+		),
+	)
+}
+
+request_basic_group_info_if_needed :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	force: bool = false,
+) {
+	if ci.basic_group_id == 0 do return
+	if app.basic_groups == nil do app.basic_groups = make(map[i64]Basic_Group_Info)
+	info := app.basic_groups[ci.basic_group_id]
+	if !force && (info.known || info.requested) do return
+	info.requested = true
+	app.basic_groups[ci.basic_group_id] = info
+	tdlib.send(
+		app.td,
+		tdlib.get_basic_group(
+			ci.basic_group_id,
+			fmt.tprintf("bg_%d", ci.basic_group_id),
+		),
+	)
+}
+
+request_basic_group_full_info_if_needed :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	force: bool = false,
+) {
+	if ci.basic_group_id == 0 do return
+	if app.basic_groups == nil do app.basic_groups = make(map[i64]Basic_Group_Info)
+	info := app.basic_groups[ci.basic_group_id]
+	if !force && (info.full_known || info.full_requested) do return
+	info.full_requested = true
+	app.basic_groups[ci.basic_group_id] = info
+	tdlib.send(
+		app.td,
+		tdlib.get_basic_group_full_info(
+			ci.basic_group_id,
+			fmt.tprintf("bgfull_%d", ci.basic_group_id),
+		),
+	)
+}
+
+// request_chat_details_if_needed fetches basic/full group details for the
+// chat-info panel. force is used by the refresh action.
+request_chat_details_if_needed :: proc(
+	app: ^App,
+	ci: ^ChatInfo,
+	force: bool = false,
+) {
+	if ci.supergroup_id != 0 {
+		request_supergroup_info_if_needed(app, ci, force)
+		request_supergroup_full_info_if_needed(app, ci, force)
+	}
+	if ci.basic_group_id != 0 {
+		request_basic_group_info_if_needed(app, ci, force)
+		request_basic_group_full_info_if_needed(app, ci, force)
+	}
+}
+
+@(private = "file")
+apply_supergroup_forum_flag :: proc(
+	app: ^App,
+	chats: ^[dynamic]ChatInfo,
+	supergroup_id: i64,
+	is_forum: bool,
+) {
+	for i in 0 ..< len(chats) {
+		ci := &chats[i]
+		if ci.supergroup_id != supergroup_id do continue
+		was_forum := ci.is_forum
+		ci.is_forum = is_forum
+		if ci.id != app.active_chat || was_forum == is_forum do continue
+		if is_forum {
+			topics_on_chat_changed(app, ci)
+		} else {
+			topics_clear(app)
+			ci.active_topic_id = 0
+			delete(ci.active_topic_title)
+			ci.active_topic_title = ""
+		}
+	}
+}
+
+update_supergroup_from_json :: proc(app: ^App, sg: json.Object) {
+	id, ok := tdlib.get_int(sg, "id")
+	if !ok || id == 0 do return
+	is_forum, _ := tdlib.get_bool(sg, "is_forum")
+	has_forum_tabs, _ := tdlib.get_bool(sg, "has_forum_tabs")
+	if app.supergroups == nil do app.supergroups = make(map[i64]Supergroup_Info)
+	info := app.supergroups[id]
+	info.is_forum = is_forum
+	info.has_forum_tabs = has_forum_tabs
+	if member_count, ok := tdlib.get_int(sg, "member_count"); ok {
+		info.member_count = member_count
+	}
+	if date, ok := tdlib.get_int(sg, "date"); ok do info.date = date
+	username := parse_supergroup_username(sg)
+	if username != "" {
+		delete(info.username)
+		info.username = strings.clone(username)
+	}
+	info.known = true
+	info.requested = true
+	app.supergroups[id] = info
+	apply_supergroup_forum_flag(app, &app.chats, id, is_forum)
+	apply_supergroup_forum_flag(app, &app.hidden_chats, id, is_forum)
+}
+
+update_supergroup_full_info_from_json :: proc(
+	app: ^App,
+	supergroup_id: i64,
+	info_obj: json.Object,
+) {
+	if supergroup_id == 0 do return
+	if app.supergroups == nil do app.supergroups = make(map[i64]Supergroup_Info)
+	info := app.supergroups[supergroup_id]
+	delete(info.description)
+	if description, ok := tdlib.get_string(info_obj, "description"); ok {
+		info.description = strings.clone(description)
+	}
+	if member_count, ok := tdlib.get_int(info_obj, "member_count");
+	   ok && member_count > 0 {
+		info.member_count = member_count
+	}
+	info.administrator_count, _ = tdlib.get_int(info_obj, "administrator_count")
+	info.restricted_count, _ = tdlib.get_int(info_obj, "restricted_count")
+	info.banned_count, _ = tdlib.get_int(info_obj, "banned_count")
+	info.slow_mode_delay, _ = tdlib.get_int(info_obj, "slow_mode_delay")
+	info.linked_chat_id, _ = tdlib.get_int(info_obj, "linked_chat_id")
+	info.can_get_members, _ = tdlib.get_bool(info_obj, "can_get_members")
+	info.has_hidden_members, _ = tdlib.get_bool(info_obj, "has_hidden_members")
+	info.full_known = true
+	info.full_requested = true
+	app.supergroups[supergroup_id] = info
+}
+
+update_basic_group_from_json :: proc(app: ^App, bg: json.Object) {
+	id, ok := tdlib.get_int(bg, "id")
+	if !ok || id == 0 do return
+	if app.basic_groups == nil do app.basic_groups = make(map[i64]Basic_Group_Info)
+	info := app.basic_groups[id]
+	if member_count, ok := tdlib.get_int(bg, "member_count"); ok {
+		info.member_count = member_count
+	}
+	info.known = true
+	info.requested = true
+	app.basic_groups[id] = info
+}
+
+update_basic_group_full_info_from_json :: proc(
+	app: ^App,
+	basic_group_id: i64,
+	info_obj: json.Object,
+) {
+	if basic_group_id == 0 do return
+	if app.basic_groups == nil do app.basic_groups = make(map[i64]Basic_Group_Info)
+	info := app.basic_groups[basic_group_id]
+	delete(info.description)
+	if description, ok := tdlib.get_string(info_obj, "description"); ok {
+		info.description = strings.clone(description)
+	}
+	info.creator_user_id, _ = tdlib.get_int(info_obj, "creator_user_id")
+	if arr, ok := tdlib.get_array(info_obj, "members"); ok && info.member_count == 0 {
+		info.member_count = i64(len(arr))
+	}
+	info.full_known = true
+	info.full_requested = true
+	app.basic_groups[basic_group_id] = info
 }
 
 sync_chat_active_position :: proc(app: ^App, ci: ^ChatInfo) {
@@ -240,27 +479,50 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 	if !title_ok do return
 
 	user_id: i64 = 0
+	basic_group_id: i64 = 0
+	supergroup_id: i64 = 0
+	is_channel := false
 	if type_obj, ok := tdlib.get_object(chat, "type"); ok {
 		type_type, _ := tdlib.get_type(type_obj)
 		if type_type == "chatTypePrivate" {
 			user_id, _ = tdlib.get_int(type_obj, "user_id")
+		} else if type_type == "chatTypeBasicGroup" {
+			basic_group_id, _ = tdlib.get_int(type_obj, "basic_group_id")
+		} else if type_type == "chatTypeSupergroup" {
+			supergroup_id, _ = tdlib.get_int(type_obj, "supergroup_id")
+			is_channel, _ = tdlib.get_bool(type_obj, "is_channel")
 		}
 	}
 
 	positions, has_position_data := parse_chat_positions(chat)
 	is_forum, has_forum_flag := chat_is_forum_from_json(chat)
+	if supergroup_id != 0 && app.supergroups != nil {
+		if info, ok := app.supergroups[supergroup_id]; ok && info.known {
+			is_forum = info.is_forum
+			has_forum_flag = true
+		}
+	}
 	last_read_inbox, has_read_inbox := tdlib.get_int(chat, "last_read_inbox_message_id")
 	last_read_outbox, has_read_outbox := tdlib.get_int(chat, "last_read_outbox_message_id")
 	unread, has_unread := tdlib.get_int(chat, "unread_count")
+	unread_mentions, has_unread_mentions := tdlib.get_int(chat, "unread_mention_count")
+	unread_reactions, has_unread_reactions := tdlib.get_int(chat, "unread_reaction_count")
 
 	if existing := find_chat_anywhere(app, id); existing != nil {
 		delete(existing.title)
 		existing.title = strings.clone(title)
 		existing.user_id = user_id
+		if basic_group_id != 0 do existing.basic_group_id = basic_group_id
+		if supergroup_id != 0 {
+			existing.supergroup_id = supergroup_id
+			existing.is_channel = is_channel
+		}
 		if has_forum_flag do existing.is_forum = is_forum
 		if has_read_inbox do existing.last_read_inbox_msg_id = last_read_inbox
 		if has_read_outbox do existing.last_read_outbox_msg_id = last_read_outbox
 		if has_unread do existing.unread_count = unread
+		if has_unread_mentions do existing.unread_mention_count = unread_mentions
+		if has_unread_reactions do existing.unread_reaction_count = unread_reactions
 		if has_position_data {
 			delete(existing.positions)
 			existing.positions = positions
@@ -294,11 +556,16 @@ add_chat_from_json :: proc(app: ^App, chat: json.Object) {
 		order                   = order,
 		pinned                  = pinned,
 		user_id                 = user_id,
+		basic_group_id          = basic_group_id,
+		supergroup_id           = supergroup_id,
+		is_channel              = is_channel,
 		is_forum                = is_forum,
 		positions               = positions,
 		last_read_inbox_msg_id  = last_read_inbox,
 		last_read_outbox_msg_id = last_read_outbox,
 		unread_count            = unread,
+		unread_mention_count    = unread_mentions,
+		unread_reaction_count   = unread_reactions,
 	}
 	if app.active_folder_id in positions {
 		append(&app.chats, info)
